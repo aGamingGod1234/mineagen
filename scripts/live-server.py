@@ -28,6 +28,9 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+LOGS = []  # of every server this process started
+
+
 def properties(target):
     """gradle.properties overlaid with gradle/mc/<target>.properties, as settings.gradle does."""
     values = {}
@@ -133,13 +136,14 @@ class Rcon:
 
 
 class LiveServer:
-    def __init__(self, target=None, run_dir=None, extra_properties=None, jvm_args=None, skip_build=False):
+    def __init__(self, target=None, run_dir=None, extra_properties=None, jvm_args=None, skip_build=False, from_build=False):
         self.props = properties(target)
         self.target = target or self.props['mc_compat']
         self.run_dir = run_dir or os.path.join(ROOT, 'build', 'live-server', self.target)
         self.extra_properties = extra_properties or {}
         self.jvm_args = jvm_args or []
-        self.skip_build = skip_build
+        self.skip_build = skip_build or from_build
+        self.from_build = from_build
         self.password = secrets.token_hex(16)
         self.rcon_port = free_port()
         self.process = None
@@ -159,6 +163,21 @@ class LiveServer:
         if self.target != properties(None)['mc_compat']:
             args.append(f'-Pmc={self.target}')
         return args + list(tasks) + ['--offline', '--no-daemon', '--console=plain']
+
+    def _server_command(self):
+        """The command that runs the server, and the directory to run it in."""
+        if self.from_build:
+            path = os.path.join(ROOT, 'build', 'live-server', f'launch-{self.target}.json')
+            if not os.path.isfile(path):
+                raise FileNotFoundError(f'{path} (run ./gradlew -Pmc={self.target} writeServerLaunch)')
+            with open(path, encoding='utf-8') as handle:
+                launch = json.load(handle)
+            # The JVM keeps the last value of a repeated -D, so this server's own properties go after the build's.
+            return [launch['java'], *launch['jvmArgs'], *self.jvm_args, '-cp', os.pathsep.join(launch['classpath']),
+                    launch['mainClass'], *launch['args'], 'nogui'], self.run_dir
+        relative = os.path.relpath(self.run_dir, ROOT)
+        extra = [f'-PserverJvmArgs={json.dumps(self.jvm_args)}'] if self.jvm_args else []
+        return self._gradle(':runServer', f'-PserverRunDir={relative}', *extra, '--args=nogui'), ROOT
 
     def _owned_command(self, command):
         if sys.platform == 'linux' and os.name != 'nt':
@@ -189,6 +208,11 @@ class LiveServer:
             shutil.copy(jar, mods)
         with open(os.path.join(self.run_dir, 'eula.txt'), 'w') as handle:
             handle.write('eula=true\n')  # accepted for an offline, local verification server
+        # Voice chat's fixed UDP port would clash between two servers on one machine; -1 is the game server's own number.
+        voicechat = os.path.join(self.run_dir, 'config', 'voicechat')
+        os.makedirs(voicechat)
+        with open(os.path.join(voicechat, 'voicechat-server.properties'), 'w') as handle:
+            handle.write('port=-1\n')
         server = {
             'online-mode': 'false', 'server-ip': '127.0.0.1', 'server-port': str(free_port()),
             'enable-rcon': 'true', 'rcon.port': str(self.rcon_port), 'rcon.password': self.password,
@@ -207,13 +231,12 @@ class LiveServer:
         if os.name != 'nt' and sys.platform != 'linux':
             raise RuntimeError('Live-server process ownership is supported on Linux and Windows')
         self.prepare()
-        relative = os.path.relpath(self.run_dir, ROOT)
+        command, directory = self._server_command()
         self.log = open(self.log_path, 'w', encoding='utf-8')
-        extra = [f'-PserverJvmArgs={json.dumps(self.jvm_args)}'] if self.jvm_args else []
+        LOGS.append(self.log_path)
         ownership = ({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt'
                      else {'start_new_session': True})
-        self.process = subprocess.Popen(self._owned_command(self._gradle(':runServer', f'-PserverRunDir={relative}', *extra, '--args=nogui')),
-                                        cwd=ROOT, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+        self.process = subprocess.Popen(self._owned_command(command), cwd=directory, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                         **ownership)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -291,12 +314,12 @@ OFFLINE_NOISE = [r'Failed to request yggdrasil public key', r'error with a html 
                  r'Couldn.t look up profile', r'connecting to https://(api|sessionserver)\.mojang\.com/']
 
 
-def bridge_session(target, *, survival=False, skip_build=False):
+def bridge_session(target, *, survival=False, skip_build=False, from_build=False):
     """Connect a caller or a fixed local planner to a fresh server. Only --hold exposes the connection on stdout."""
     bridge_port = free_port()
     secret = secrets.token_hex(32)
     # Its own folder, so a plain boot of the same target can run beside it.
-    server = LiveServer(target, skip_build=skip_build,
+    server = LiveServer(target, skip_build=skip_build, from_build=from_build,
                         run_dir=os.path.join(ROOT, 'build', 'live-server', f"{target or properties(None)['mc_compat']}-bridge"))
     os.makedirs(os.path.dirname(server.run_dir), exist_ok=True)
     with tempfile.NamedTemporaryFile('w', dir=os.path.dirname(server.run_dir), delete=False) as handle:
@@ -345,11 +368,13 @@ def main():
     modes.add_argument('--hold', action='store_true', help='keep the server up for a coordinator-side client until stdin closes')
     modes.add_argument('--survival', action='store_true', help='verify gathering, ore visibility and respawn through the coordinator without a provider')
     parser.add_argument('--skip-build', action='store_true', help='reuse the already-built voice-addon JAR instead of invoking Gradle')
+    parser.add_argument('--from-build', action='store_true',
+                        help='boot what the last ./gradlew writeServerLaunch built, without starting Gradle (implies --skip-build)')
     args = parser.parse_args()
     if args.hold or args.survival:
-        bridge_session(args.target, survival=args.survival, skip_build=args.skip_build)
+        bridge_session(args.target, survival=args.survival, skip_build=args.skip_build, from_build=args.from_build)
         return
-    server = LiveServer(args.target, skip_build=args.skip_build)
+    server = LiveServer(args.target, skip_build=args.skip_build, from_build=args.from_build)
     started = time.time()
     checks = []
     try:
@@ -411,4 +436,12 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception:
+        # The run folder is gone with the CI machine, so the reason has to be in the output.
+        for log in LOGS:
+            if os.path.isfile(log):
+                with open(log, encoding='utf-8', errors='replace') as handle:
+                    print(f'--- last lines of {os.path.relpath(log, ROOT)}', *handle.read().splitlines()[-60:], sep='\n', file=sys.stderr)
+        raise

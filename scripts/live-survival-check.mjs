@@ -84,6 +84,14 @@ async function gameTick() {
 	return tick;
 }
 
+// Nothing is ordered during these waits: they pass game ticks, so the server may run them as fast as it can.
+async function passTicks(count, label) {
+	const end = await gameTick() + count;
+	await command('tick rate 200');
+	try { await until(async () => await gameTick() >= end, label, 25000); }
+	finally { await command('tick rate 20'); }
+}
+
 const criteria = { mine: 'minecraft.mined:minecraft.oak_log', pickup: 'minecraft.picked_up:minecraft.oak_log',
 	damage: 'minecraft.custom:minecraft.damage_taken', deaths: 'deathCount' };
 async function world(expected) {
@@ -173,8 +181,7 @@ async function checkMining(request) {
 	await command('tp Probe 5.5 80 -4.5 -90 15');
 	await seen(request, { x: 8, y: 80, z: -5, blockId: 'minecraft:iron_ore' }, 'a view of the exposed ore');
 	await command('tp Probe 5.5 80 -4.5 90 10');
-	const away = await gameTick();
-	await until(async () => await gameTick() - away >= 220, 'short-term sight memory to expire', 25000);
+	await passTicks(220, 'short-term sight memory to expire');
 	for (const [callId, z, expected] of [['covered', 5, 0], ['exposed', -5, 2]]) {
 		await command(`tp Probe 5.5 80 ${z + 0.5} 90 10`);
 		assert.match(await command('execute if entity @a[name=Probe,y_rotation=89..91,gamemode=survival]'), /passed/i);
@@ -268,8 +275,7 @@ try {
 		await command('scoreboard players set Probe ' + objective + ' 0');
 	}
 	// Let the player's 60 ticks of spawn protection expire before judging safety.
-	const safeStart = await gameTick() + 65;
-	await until(async () => await gameTick() >= safeStart, 'spawn protection to expire');
+	await passTicks(65, 'spawn protection to expire');
 	await world(0);
 	const [[event]] = await Promise.all([
 		once(bridge, 'goal_control', { signal: AbortSignal.timeout(15000) }),

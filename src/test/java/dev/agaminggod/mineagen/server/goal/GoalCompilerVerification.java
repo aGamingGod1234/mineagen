@@ -26,8 +26,9 @@ public final class GoalCompilerVerification {
 	private GoalCompilerVerification() {
 	}
 
-	/** Item stack sizes a world's datapack would supply. They stay set: later suites of the core verification need them too. */
-	public static void bindFixtureItems() {
+	public static int verify() {
+		net.minecraft.SharedConstants.tryDetectVersion();
+		net.minecraft.server.Bootstrap.bootStrap();
 		bindItemStackSize(Items.APPLE, 64);
 		bindItemStackSize(Items.COBBLESTONE, 64);
 		bindItemStackSize(Items.DIRT, 64);
@@ -42,7 +43,6 @@ public final class GoalCompilerVerification {
 				Items.IRON_HELMET, Items.IRON_CHESTPLATE, Items.IRON_LEGGINGS, Items.IRON_BOOTS, Items.IRON_SWORD,
 				Items.GOLDEN_HELMET)) bindItemStackSize(item, 1);
 		bindItemStackSize(Items.BUCKET, 16);
-		bindItemStackSize(Items.STICK, 64);
 		for (Item item : List.of(Items.FURNACE, Items.IRON_INGOT, Items.GOLD_INGOT, Items.COOKED_BEEF,
 				Items.COOKED_PORKCHOP, Items.BLAZE_ROD, Items.ENDER_EYE)) bindItemStackSize(item, 64);
 		bindItemStackSize(Items.ENDER_PEARL, 16);
@@ -52,12 +52,6 @@ public final class GoalCompilerVerification {
 				.map(BuiltInRegistries.ITEM::getValue)
 				.filter(BlockItem.class::isInstance)
 				.forEach(item -> bindItemStackSize(item, 64));
-	}
-
-	public static int verify() {
-		net.minecraft.SharedConstants.tryDetectVersion();
-		net.minecraft.server.Bootstrap.bootStrap();
-		bindFixtureItems();
 		int assertions = 0;
 		assertions += verifyExactItemAndAmbiguity();
 		assertions += verifySpokenToolSets();
