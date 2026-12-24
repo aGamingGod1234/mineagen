@@ -389,7 +389,7 @@ node scripts/quality/run-ladder.mjs --report runtime/ladder-subset/results.json 
 
 ### Linux live ladder
 
-Build with `JAVA_HOME=/usr/lib/jvm/temurin-25-jdk-amd64 ./gradlew build`, then run `npm ci` in `coordinator/`. Scored games run on Linux and on Boat machines; practice rooms can also run on Windows PCs ([Room batches](#room-batches-on-boat-and-windows-pcs)). The launcher supports fresh natural worlds with one repetition per matrix scenario (the ladder expands `--runs` into independent attempts); it uses the same scenario runner, spawn validation, observer, evaluator and capture closeout.
+Build with `JAVA_HOME=/usr/lib/jvm/temurin-25-jdk-amd64 ./gradlew build`, then run `npm ci --omit=dev` in `coordinator/`. Scored games run on Linux and on Boat machines; practice rooms can also run on Windows PCs ([Room batches](#room-batches-on-boat-and-windows-pcs)). The launcher supports fresh natural worlds with one repetition per matrix scenario (the ladder expands `--runs` into independent attempts); it uses the same scenario runner, spawn validation, observer, evaluator and capture closeout.
 
 Use a clean prepared template at `runtime/server-template`: `fabric-server-launch.jar`, `server.jar`, its `libraries/`, `mods/fabric-api-*.jar`, `mods/fabric-carpet-*.jar`, `eula.txt` and `server.properties`. A template prepared on Windows is reusable on Linux; copy it without saved worlds, symlinks, logs or its old `mineagen-*.jar`. Check its `template-manifest.json` against this checkout's `gradle.properties`. The launcher installs the `--jar` candidate into each isolated copy and binds the offline game and bridge to loopback.
 
