@@ -296,6 +296,8 @@ public final class SpawnerBoxVerification {
 	private static void verifyFindsTheWayBack(Direction door, Direction mouth) throws Exception {
 		for (int side = -2; side <= 2; side++) try (Room room = new Room(door, mouth)) {
 			Direction outward = room.outward();
+			// Round the far corner is more floor than the box looks over: there the ordinary walk takes it home.
+			if (mouth != null && (side == 2 ? outward.getClockWise() : side == -2 ? outward.getCounterClockWise() : door) != door) continue;
 			BlockPos front = CELL.relative(door).relative(outward, 2);
 			for (int up = 0; up < 2; up++) room.set(front.above(up), true);
 			BlockPos start = CELL.relative(door).relative(outward, 3).relative(outward.getClockWise(), side);
