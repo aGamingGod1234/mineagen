@@ -1058,7 +1058,7 @@ ${encoded}`);
 			}
 			return;
 		}
-		if (message?.type === 'assistant' && active !== null && !active.publishedMessage) {
+		if (message?.type === 'assistant' && active !== null && !active.publishedMessage && !writtenByClaudeCode(message)) {
 			const text = (Array.isArray(message.message?.content) ? message.message.content : [])
 				.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('\n').trim();
 			if (text.length > 0) {
@@ -1916,6 +1916,14 @@ function claudeTokenUsage(value) {
 		cached: nativeToken(value.cache_read_input_tokens),
 		cacheWrite: nativeToken(value.cache_creation_input_tokens),
 	};
+}
+
+/**
+ * Claude Code reports a failed call as an assistant message of its own. That text is about the account, not the bot's words,
+ * so it is never published as speech; the turn's result carries the reason to operators.
+ */
+function writtenByClaudeCode(message) {
+	return message.error != null || message.isApiErrorMessage === true || message.message?.model === '<synthetic>';
 }
 
 /** Maps Claude Code's error text onto the coordinator's recovery codes so account problems are not retried blindly. */
