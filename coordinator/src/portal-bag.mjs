@@ -11,7 +11,7 @@ import { getSwitch } from './switches.mjs';
 
 // The smallest kit carried into the Nether. 13 of 17 recorded stays ate 64 points or less; an errand for a missing piece is
 // one short step, and only where that piece can be had.
-export const PORTAL_KIT = Object.freeze({ food: 64, pickaxes: 2, logs: 4 });
+export const PORTAL_KIT = Object.freeze({ food: 63, pickaxes: 2, logs: 4 });
 // Logs one tool craft takes with its table; a shield with no table held takes one more. Below it the logs are fetched, up to
 // PORTAL_KIT.logs at once.
 const CRAFT_LOGS = 2;
@@ -35,6 +35,8 @@ export const LAVA_WALK_MS = 90_000;
 export const PORTAL_BUILD_MS = 300_000;
 // A walk that ended because there is no way, not because it ran out of time or was stopped.
 const NO_WAY = new Set(['NO_ROUTE', 'NO_PATH', 'NO_STANDABLE_PATH', 'NO_SEEN_ROUTE', 'PATH_BLOCKED', 'STALLED_IN_PLACE', 'NO_PROGRESS']);
+// Lava rows this near one that has no way to it are the same lake: a landmark sample lists it a few blocks apart.
+const SAME_LAKE = 16;
 
 export const bagReadyOn = (environment = process.env) => getSwitch('portal.bagReady', environment).value === true;
 
@@ -61,7 +63,7 @@ export function bagReadyStep(f, o, environment = process.env, known = null) {
 	const frame = count(/^minecraft:(flint_and_steel|fire_charge)$/) > 0 ? unlitFrame(o, known) : null;
 	const hungry = !f.foodNeeded ? '' : f.food === 0 ? '; no food held: take an animal met on the way' : '; low hunger/health: eat first';
 	// The remembered place is the lowest cell inside the opening; the obsidian to click is the one under it.
-	if (frame) return [`light the frame: walk to ${frame.x},${frame.y},${frame.z}, clear its opening, interact_block the top of ${frame.x},${frame.y - 1},${frame.z} with ${count(/^minecraft:flint_and_steel$/) ? 'flint_and_steel' : 'fire_charge'}${f.foodNeeded ? '; eat first' : ''}`,
+	if (frame) return [`light the frame: walk to ${frame.x},${frame.y},${frame.z}, clear its opening, interact_block the top of ${frame.x},${frame.y - 1},${frame.z} with ${count(/^minecraft:flint_and_steel$/) ? 'flint_and_steel' : 'fire_charge'}${!f.foodNeeded ? '' : f.food === 0 ? '; no food held' : '; eat first'}`,
 		'it stands whole; if that fails build nether_portal elsewhere'];
 	if (!canBuildPortal(count)) return null;
 	const has = re => count(re) > 0;
@@ -154,22 +156,28 @@ export async function runErrand(tool, { find, act, observe, interrupted = () => 
 	const seen = found.find?.seen, where = placed(seen) ? `Lava seen at ${seen.x},${seen.y},${seen.z}` : 'Lava seen';
 	const stop = () => ({ state: 'INTERRUPTED', reasonCode: 'DANGER', message: `${where}; stopped for danger before the build. Deal with it, then order build nether_portal again` });
 	if (interrupted()) return stop();
-	const leaveOut = () => { if (placed(seen)) missPlace?.({ x: seen.x, y: seen.y, z: seen.z, blockId: 'minecraft:lava' }, UNREACHED); };
-	let pool = poolInView(await observe());
+	const leaveOut = o => {
+		for (const row of [seen, ...(o?.blocks ?? []), ...(o?.landmarks ?? [])].filter(row => placed(row) && (row === seen || LAVA.test(row.blockId ?? '') && Math.hypot(row.x - seen.x, row.y - seen.y, row.z - seen.z) <= SAME_LAKE)))
+			missPlace?.({ x: row.x, y: row.y, z: row.z, blockId: 'minecraft:lava' }, UNREACHED);
+	};
+	let now = await observe(), pool = poolInView(now), noUse = false;
 	if (placed(seen) && !pool) {
 		extend(LAVA_WALK_MS);
 		const walk = await act('travel_to', { x: seen.x + 0.5, y: seen.y + 1, z: seen.z + 0.5, tolerance: 5, build: true, timeoutMs: LAVA_WALK_MS });
 		if (interrupted()) return stop();
-		const now = await observe(), there = placeOf(now);
-		pool = poolInView(now);
-		if (walk?.state !== 'SUCCEEDED' && !pool && (there === null || !inBuildBox(there, seen) || NO_WAY.has(walk?.reasonCode))) {
-			if (NO_WAY.has(walk?.reasonCode)) leaveOut();
-			return { ...walk, message: `${where}, but the walk to it ended: ${walk?.message ?? walk?.reasonCode ?? walk?.state}. ${NO_WAY.has(walk?.reasonCode) ? 'The next build nether_portal looks for other lava' : 'Order build nether_portal again to go on'}` };
+		now = await observe(); pool = poolInView(now);
+		const there = placeOf(now), noWay = NO_WAY.has(walk?.reasonCode);
+		if (walk?.state !== 'SUCCEEDED' && !pool && (there === null || !inBuildBox(there, seen))) {
+			if (noWay) leaveOut(now);
+			const next = noWay ? 'The next build nether_portal looks for other lava' : walk?.reasonCode === 'OUT_OF_BLOCKS' ? 'Get spare blocks first, then order build nether_portal again' : 'Order build nether_portal again to go on';
+			return { ...walk, message: `${where}, but the walk to it ended: ${walk?.message ?? walk?.reasonCode ?? walk?.state}. ${next}` };
 		}
+		// Only lava the body stood beside, or has no way to, is judged by a build with no site: not one a mob or the clock kept it from.
+		noUse = !pool && (walk?.state === 'SUCCEEDED' || noWay);
 	}
 	extend(tool.thenBuild.timeoutMs ?? PORTAL_BUILD_MS);
 	const built = await act('build', tool.thenBuild);
-	if (built?.reasonCode === 'BUILD_NO_SITE' && !pool) leaveOut();
+	if (built?.reasonCode === 'BUILD_NO_SITE' && noUse) leaveOut(now);
 	return { ...built, message: `${where}, then build nether_portal: ${built?.message ?? built?.reasonCode ?? built?.state}` };
 }
 

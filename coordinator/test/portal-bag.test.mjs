@@ -80,7 +80,7 @@ test('a whole frame that stands unlit is lit, not built again', () => {
 	// The obsidian to click is the one under the remembered opening cell; anything inside is cleared first.
 	assert.match(line(sample(), { known }), /light the frame: walk to 20,60,5, clear its opening, interact_block the top of 20,59,5 .*build nether_portal elsewhere/);
 	assert.match(line(sample([item('flint_and_steel'), item('stone_pickaxe')]), { known }), /light the frame/);
-	assert.match(line(sample(READY, { foodLevel: 4, dayTime: 15000 }), { known }), /light the frame.*eat first/);
+	assert.match(line(sample(READY, { foodLevel: 4, dayTime: 15000 }), { known }), /light the frame.*no food held/);
 	assert.doesNotMatch(line({ ...sample(), position: { x: 80, y: 64, z: 0 } }, { known }), /light the frame/);
 	frame.obsidian = 7;
 	assert.doesNotMatch(line(sample(), { known }), /light the frame/);
@@ -132,6 +132,16 @@ test('the errand walks to lava seen far off, builds there, and hands back a miss
 	r = await run({ found: seen(20, 60), built: 'BUILD_NO_SITE' });
 	assert.deepEqual(r.calls, ['find', 'travel_to', 'build']); assert.deepEqual(r.missed, [[20, 'unreachable']]);
 	r = await run({ found: seen(20, 60), blocks: pool(20, 60), built: 'BUILD_NO_SITE' }); assert.deepEqual(r.missed, []);
+	// Lava in reach still gets its build when the walk stops; a mob or the clock says nothing about the lava.
+	for (const [reasonCode, missed] of [['TIMED_OUT', []], ['HOSTILE_NEAR', []], ['NO_ROUTE', [[20, 'unreachable']]]]) {
+		r = await run({ found: seen(20, 60), walk: { state: 'FAILED', reasonCode }, reaches: false, built: 'BUILD_NO_SITE' });
+		assert.deepEqual(r.calls, ['find', 'travel_to', 'build']); assert.deepEqual(r.missed, missed);
+	}
+	// One lake far off with no way to it is left out whole.
+	r = await run({ found: seen(100, 60), walk: { state: 'FAILED', reasonCode: 'NO_ROUTE' }, reaches: false, blocks: [104, 112, 140].map(x => ({ blockId: 'minecraft:lava', x, y: 60, z: 0 })) });
+	assert.deepEqual(r.missed.map(row => row[0]), [100, 104, 112]);
+	r = await run({ found: seen(100, 60), walk: { state: 'FAILED', reasonCode: 'OUT_OF_BLOCKS' }, reaches: false });
+	assert.match(r.result.message, /Get spare blocks first/); assert.deepEqual(r.missed, []);
 	r = await run({ found: seen(100, 60) });
 	assert.equal(r.result.reasonCode, 'PORTAL_LIT'); assert.deepEqual(r.calls, ['find', 'travel_to', 'build']);
 	r = await run({ found: seen(20, 30), walk: { state: 'FAILED', reasonCode: 'NO_PATH' }, reaches: false });
