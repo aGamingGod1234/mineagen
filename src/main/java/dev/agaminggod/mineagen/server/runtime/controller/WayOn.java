@@ -66,6 +66,8 @@ final class WayOn {
 	private WayOnSearch.Way way;
 	private int cursor, ways, failedLegs, ticks, lookTicks, thinkTicks, waitTicks, underTicks;
 	private boolean looking;
+	/** Nothing was left beyond the tried ends' surroundings: only the tried cells themselves are out now, as in a tunnel. */
+	private boolean narrow;
 	// The open cell over the brink being looked down from.
 	private GridPosition brink;
 	private float leanYaw;
@@ -183,6 +185,10 @@ final class WayOn {
 		search = null;
 		if (ServerTravelController.DEBUG) LOGGER.info("WAY_ON at={} left={} cells={} ticks={} ms={} way={}", feet(player), Math.round(left(player.position())), cells, searchTicks, searchNanos / 1_000_000L,
 				found == null ? "none" : found.end() + (found.arrives() ? " arrives" : " unseen " + found.unseen()) + " cost " + Math.round(found.cost()) + " rest " + Math.round(found.rest()));
+		if (found == null && !narrow && !tried.isEmpty()) {
+			narrow = true;
+			return Result.RUNNING;
+		}
 		if (found == null) return lookOrStop(body, player, "the ground seen here is closed in");
 		if (!found.arrives() && looked.size() <= MAX_LOOKS && looksToward(player, body, found.unseen())) return Result.RUNNING;
 		if (gone + found.cost() + found.rest() > allowed) return noWay("the way round is about " + Math.round(found.cost() + found.rest()) + " blocks for " + Math.round(stuckLeft));
@@ -193,6 +199,7 @@ final class WayOn {
 			return Result.RUNNING;
 		}
 		way = found;
+		narrow = false;
 		cursor = 0;
 		ways++;
 		return nextLeg(player, body, nowEpochMs);
@@ -302,6 +309,7 @@ final class WayOn {
 	}
 
 	private boolean isTried(GridPosition cell) {
+		if (narrow) return tried.contains(cell);
 		for (GridPosition at : tried) if (Math.abs(at.y() - cell.y()) <= 2 && Math.hypot(at.x() - cell.x(), at.z() - cell.z()) <= TRIED_RADIUS) return true;
 		return false;
 	}
