@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+why: A night is slept through when the people in the world sleep; a bot at work no longer counts among those Minecraft waits for, so one bot does not keep the night for everybody. The server's own rule for people (playersSleepingPercentage) stays, and where no person is, bots count as before.
+reader: NightSleepers.java on (each time somebody lies down, gets up, comes or goes, and per tick while enough sleep)
+retire by: 2027-01-31
+retire test: On from the start, as a bug of the mod for people. Keep it if no server owner reports a night passed without its people asleep; then drop the switch and keep the rule.

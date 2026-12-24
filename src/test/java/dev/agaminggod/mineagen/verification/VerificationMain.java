@@ -256,6 +256,7 @@ public final class VerificationMain {
 			pendingChecks.add(parallelChecks.submit(CoordinatorProcessOwnershipVerification::verify));
 
 		passedAssertions += AgentChatSanitizerVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.NightSleepersVerification.verify();
 		verifyProtocolConstants();
 		verifyActionWireNames();
 		verifyValidActionUnion();

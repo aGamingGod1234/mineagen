@@ -17,6 +17,7 @@
     "FakePlayerFlightLandingMixin",
     "MerchantMenuAccessor",
     "ServerPlayerOpenBookMixin",
+    "SleepStatusMixin",
     "FakePlayerFallAuthorityMixin",
     "LevelMutationRevisionMixin",
     "LevelChunkMutationRevisionMixin",
