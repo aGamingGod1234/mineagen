@@ -213,7 +213,8 @@ public final class CarpetInputStateVerification {
 		check(two.attack(1013L) && two.attack(1113L), "a second aimed blow is an attack, remembered for 100 ticks");
 		check(!two.attack(1114L), "and forgotten after them");
 		check(!one.then(1101L).attack(1101L), "two slips more than 100 ticks apart are two slips");
-		return 7;
+		check(SpareMates.samePoint(0.0D, -0.009D) && !SpareMates.samePoint(0.0D, 0.01D) && !SpareMates.samePoint(-0.2D, 0.0D), "only bodies the game itself does not push apart are moved");
+		return 8;
 	}
 
 	private static Boolean tick(FixturePlayer player, EntityPlayerActionPack.Action action, HitResult target) {

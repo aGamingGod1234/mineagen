@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.input;
 
+import dev.agaminggod.mineagen.server.AgentManager;
 import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
@@ -29,12 +30,19 @@ import net.minecraft.world.phys.Vec3;
  * someone last) is an attack, and stays one for 100 ticks after the last blow. A sweep that catches the body beside the
  * attacker's real target is not aimed at it, however often it lands. A shot always counts as aimed: from afar a bow points
  * over the head, and at a walking body ahead of it, so where the shooter looks says nothing.
+ *
+ * <p>The game pushes overlapping bodies apart, except two on exactly the same point, where a teleport puts them. In a cell
+ * with stone on every side each then had the other in every line of sight, and neither ever dug. {@link #part} moves one
+ * of them a little, and the game's own push does the rest.
  */
 public final class SpareMates {
 	static final long REMEMBER_TICKS = 100L;
 	/** Half a block either side of the box: the struck body was still in the crosshair when the blow left. */
 	private static final double AIM_MARGIN = 0.5D;
 	private static final double AIM_REACH = 6.0D;
+	/** Entity.push does nothing to bodies closer than this on both axes, and moves others by at most {@link #PUSH} a tick. */
+	private static final double SAME_POINT = 0.01D;
+	private static final double PUSH = 0.05D;
 
 	/** The last two aimed blows; {@code previous} is Long.MIN_VALUE after only one. */
 	record Blows(long previous, long last) {
@@ -82,6 +90,26 @@ public final class SpareMates {
 	/** Whoever hurt the body last is a player or bot whose blow was a slip: no reason to defend or fight back. */
 	public static synchronized boolean mishap(ServerPlayer victim, Entity attacker) {
 		return attacker instanceof ServerPlayer striker && on() && !attacks(striker, victim, victim.level().getGameTime());
+	}
+
+	/** Once a server tick: a bot on exactly the same point as another player or bot is moved a little to a random side. */
+	public static void part(AgentManager manager) {
+		if (!on()) return;
+		for (var record : manager.records()) {
+			ServerPlayer body = manager.findAgentPlayer(record.agentId()).orElse(null);
+			if (body == null || !body.isAlive() || !body.isPushable() || body.isPassenger() || body.isSleeping()) continue;
+			for (Player other : body.level().players()) {
+				if (other == body || !other.isAlive() || !other.isPushable() || !samePoint(other.getX() - body.getX(), other.getZ() - body.getZ())
+						|| !body.getBoundingBox().intersects(other.getBoundingBox())) continue;
+				double angle = body.getRandom().nextDouble() * 2.0D * Math.PI;
+				body.push(PUSH * Math.cos(angle), 0.0D, PUSH * Math.sin(angle));
+				break;
+			}
+		}
+	}
+
+	static boolean samePoint(double dx, double dz) {
+		return Math.abs(dx) < SAME_POINT && Math.abs(dz) < SAME_POINT;
 	}
 
 	private static boolean attacks(ServerPlayer striker, ServerPlayer victim, long now) {

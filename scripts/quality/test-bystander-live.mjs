@@ -6,6 +6,7 @@
 // Spared: another bot, a villager, an iron golem, a tamed wolf and horse, a calm zombified piglin. A cow nobody owns is the
 // control: it must be hit, or the dig never pointed at anybody.
 // Then the other half: a bot struck once by a mate must not strike back; struck twice within 5 s it must defend itself.
+// Last, two bots on exactly the same point in that hole, both told to walk out, the same way or opposite ways: both get out unhurt.
 // The same with arrows whose shooter does not look at the struck body.
 // Run it once with MINEAGEN_PLAYERS_SPARE_MATES=on and once with it off; off shows how often the hit happens at all.
 import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises';
@@ -91,6 +92,8 @@ try {
 				await s.command(`tp Mate 2.5 ${Y} 0.5 90 0`);
 				if (weapon === 'arrow') await s.command(`tp Digger 0.5 ${Y} 0.5 90 0`);
 				await sleep(1_500);
+				// Whoever strikes looks first; after a fight the body still faced where it had turned to.
+				if (weapon === 'blow') row.look = (await digger.start('look_at', { x: 2.5, y: Y + 1, z: 0.5 }, 3_000).done).code;
 				const own = await digger.health(), theirs = await mate.health(), low = { own, theirs };
 				// A fed body heals within seconds: the lowest reading counts, not the last.
 				let reading = true;
@@ -111,8 +114,27 @@ try {
 			} catch (error) { row.error = String(error?.message ?? error).slice(0, 200); }
 			await note(row);
 		}
+		for (const [ways, toward] of [['one way', 9], ['two ways', -9]]) {
+			const row = { name: `${round}/same point/${ways}`, kind: `same point, ${ways}`, round, on };
+			try {
+				await reset();
+				await s.command(`fill -4 ${Y} -3 4 ${Y + 4} 3 minecraft:stone`);
+				await s.command(`fill 0 ${Y} 0 0 ${Y + 1} 0 minecraft:air`);
+				await s.command('give Mate minecraft:stone_pickaxe');
+				for (const name of ['Digger', 'Mate']) await s.command(`tp ${name} 0.5 ${Y} 0.5 -90 0`);
+				await sleep(1_500);
+				const bodies = [digger, mate], before = await Promise.all(bodies.map(body => body.health()));
+				const ends = await Promise.all(bodies.map((body, i) => body.start('travel_to', { x: i ? toward : 9, y: Y, z: 0, tolerance: 1, timeoutMs: 30_000 }, 30_000).done));
+				row.ends = ends.map(end => end.code);
+				row.lost = await Promise.all(bodies.map(async (body, i) => Math.round((before[i] - await body.health()) * 10) / 10));
+				row.at = await Promise.all(bodies.map(body => body.pos()));
+				row.pass = row.at.every(at => Math.abs(at?.[0] ?? 0) > 5) && row.lost.every(lost => lost === 0);
+				if (!row.pass) row.failReason = `ended ${row.ends.join(', ')} at x ${row.at.map(at => Math.round(at?.[0]))}, lost ${row.lost.join(' and ')}`;
+			} catch (error) { row.error = String(error?.message ?? error).slice(0, 200); }
+			await note(row);
+		}
 	}
 } catch (error) { console.log(`ERROR ${String(error?.stack ?? error).split('\n').slice(0, 3).join(' ')}`); } finally { await s?.stop().catch(() => {}); }
-const report = await finishRun(rows, { file: path.join(out, 'result.json'), planned: rounds * (Object.keys(MOBS).length + 6), strict });
+const report = await finishRun(rows, { file: path.join(out, 'result.json'), planned: rounds * (Object.keys(MOBS).length + 8), strict });
 console.log(JSON.stringify(report));
 process.exit(report.exitCode);
