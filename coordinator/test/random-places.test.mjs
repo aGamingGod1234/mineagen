@@ -142,7 +142,7 @@ test('a comparison leaves lost places out on both sides and refuses when one bot
 });
 
 test('a side is kept when it clearly finishes more at no cost in deaths or time, and the lines say why not', () => {
-	const names = Array.from({ length: 40 }, (_, i) => `p${i}`), order = (type, done, gameSeconds) => ({ type, done, died: false, code: done ? 'ARRIVED' : 'NO_ROUTE', gameSeconds });
+	const names = Array.from({ length: 40 }, (_, i) => `p${i}`), order = (type, done, gameSeconds) => ({ type, done, died: false, code: done ? 'ARRIVED' : 'NO_ROUTE', gameSeconds, lowestAir: done ? 300 : 0 });
 	const side = (finished, { seconds = 30, deaths = 0, blocksPlaced = 5 } = {}) => new Map(names.map(name => [name, { name, planned: 2, finished, deaths, blocksPlaced, orders: [order('travel_to', finished > 0, seconds), order('dig_to', finished > 1, seconds)] }]));
 	const judge = (one, two) => ({ ...judgeSide(names, one, two), byType: { main: ordersByType(one), side: ordersByType(two) } });
 	const better = judge(side(1), side(2));
@@ -150,8 +150,9 @@ test('a side is kept when it clearly finishes more at no cost in deaths or time,
 	assert.deepEqual([better.costs.main.minutesPerFinished, better.costs.side.minutesPerFinished, better.costs.side.blocksPlaced], [1, 0.5, 200]);
 	assert.deepEqual([better.costs.main.stops, better.costs.side.stops], [{ NO_ROUTE: 40 }, {}]);
 	assert.match(sideLines('wade', better)[0], /^wade: KEEP$/);
-	assert.match(sideLines('wade', better)[3], /digs: 0% of 40 to 100% of 40/);
-	assert.match(sideLines('wade', better)[4], /NO_ROUTE 40 to 0/);
+	assert.match(sideLines('wade', better)[4], /digs: 0% of 40 to 100% of 40/);
+	assert.match(sideLines('wade', better)[5], /NO_ROUTE 40 to 0/);
+	assert.match(sideLines('wade', better)[3], /drownings 0 to 0; places where the breath ran out 40 to 0/);
 	assert.match(sideLines('wade', better, { look: true })[0], /FIRST LOOK, no verdict/);
 	assert.deepEqual(judge(side(1), side(1)).missed, ['not shown to finish more']);
 	assert.deepEqual(judge(side(2), side(1)).missed, ['not shown to finish more', 'more game time per finished order']);

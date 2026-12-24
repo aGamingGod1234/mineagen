@@ -328,7 +328,15 @@ async function play(place, row) {
 async function ask(type, order) {
 	await s.fastRate();
 	const timer = await s.gameTimer({ worldTicks: true }), wall = Date.now(), limit = (order.timeoutMs ?? 120_000) + 60_000;
-	let result, rates = null;
+	let result, rates = null, lowestAir = null, asking = true;
+	// The least breath left while the order ran (300 is full), read four times a second and the same on every side.
+	const breath = (async () => {
+		while (asking) {
+			const air = number(await command(`data get entity ${AGENT} Air`).catch(() => ''));
+			if (Number.isFinite(air)) lowestAir = Math.min(lowestAir ?? air, air);
+			await sleep(250);
+		}
+	})();
 	try {
 		// Refused unrun when the goal moved on between two orders (a guard handing the body back): sent again, up to 3 times.
 		for (let sent = 1; ; sent++) {
@@ -337,10 +345,12 @@ async function ask(type, order) {
 			await s.idleSleep(500);
 		}
 	} finally {
+		asking = false;
+		await breath;
 		rates = await timer.rates().catch(() => null);
 		await s.normalRate();
 	}
-	return { state: result.state, code: result.reasonCode, message: String(result.message ?? '').slice(0, 600), rates,
+	return { state: result.state, code: result.reasonCode, message: String(result.message ?? '').slice(0, 600), rates, lowestAir,
 		outcome: classifyMove({ actionType: type, state: result.state, reasonCode: result.reasonCode, message: result.message, args: order }),
 		gameSeconds: Number.isFinite(result.elapsedMs) ? round(result.elapsedMs / 1000, 1) : null, wallSeconds: round((Date.now() - wall) / 1000, 1) };
 }

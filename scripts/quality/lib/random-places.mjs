@@ -356,6 +356,8 @@ export function judgeSide(names, main, side) {
 		const known = orders.every(order => Number.isFinite(order.gameSeconds)), blocks = played.every(row => Number.isInteger(row.blocksPlaced));
 		return { finished, minutesPerFinished: known && finished ? Math.round(orders.reduce((sum, order) => sum + order.gameSeconds, 0) / 0.06 / finished) / 1000 : null,
 			blocksPlaced: blocks ? played.reduce((sum, row) => sum + row.blocksPlaced, 0) : null, stops: stopsOf(played),
+			// Breath read while an order ran, 300 when full; at 0 the bot is drowning.
+			outOfAir: orders.every(order => Number.isFinite(order.lowestAir)) ? played.filter(row => row.orders.some(order => order.lowestAir <= 0)).length : null,
 			causes: played.filter(row => row.deaths > 0).map(row => ({ place: row.name, cause: causesOf(row) })) };
 	};
 	const costs = { main: cost(main), side: cost(side) }, [a, b] = [costs.main.minutesPerFinished, costs.side.minutesPerFinished];
@@ -368,10 +370,12 @@ export function judgeSide(names, main, side) {
 export function sideLines(name, { costs, missed, verdict, newCauses, byType, ...result }, { look = false } = {}) {
 	const share = ({ asked = 0, done = 0 } = {}) => asked ? `${Math.round(100 * done / asked)}% of ${asked}` : 'none', word = look && verdict !== 'INVALID' ? 'FIRST LOOK, no verdict' : verdict;
 	const stops = Object.keys({ ...costs.main.stops, ...costs.side.stops }).map(code => [code, costs.main.stops[code] ?? 0, costs.side.stops[code] ?? 0]).sort((x, y) => Math.abs(y[2] - y[1]) - Math.abs(x[2] - x[1]) || y[1] - x[1]);
+	const drowned = ({ causes }) => causes.filter(death => death.cause.includes('drown')).length;
 	const deaths = costs.side.causes.map(({ place, cause }) => `${place} ${cause.join('+')}`);
 	return [`${name}: ${word}${result.invalid ? ` (${result.invalid})` : !look && missed.length ? ` (${missed.join('; ')})` : ''}`,
 		`  orders finished: main ${result.finishedA}%, ${name} ${result.finishedB}% (${result.gap > 0 ? '+' : ''}${result.gap} points, p ${result.p}) over ${result.places} places; finished more in ${result.placesBWon}, fewer in ${result.placesAWon}`,
 		`  deaths ${result.deathsA} to ${result.deathsB}; game-minutes per finished order ${costs.main.minutesPerFinished ?? 'unknown'} to ${costs.side.minutesPerFinished ?? 'unknown'}; blocks placed ${costs.main.blocksPlaced ?? 'unknown'} to ${costs.side.blocksPlaced ?? 'unknown'}; places lost ${result.lostA} and ${result.lostB} of ${result.planned}`,
+		`  drownings ${drowned(costs.main)} to ${drowned(costs.side)}; places where the breath ran out ${costs.main.outOfAir ?? 'unknown'} to ${costs.side.outOfAir ?? 'unknown'}`,
 		`  walks: ${share(byType.main.travel_to)} to ${share(byType.side.travel_to)}; digs: ${share(byType.main.dig_to)} to ${share(byType.side.dig_to)}`,
 		`  what stopped them, main to ${name}: ${stops.slice(0, 8).map(([code, x, y]) => `${code} ${x} to ${y}`).join(', ')}`,
 		...(deaths.length ? [`  deaths of ${name}: ${deaths.join(', ')}${newCauses.length ? `; NEVER SEEN ON MAIN: ${newCauses.join(', ')}` : ''}`] : [])];
