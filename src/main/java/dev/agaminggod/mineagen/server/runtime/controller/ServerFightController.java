@@ -44,6 +44,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
  * terrain reports TARGET_UNREACHABLE or NO_SEEN_ROUTE.
  */
 public final class ServerFightController implements ServerController {
+	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(ServerFightController.class);
 	static final double MAX_CHASE_DISTANCE = 32.0D;
 	/** No hit landed and no ground gained for this long ends the approach (5 s): NO_SEEN_ROUTE or APPROACH_BLOCKED. */
 	static final int UNREACHABLE_TICKS = 100;
@@ -183,6 +184,20 @@ public final class ServerFightController implements ServerController {
 	private int perchBreathSeen = Integer.MIN_VALUE;
 	/** Ticks the body stood in a perched dragon's contact or breath zone and was sent out of it. */
 	private int perchUnsafeTicks;
+	/** end.neckStrike, read once a fight: strike the neck, crouch under it, step beside it before the breath (DragonNeck). */
+	private final boolean neckStrike = DragonNeck.on();
+	/** Walking beside the neck while it roars, still swinging; refused when no such spot or way is seen. */
+	private boolean leavingBreath, leaveRefused;
+	/** No spot to hit from for now: the breath on the ground or the turning head goes away by itself. */
+	private boolean waitingForSpot;
+	private int neckHits, neckCrouchTicks, neckLeaves, neckWaitTicks;
+	/** Ticks of the wait running now; it ends for good at DragonNeck.WAIT_TICKS. */
+	private int neckWait;
+	/** Where the last route led: the body walks on to its middle, not only over its edge. */
+	private GridPosition neckSpot;
+	/** Spots whose way needs a step no body makes under the dragon, for the neck where it was then. */
+	private final Set<GridPosition> neckBlocked = new java.util.HashSet<>();
+	private Vec3 neckBlockedAt;
 	private List<PathNode> route;
 	private boolean keepBlazeRouteLevel;
 	/** The spawner hold's defend: its blaze approach stays on the cell's deck (no one-block steps). */
@@ -238,11 +253,14 @@ public final class ServerFightController implements ServerController {
 		PathPlan plan;
 		final int breathNodes;
 		LocalPathfinder.Search search;
+		/** Where the search may end: the cells in reach, or seen ground nearer a perched dragon's neck. */
+		Set<GridPosition> goals;
 
 		ReachCheck(ObservedTerrain view, MeleeReach.ReachCells cells, GridPosition start, GridPosition destination,
 				Vec3 targetPosition, AABB targetBox, int radius, int breathNodes) {
 			this.view = view;
 			this.cells = cells;
+			this.goals = cells.cells();
 			this.start = start;
 			this.destination = destination;
 			this.targetPosition = targetPosition;
@@ -391,7 +409,10 @@ public final class ServerFightController implements ServerController {
 		ticksOnTarget++;
 		if (strike instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragonPart dragonPart) {
 			var phase = dragonPart.parentMob.getPhaseManager().getCurrentPhase();
-			if (phase.isSitting()) dragonSat = true;
+			if (phase.isSitting()) {
+				dragonSat = true;
+				if (neckStrike) strike = DragonNeck.part(strike);
+			}
 			// A fight started as it lifts off (it still looks perched for a moment) steps clear too.
 			else if (dragonSat || phase.getPhase() == net.minecraft.world.entity.boss.enderdragon.phases.EnderDragonPhase.TAKEOFF) {
 				BrinkGuard.keepLevel(player, this, false);
@@ -409,7 +430,7 @@ public final class ServerFightController implements ServerController {
 			TickResult result = bailout.tick(player, nowEpochMs);
 			return result.state() == State.RUNNING ? result : finish(player, bailoutReport(player, result));
 		}
-		if (pursue && !blazeWait && !repeatChecked) {
+		if (pursue && !blazeWait && !repeatChecked && !(neckStrike && DragonPerchSafety.perched(strike) != null)) {
 			repeatChecked = true;
 			TickResult repeated = repeatedApproach(player);
 			if (repeated != null) return finish(player, repeated);
@@ -436,11 +457,11 @@ public final class ServerFightController implements ServerController {
 		if (aim == null && inReach && aimBox != box) aim = attackPoint(player, eye, box, attackRange);
 		boolean canHit = inReach && aim != null;
 		var perchedDragon = DragonPerchSafety.perched(strike);
-		perchZones = perchedDragon == null ? null : DragonPerchSafety.zones(player, perchedDragon);
+		perchZones = perchedDragon == null ? null : DragonPerchSafety.zones(player, perchedDragon, neckStrike);
 		if (perchZones != null) {
 			// Where the breath is, not only how many clouds, moves the safe spots: search again.
 			int breathKey = perchZones.breath().stream().mapToInt(c -> java.util.Objects.hash(Math.round(c.x()), Math.round(c.y()), Math.round(c.z()))).sum();
-			if (breathKey != perchBreathSeen) { perchBreathSeen = breathKey; recheckRequested = true; lastReachTick = Long.MIN_VALUE / 2; }
+			if (breathKey != perchBreathSeen) { perchBreathSeen = breathKey; recheckRequested = true; lastReachTick = Long.MIN_VALUE / 2; neckBlocked.clear(); }
 			// Inside the head, neck, wings or breath (standing, or knocked up into them): no swing from here, walk to a safe spot.
 			if (perchZones.unsafe(player.getX(), player.getY(), player.getZ())) {
 				if (canHit && player.onGround()) { recheckRequested = true; lastReachTick = Long.MIN_VALUE / 2; }
@@ -448,12 +469,20 @@ public final class ServerFightController implements ServerController {
 				perchUnsafeTicks++;
 			}
 		}
-		TickResult reachability = pursue ? advanceReach(player, canHit, distance) : null;
+		boolean neck = perchZones != null && perchZones.low();
+		if (neck) senseNeck(player, perchedDragon);
+		else leavingBreath = waitingForSpot = false;
+		TickResult reachability = pursue ? advanceReach(player, canHit && !leavingBreath, distance) : null;
 		if (reachability != null && !blazeWait) return finish(player, reachability);
 		if (canHit) {
 			holdingForReach = false;
 			unseenRoute = null;
+			neckWait = 0;
 			clock.progressed();
+		} else if (waitingForSpot) {
+			clock.progressed();
+			neckWaitTicks++;
+			neckWait++;
 		}
 		if (pursue && !blazeWait && clock.observe(distance) >= SwimPlanning.unreachableTicks(
 				SwimPlanning.floatJump(player.isInWater(), player.onGround(), player.isUnderWater()), UNREACHABLE_TICKS)) {
@@ -472,8 +501,8 @@ public final class ServerFightController implements ServerController {
 			weaponSlot = CombatPlanning.bestWeaponSlot(HotbarWeapons.candidates(player), player.getInventory().getSelectedSlot());
 		}
 
-		PathNode waypoint = pursue && !canHit && backoffTicks == 0 ? routeWaypoint(player) : null;
-		ServerLookController.Angles goal = (waypoint == null || blazeWait) && aim != null ? aim
+		PathNode waypoint = pursue && (!canHit || leavingBreath) && backoffTicks == 0 ? routeWaypoint(player) : null;
+		ServerLookController.Angles goal = (waypoint == null || blazeWait || leavingBreath && canHit) && aim != null ? aim
 				: ServerLookController.anglesTo(eye, waypoint == null || blazeWait ? aimBox.getCenter()
 						: new Vec3(waypoint.position().x() + 0.5D, waypoint.position().y() + 1.0D, waypoint.position().z() + 0.5D));
 		float yaw = AgentInputStates.turnYaw(player.getYRot(), goal.yaw());
@@ -496,6 +525,12 @@ public final class ServerFightController implements ServerController {
 				weaponReady,
 				backoffTicks));
 		backoffTicks = step.backoffTicks();
+		// Beside a perched dragon every spot is narrow: no step back after a swing, none while the spot is good.
+		if (neck) {
+			backoffTicks = 0;
+			if (canHit) step = new CombatPlanning.FightStep(0.0F, false, step.attack(), 0);
+			else if (waitingForSpot) step = new CombatPlanning.FightStep(perchZones.unsafe(player.getX(), player.getY(), player.getZ()) ? -1.0F : 0.0F, false, false, 0);
+		}
 		// On the route only the knockback margin is added (the route is already safe); off it the two-cell probe holds.
 		routeRefusal = null;
 		boolean inWater = player.isInWater();
@@ -515,7 +550,19 @@ public final class ServerFightController implements ServerController {
 				: waypoint != null && step.forward() > 0.0F ? routeForward(player, waypoint, step.forward(), yawError)
 				: safeForward(player, step.forward(), yaw, yawError);
 		float strafe = footwork == null ? 0.0F : footwork.strafe();
-		if (perchZones != null && forward != 0.0F && !perchZones.unsafe(player.getX(), player.getY(), player.getZ())) {
+		// Sideways or backwards to the spot beside the neck, eyes and sword on it.
+		GridPosition sidle = !neck || !pursue ? null : waypoint == null ? unsettledSpot(player, canHit)
+				: leavingBreath && canHit && routeForward(player, waypoint, 1.0F, 0.0F) > 0.0F ? waypoint.position() : null;
+		if (sidle != null) {
+			float[] keys = BrinkGuard.keysToward(yaw, sidle.x() + 0.5D - player.getX(), sidle.z() + 0.5D - player.getZ());
+			double[] way = BrinkGuard.worldHeading(yaw, keys[0], keys[1]);
+			if (perchZones.unsafe(player.getX(), player.getY(), player.getZ())
+					|| !perchZones.unsafe(player.getX() + way[0] * 0.6D, player.getY(), player.getZ() + way[1] * 0.6D)) {
+				forward = keys[0];
+				strafe = keys[1];
+			} else sidle = null;
+		}
+		if (perchZones != null && sidle == null && forward != 0.0F && !perchZones.unsafe(player.getX(), player.getY(), player.getZ())) {
 			// No step that would carry a safe body into the head, neck, wings or breath.
 			double rad = Math.toRadians(yaw), way = Math.signum(forward) * 0.6D;
 			if (perchZones.unsafe(player.getX() - Math.sin(rad) * way, player.getY(), player.getZ() + Math.cos(rad) * way)) forward = 0.0F;
@@ -574,7 +621,8 @@ public final class ServerFightController implements ServerController {
 						player.onGround())));
 		// By a perched dragon a jump lifts the body into its neck, head or wings: only a route step-up that stays clear.
 		if (jump && perchZones != null && (footwork != null && footwork.jump() || waypoint == null
-				|| perchZones.unsafe(player.getX(), player.getY() + DragonPerchSafety.JUMP_RISE, player.getZ()))) jump = false;
+				|| (neck ? perchZones.rises(player.getX(), player.getY(), player.getZ(), 0.0D)
+						: perchZones.unsafe(player.getX(), player.getY() + DragonPerchSafety.JUMP_RISE, player.getZ())))) jump = false;
 		// Sprint follows the movement actually applied: a vanilla client drops it without forward input.
 		boolean sprint = (step.sprint() && forward > 0.0F && food > 6)
 				|| SwimPlanning.swimSprint(inWater, player.isUnderWater(), forward, food);
@@ -598,6 +646,10 @@ public final class ServerFightController implements ServerController {
 		} else if (step.attack()) sweepHoldStart = -1L;
 		// A held swing keeps the shield up: lowering it for a hit that never comes leaves the body open.
 		boolean crouch = BlazeApproach.sneakFor(sneak, blazeStepTo != null);
+		if (neck && perchZones.crouch(player.getX(), player.getY(), player.getZ(), 0.35D)) {
+			crouch = true;
+			neckCrouchTicks++;
+		}
 		input.apply(player, new AgentInputState(forward, strafe, jump, crouch, sprint && !crouch, false, shielding && (!step.attack() || holdForSweep),
 				yaw, pitch, weaponSlot, shielding ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND));
 		// The swing is a direct server call, so it must also yield to an operator takeover (whose input lease wins).
@@ -608,12 +660,84 @@ public final class ServerFightController implements ServerController {
 			ArmSwing.attack(player, InteractionHand.MAIN_HAND);
 			hits++;
 			totalHits++;
+			if (neck) neckHits++;
 			clock.progressed();
 			stallDetector.reset();
 		}
 		TickResult stalled = observeStall(player, pursue && !blazeWait && !holdingForReach && step.forward() > 0.0F && !canHit, yaw);
 		if (stalled != null) return finish(player, stalled);
 		return TickResult.running(progress(player));
+	}
+
+	/** The strike at a perched dragon this tick: whether the breath a roar announces comes down here, and where to go then. */
+	private void senseNeck(ServerPlayer player, net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon) {
+		DragonNeck.striking(player, dragon);
+		if (neckBlockedAt == null || neckBlockedAt.distanceTo(strike.position()) > STALE_TARGET_MOVE) {
+			neckBlocked.clear();
+			neckBlockedAt = strike.position();
+		}
+		if (perchZones.coming().isEmpty()) leaveRefused = false;
+		boolean leave = !leaveRefused && perchZones.coming(player.getX(), player.getY(), player.getZ(), 0.0D);
+		if (leave && !leavingBreath) {
+			neckLeaves++;
+			recheckRequested = true;
+			lastReachTick = Long.MIN_VALUE / 2;
+			reachCheck = null;
+			route = null;
+		}
+		leavingBreath = leave;
+		// Its breath lies there or it is still turning: what is out of reach now is not out of reach for good.
+		if (waitingForSpot && !DragonNeck.passes(dragon, strike, perchZones, neckWait)) waitingForSpot = false;
+	}
+
+	/** A strike at the neck found no spot or no clean way: true when that is no answer yet (stay, or look again shortly). */
+	private boolean neckKeepsOn(ServerPlayer player, MeleeReach.Verdict verdict, PathPlan plan) {
+		if (perchZones == null || !perchZones.low()) return false;
+		waitingForSpot = false;
+		DragonPerchSafety.Zones zones = perchZones;
+		neckSpot = null;
+		if (verdict == MeleeReach.Verdict.REACHABLE) {
+			List<PathNode> nodes = plan.nodes();
+			GridPosition spot = nodes.getLast().position();
+			if (DragonNeck.blockedStep(nodes, zones)) {
+				// It cannot jump up under the dragon, nor step down while it crouches: another spot, or none.
+				neckBlocked.add(spot);
+				for (GridPosition cell : lastReach.goals) if (cell.y() == spot.y() && zones.risesCell(cell) && spot.y() > nodes.getFirst().position().y()) neckBlocked.add(cell);
+				recheckRequested = true;
+				dropNeckRoute();
+				return true;
+			}
+			if (!DragonNeck.crosses(nodes, zones::unsafeCell)) {
+				neckSpot = spot;
+				return false;
+			}
+		}
+		if (leavingBreath) {
+			// Nowhere to go: hit until the breath comes; the breath reflex takes the body out then.
+			leaveRefused = true;
+			leavingBreath = false;
+		} else {
+			var dragon = DragonPerchSafety.perched(strike);
+			if (dragon == null || !DragonNeck.passes(dragon, strike, zones, neckWait)) return false;
+			waitingForSpot = true;
+			recheckRequested = true;
+		}
+		dropNeckRoute();
+		return true;
+	}
+
+	private void dropNeckRoute() {
+		route = null;
+		unseenRoute = null;
+		holdingForReach = false;
+	}
+
+	/** The spot the route led to, while the body stands over its edge and is still in the way or out of reach. */
+	private GridPosition unsettledSpot(ServerPlayer player, boolean canHit) {
+		if (neckSpot == null || route != null || CombatMoveText.feet(player).y() != neckSpot.y()
+				|| canHit && !leavingBreath) return null;
+		double off = CombatMoveText.horizontal(player.position(), neckSpot.x() + 0.5D, neckSpot.z() + 0.5D);
+		return off > 0.15D && off < 1.0D ? neckSpot : null;
 	}
 
 	/** A short step on this level, read only from seen/touched footing. BrinkGuard also catches coasting and shoves. */
@@ -827,7 +951,7 @@ public final class ServerFightController implements ServerController {
 		if (start == null) return false;
 		AABB box = strike.getBoundingBox();
 		double range = player.getAttackRangeWith(player.getMainHandItem()).effectiveMaxRange(player);
-		MeleeReach.ReachCells cells = reachCells(player, view, box, range, perchZones);
+		MeleeReach.ReachCells cells = reachCells(player, view, box, range, perchZones, leavingBreath, Set.copyOf(neckBlocked));
 		reachCheck = new ReachCheck(view, cells, start, new GridPosition(Mth.floor(strike.getX()), Mth.floor(strike.getY()),
 				Mth.floor(strike.getZ())), strike.position(), box, MeleeReach.searchRadius(distance),
 				SwimPlanning.breathNodes(player.getAirSupply()));
@@ -856,13 +980,14 @@ public final class ServerFightController implements ServerController {
 	}
 
 	private static MeleeReach.ReachCells reachCells(ServerPlayer player, ObservedTerrain view, AABB box, double range,
-			DragonPerchSafety.Zones perch) {
+			DragonPerchSafety.Zones perch, boolean leavingBreath, Set<GridPosition> blocked) {
 		AcquiredGeometry geometry = new AcquiredGeometry(player.level(), pos -> view.stateAt(new GridPosition(pos.getX(), pos.getY(), pos.getZ())));
 		double minimum = player.getAttackRangeWith(player.getMainHandItem()).effectiveMinRange(player)
 				- player.getAttackRangeWith(player.getMainHandItem()).hitboxMargin();
 		return new MeleeReach.ReachCells(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ, range,
 				// knownHit may be null (an unseen hit line): passed through as unknown, never unboxed.
-				cell -> perch != null && perch.unsafeCell(cell) ? Boolean.FALSE : MeleeReach.knownHit(cell, box, Math.max(0, minimum), range, geometry));
+				cell -> perch != null && (perch.unsafeCell(cell) || blocked.contains(cell) || leavingBreath && perch.coming(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D, DragonPerchSafety.LOW_CELL_SLACK)) ? Boolean.FALSE
+						: MeleeReach.knownHit(cell, perch != null && perch.crouchCell(cell) ? DragonNeck.CROUCH_EYE : MeleeReach.EYE_HEIGHT, box, Math.max(0, minimum), range, geometry));
 	}
 
 	private TickResult resumeReach(ServerPlayer player, ServerPathPlanner.CombatSlice slice, ServerPathPlanner.TickBudget budget) {
@@ -873,6 +998,13 @@ public final class ServerFightController implements ServerController {
 		if (check.search == null) {
 			if (!check.cells.advance(check.view, () -> !slice.over() && budget.tryPrepare())) return null;
 			Set<GridPosition> goals = check.cells.cells();
+			if (goals.isEmpty() && perchZones != null && perchZones.low() && !leavingBreath) {
+				// Nothing to hit from in sight yet: walk up to the nearest seen ground and look again there.
+				DragonPerchSafety.Zones zones = perchZones;
+				goals = DragonNeck.approach(check.view, strike.getX(), Mth.floor(strike.getY()), strike.getZ(),
+						CombatMoveText.horizontal(player.position(), strike.getX(), strike.getZ()), zones::unsafeCell);
+				check.goals = goals;
+			}
 			if (goals.isEmpty()) {
 				// No known spot in reach. A spot whose footing is unknown may still be one: that is not "unreachable".
 				boolean unseen = check.cells.undetermined() > 0;
@@ -887,7 +1019,7 @@ public final class ServerFightController implements ServerController {
 		boolean unseen = check.view.openUnknown();
 		boolean edge = check.search.boundaryReached();
 		MeleeReach.Verdict verdict = MeleeReach.verdict(planning.plan(), check.search.finished(), check.search.retainedNodes(),
-				check.cells.cells(), edge, unseen);
+				check.goals, edge, unseen);
 		String why = verdict == MeleeReach.Verdict.UNREACHABLE
 				? "no walkable route within " + check.radius + " blocks to a spot within reach"
 				: "no route through seen terrain to a spot within reach; one may continue "
@@ -902,6 +1034,7 @@ public final class ServerFightController implements ServerController {
 		check.verdict = verdict;
 		check.plan = plan;
 		reachFacts = describeReach(player, check, verdict, plan);
+		if (neckKeepsOn(player, verdict, plan)) return null;
 		switch (verdict) {
 			case REACHABLE -> {
 				List<PathNode> nodes = plan.nodes();
@@ -1400,7 +1533,7 @@ public final class ServerFightController implements ServerController {
 		ObservedTerrain view = ObservedTerrain.of(player);
 		AABB box = strike.getBoundingBox();
 		MeleeReach.ReachCells cells = reachCells(player, view, box,
-				player.getAttackRangeWith(player.getMainHandItem()).effectiveMaxRange(player), perchZones);
+				player.getAttackRangeWith(player.getMainHandItem()).effectiveMaxRange(player), perchZones, false, Set.of());
 		cells.advance(view, () -> true);
 		ReachCheck fresh = new ReachCheck(view, cells, CombatMoveText.feet(player), CombatMoveText.feet(player),
 				strike.position(), box, 0, 0);
@@ -1485,6 +1618,9 @@ public final class ServerFightController implements ServerController {
 
 	private TickResult finish(ServerPlayer player, TickResult result) {
 		if (bailout != null) bailout.cancel(player);
+		if (neckHits + neckCrouchTicks + neckLeaves + neckWaitTicks > 0) LOGGER.info(
+				"[neck-strike] {} hits {} (dragon {}), crouched {} ticks, stepped out from under the breath {} time(s), waited {} ticks for a spot, in the way of its body or breath {} ticks: {}",
+				player.getGameProfile().name(), neckHits, target.getHealth(), neckCrouchTicks, neckLeaves, neckWaitTicks, perchUnsafeTicks, result.reasonCode());
 		String currentCells = currentReachFacts(player);
 		if (totalHits == 0 && lastReach != null && reachFactsCurrent(player)
 				&& (result.reasonCode().equals("NO_SEEN_ROUTE") || result.reasonCode().equals("TARGET_UNREACHABLE")

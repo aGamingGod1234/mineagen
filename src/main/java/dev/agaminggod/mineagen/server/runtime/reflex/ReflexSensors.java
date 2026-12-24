@@ -707,6 +707,7 @@ public final class ReflexSensors {
 	/** A harmful cloud (dragon breath) the player is in or near; the point is its centre at the player's height. */
 	private static Reading cloud(ServerPlayer player, double within) {
 		var cloud = dev.agaminggod.mineagen.server.perception.CloudDanger.nearestHarmful(player, within);
+		if (cloud != null && dev.agaminggod.mineagen.server.runtime.controller.DragonNeck.standsClear(player, cloud)) return Reading.FALSE;
 		return cloud == null ? Reading.FALSE : new Reading(true, null, new Vec3(cloud.getX(), player.getY(), cloud.getZ()));
 	}
 

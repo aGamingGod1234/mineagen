@@ -145,7 +145,11 @@ public final class MeleeReach {
 	}
 
 	static boolean clearHit(GridPosition cell, AABB box, double minimum, double reach, BiPredicate<Vec3, Vec3> clear) {
-		Vec3 eye = new Vec3(cell.x() + .5D, cell.y() + EYE_HEIGHT, cell.z() + .5D);
+		return clearHit(cell, EYE_HEIGHT, box, minimum, reach, clear);
+	}
+
+	static boolean clearHit(GridPosition cell, double eyeHeight, AABB box, double minimum, double reach, BiPredicate<Vec3, Vec3> clear) {
+		Vec3 eye = new Vec3(cell.x() + .5D, cell.y() + eyeHeight, cell.z() + .5D);
 		if (box.distanceToSqr(eye) < minimum * minimum) return false;
 		return EntityHitboxSight.point(eye, box, aim -> {
 			Vec3 hit = EntityHitboxSight.intersection(eye, aim, box);
@@ -155,8 +159,12 @@ public final class MeleeReach {
 
 	/** Null means that an unseen ray cell or shape dependency prevents deciding whether any part is exposed. */
 	static Boolean knownHit(GridPosition cell, AABB box, double minimum, double reach, AcquiredGeometry geometry) {
+		return knownHit(cell, EYE_HEIGHT, box, minimum, reach, geometry);
+	}
+
+	static Boolean knownHit(GridPosition cell, double eyeHeight, AABB box, double minimum, double reach, AcquiredGeometry geometry) {
 		boolean[] unknown = {false};
-		boolean hit = clearHit(cell, box, minimum, reach, (eye, point) -> {
+		boolean hit = clearHit(cell, eyeHeight, box, minimum, reach, (eye, point) -> {
 			boolean clear = geometry.clearLine(eye, point);
 			unknown[0] |= geometry.unknownLine();
 			return clear;
