@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 
@@ -15,7 +16,7 @@ public final class VoidColumn {
 	public static boolean below(Level level, int x, int fromY, int z) {
 		int bottom = level.getMinY();
 		if (fromY < bottom) return true;
-		if (!level.hasChunkAt(new BlockPos(x, fromY, z))) return false;
+		if (!ReadyChunks.ready(level, new BlockPos(x, fromY, z))) return false;
 		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 		for (int y = fromY; y >= bottom; y--) {
 			var state = level.getBlockState(cursor.set(x, y, z));

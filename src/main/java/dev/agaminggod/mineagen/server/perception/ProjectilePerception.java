@@ -73,7 +73,8 @@ public final class ProjectilePerception {
 			if (!visibility.canSeeEntity(projectile)) continue;
 			eta = impactSeconds(projectile.position(), projectile.getDeltaMovement(), agent.getBoundingBox(), agent.getDeltaMovement(),
 					fireball, HIT_MARGIN,
-					(from, to) -> agent.level().clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, projectile))
+					// Ground still being made is not known to stop it.
+					(from, to) -> !ObservationVisibility.hasLoadedSightPath(agent.level(), from, to) || agent.level().clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, projectile))
 							.getType() == HitResult.Type.MISS);
 			if (!Double.isFinite(eta)) continue;
 			String uuid = projectile.getUUID().toString();
