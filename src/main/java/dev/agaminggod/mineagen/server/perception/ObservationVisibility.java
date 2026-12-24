@@ -502,6 +502,21 @@ public final class ObservationVisibility {
 		return true;
 	}
 
+	/** Where a sight line of {@code range} ends, short of ground that cannot be read yet: {@code pending} when that ground is still being made. */
+	public record ReadyLine(Vec3 end, boolean whole, boolean pending) { }
+
+	/** The line along the unit {@code direction}, with no end when the eye's own ground is unfinished. A whole one ends exactly at {@code range}. */
+	public static ReadyLine readyLine(ServerLevel level, Vec3 eye, Vec3 direction, double range) {
+		boolean[] cut = new boolean[2];
+		Vec3 end = ServerObservationCollector.loadedSightEndpoint(eye, direction, range, cell -> {
+			if (ReadyChunks.ready(level, cell)) return true;
+			cut[0] = true;
+			cut[1] = level.hasChunkAt(cell);
+			return false;
+		});
+		return new ReadyLine(end, !cut[0], cut[1]);
+	}
+
 	static boolean hasLoadedSightPath(Vec3 origin, Vec3 target, Predicate<BlockPos> loaded) {
 		Vec3 delta = target.subtract(origin);
 		double distance = delta.length();
