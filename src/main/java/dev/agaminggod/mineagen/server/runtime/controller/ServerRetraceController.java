@@ -289,5 +289,9 @@ public final class ServerRetraceController implements ServerController {
   return String.format(java.util.Locale.ROOT,"%s; completed %d/%d waypoints; at %.1f,%.1f,%.1f; covered %.1f route blocks; %.1f route blocks remaining including final approach",why,done,count,x,y,z,covered,left);
  }
  private double progress() {return path==null?0:Math.min(0.99,(double)index/Math.max(1,path.points().size()));}
+ private boolean passesResume;
+ /** Tells the walking leg when a reflex gives the body back, so what the reflex cost is not taken for a new hit. */
+ public ServerRetraceController passesResume() { passesResume=true; return this; }
+ @Override public void resumed(ServerPlayer p) {if(passesResume && leg!=null) leg.resumed(p);}
  @Override public void cancel(ServerPlayer p) {if(leg!=null) leg.cancel(p);if(portalLeg!=null) portalLeg.cancel(p);}
 }

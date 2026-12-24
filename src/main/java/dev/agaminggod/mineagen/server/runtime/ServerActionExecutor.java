@@ -844,18 +844,18 @@ public final class ServerActionExecutor {
 					back.remove("distance");
 					back.addProperty("x", target[0]);
 					back.addProperty("z", target[1]);
-					yield ActiveAction.controller(request, player, carriesOn(request, back, false, RETRACE_TIMEOUT_MS, order -> retraceController(request, player, order, arguments.toString())));
+					yield ActiveAction.controller(request, player, carriesOn(request, player, back, false, RETRACE_TIMEOUT_MS, order -> retraceController(request, player, order, arguments.toString())));
 				}
 				JsonObject trip = arguments.deepCopy();
 				trip.remove("yaw");
 				trip.remove("distance");
 				trip.addProperty("x", target[0]);
 				trip.addProperty("z", target[1]);
-				yield ActiveAction.controller(request, player, carriesOn(request, trip, false, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.DEFAULT_TIMEOUT_MS, order -> travelController(request, player, order)));
+				yield ActiveAction.controller(request, player, carriesOn(request, player, trip, false, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.DEFAULT_TIMEOUT_MS, order -> travelController(request, player, order)));
 			}
 			case DIG_TO -> {
 				JsonObject dig = arguments.deepCopy();
-				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, DIG_TIMEOUT_MS, order -> digController(request, order).mayTakeLonger()));
+				yield ActiveAction.controller(request, player, carriesOn(request, player, dig, true, DIG_TIMEOUT_MS, order -> digController(request, order).mayTakeLonger()));
 			}
 			case MINE_VEIN -> {
 				BlockPos at = blockPosition(arguments);
@@ -2240,8 +2240,26 @@ public final class ServerActionExecutor {
 						arguments, y, x, z, digTimeoutMs, player.blockPosition().getY())));
 	}
 
+	/** The walk or dig, or with body.leaveSpot the same one that first gets off the spot where the last one ended badly. */
+	private ServerController carriesOn(ServerActionRequest request, ServerPlayer player, JsonObject order, boolean dig, long defaultTimeoutMs, java.util.function.Function<JsonObject, ServerController> maker) {
+		if (!dev.agaminggod.mineagen.server.runtime.controller.LeaveSpot.enabled()) return dealsWith(request, order, dig, defaultTimeoutMs, maker);
+		return new dev.agaminggod.mineagen.server.runtime.controller.LeaveSpot(order, dig,
+				order.has("minHealth") ? (float) number(order, "minHealth") : dev.agaminggod.mineagen.server.perception.ThreatPerception.DIG_LOW_HEALTH, order.has("timeoutMs") ? integer(order, "timeoutMs") : defaultTimeoutMs, GameClock.nowMs(),
+				left -> dealsWith(request, left, dig, defaultTimeoutMs, maker), (place, run, limitMs) -> {
+					if (run) return new ServerNavigationController(Vec3.atBottomCenterOf(place), 1.0D, true, GameClock.nowMs(), limitMs, false);
+					JsonObject back = new JsonObject();
+					back.addProperty("x", place.getX() + 0.5D);
+					back.addProperty("y", place.getY());
+					back.addProperty("z", place.getZ() + 0.5D);
+					back.addProperty("timeoutMs", limitMs);
+					back.addProperty("build", false);
+					for (String kept : java.util.List.of("minHealth", "fightThrough", "stopWhenSeen")) if (order.has(kept)) back.add(kept, order.get(kept).deepCopy());
+					return retraceController(request, player, back, back.toString()).passesResume();
+				});
+	}
+
 	/** The walk or dig itself, or with body.carryOnTool, body.carryOnMob or body.loneMob the same one that deals with those stops and goes on. */
-	private ServerController carriesOn(ServerActionRequest request, JsonObject order, boolean dig, long defaultTimeoutMs, java.util.function.Function<JsonObject, ServerController> maker) {
+	private ServerController dealsWith(ServerActionRequest request, JsonObject order, boolean dig, long defaultTimeoutMs, java.util.function.Function<JsonObject, ServerController> maker) {
 		boolean tools = dev.agaminggod.mineagen.server.Switches.get("body.carryOnTool");
 		// An explicit fightThrough:false keeps every mob stop, as on a plain walk.
 		boolean mayFight = !(order.has("fightThrough") && !bool(order, "fightThrough"));

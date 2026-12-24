@@ -44,7 +44,7 @@ public final class CarryOnController implements ServerController {
 
 	private static final long FIGHT_MS = 30_000L;
 	private static final long BACK_MS = 30_000L;
-	private static final int LOW_FOOD = ThreatPerception.TRAVEL_LOW_FOOD;
+	static final int LOW_FOOD = ThreatPerception.TRAVEL_LOW_FOOD;
 	private static final double LONE_NEAR = ThreatPerception.ORDER_LONE_NEAR;
 	/** It is fought where the work is: a step or two, never a walk after it. */
 	private static final double LONE_LEASH = 3.0D;
@@ -128,6 +128,7 @@ public final class CarryOnController implements ServerController {
 
 	/** The controller moving the body now: the executor's hazard and report rules look at that one. */
 	public static ServerController acting(ServerController controller) {
+		if (controller instanceof LeaveSpot leave) return acting(leave.now());
 		return !(controller instanceof CarryOnController carry) ? controller : carry.between != null ? carry.between : carry.inner;
 	}
 

@@ -181,6 +181,11 @@ public final class ServerTravelController implements ServerController {
 	private int cutTicks, bambooTried;
 	private double legAllowedBacktrack = BACKTRACK;
 	private String lastLegFailure, buildRefusal, buildRefusalCode;
+	/** With travel.otherMove, else null. */
+	private final OtherMove others = OtherMove.enabled() ? new OtherMove() : null;
+	private long builtOnAt;
+	/** Failed legs before a pacing walk tried to build, or -1: a try that finds nothing to build changes nothing. */
+	private int pacedLegs = -1;
 	private float lookYaw, lookPitch;
 	private boolean glanced;
 	/** Ticks spent watching a mined shaft's headroom cell before pillaring into it, or -1. */
@@ -540,6 +545,7 @@ public final class ServerTravelController implements ServerController {
 			}
 		}
 		if (still == TravelStallWatch.Verdict.STALLED) {
+			if (DEBUG) LOGGER.info("TRAVEL_STALLED phase={} {}", phase, bodyFacts(player));
 			if (TravelStallWatch.buildFirst(build, buildRefusal != null, failedLegs >= FAILED_LEGS_BEFORE_BUILD,
 					phase == Phase.PLAN || phase == Phase.LEG || phase == Phase.LOOK, stallBuildAt == null ? Double.POSITIVE_INFINITY : stallBuildAt.distanceTo(position))) {
 				// Legs and looks going nowhere before the failed legs that start building ran out: build on from here now.
@@ -775,7 +781,7 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/** Visible hostiles in range and mobs targeting the body from further. */
-	private static java.util.List<Mob> hostiles(ServerPlayer player) {
+	static java.util.List<Mob> hostiles(ServerPlayer player) {
 		AABB box = player.getBoundingBox().inflate(TARGETING_RANGE);
 		return player.level().getEntitiesOfClass(Mob.class, box, mob -> mob.isAlive()
 				&& ThreatPerception.isHostileTo(mob, player)
@@ -1179,6 +1185,13 @@ public final class ServerTravelController implements ServerController {
   if (failedLegs >= MAX_FAILED_LEGS) return fail(player, buildRefusal == null ? "NO_ROUTE" : buildRefusalCode, "No seen leg gets closer"
 				+ (buildRefusal == null ? "" : ", and building cannot continue: " + buildRefusal) + lastFailureText());
 		boolean ascent = directAscent(player);
+		if (others != null && build && !ascent && buildRefusal == null && failedLegs < FAILED_LEGS_BEFORE_BUILD && OtherMove.paces(nowEpochMs - Math.max(bestAt, builtOnAt))) {
+			others.acts(feet(player), "paces: builds one run");
+			pacedLegs = failedLegs;
+			failedLegs = FAILED_LEGS_BEFORE_BUILD;
+			// One run of building, then walking is tried again.
+			builtOnAt = nowEpochMs;
+		}
 		boolean buildNow = build && failedLegs >= FAILED_LEGS_BEFORE_BUILD && buildRefusal == null;
 		long pickStarted = System.nanoTime();
 		TravelCheckpoints.Checkpoint next = null;
@@ -1245,9 +1258,9 @@ public final class ServerTravelController implements ServerController {
 			return swimTick(player, nowEpochMs);
 		}
 		if (!build) return fail(player, "NO_ROUTE", "No seen standing spot ahead gets closer, and build is false" + wayFailureText() + lastFailureText());
-		if (descent != null && digs < MAX_DIGS && (digsDown(player.getY(), targetY, heightTolerance(), digNearBelow()) || !surfacedHere(player) && digsUp(player.getY(), targetY, heightTolerance())))
+		if (pacedLegs < 0 && descent != null && digs < MAX_DIGS && (digsDown(player.getY(), targetY, heightTolerance(), digNearBelow()) || !surfacedHere(player) && digsUp(player.getY(), targetY, heightTolerance())))
 			return startDig(player, nowEpochMs);
-		if (buildRefusal != null) return fail(player, buildRefusalCode, "No seen way on toward the target, and building cannot continue: " + buildRefusal + lastFailureText());
+		if (buildRefusal != null && (others == null || retreatCode != null || !others.goesOn(buildRefusalCode))) return fail(player, buildRefusalCode, "No seen way on toward the target, and building cannot continue: " + buildRefusal + lastFailureText());
 		return startBuild(player, world, nowEpochMs);
 	}
 
@@ -1662,7 +1675,7 @@ public final class ServerTravelController implements ServerController {
    }
    best=headroom!=null?headroom:new TravelBuilder.Plan(TravelBuilder.Kind.PILLAR,Direction.NORTH,1,null,null);
   }
-		if (best == null) for (Direction direction : directionsToward(player)) {
+		if (best == null) for (Direction direction : others == null ? directionsToward(player) : others.ways(feet, directionsToward(player))) {
 			TravelBuilder.Plan plan = TravelBuilder.decide(world, states(world), feet, direction, haveBlocks, climb);
 			if (plan.possible() && plan.kind() == TravelBuilder.Kind.TUNNEL) {
 				TunnelRefusal why = tunnelRefusal(player, world, feet, direction);
@@ -1671,7 +1684,12 @@ public final class ServerTravelController implements ServerController {
 					if (why.toolProblem()) toolRefusal = why;
 				}
 			}
-			if (plan.possible()) { best = plan; break; }
+			if (others != null && plan.possible() && others.spent(feet, direction, plan.kind())) plan = TravelBuilder.Plan.refuse(direction, "failed-before", "the " + plan.kind().name().toLowerCase(Locale.ROOT) + " " + direction + " failed here before");
+			if (plan.possible()) {
+				best = plan;
+				if (others != null) others.goesRound(direction, directionsToward(player));
+				break;
+			}
 			if (!plan.possible() && firstRefusal == null) firstRefusal = plan;
 		}
 		if (best == null && firstRefusal != null && "unseen".equals(firstRefusal.refusalCode()) && !glanced) {
@@ -1684,13 +1702,22 @@ public final class ServerTravelController implements ServerController {
 			return look(player, nowEpochMs);
 		}
 		glanced = false;
+		if (best == null && pacedLegs >= 0) {
+			failedLegs = pacedLegs;
+			pacedLegs = -1;
+			others.acts(feet, "found nothing to build while pacing: walks on");
+			phase = Phase.PLAN;
+			return TickResult.running(progress(player));
+		}
+		pacedLegs = -1;
 		if (best == null) {
 			// A local tool stop, not global unreachability: both candidate headings were considered.
 			if (toolRefusal != null) return fail(player, toolRefusal.code(), "A tunnel heading needs a usable tool: " + toolRefusal.message());
 			// Building is blocked here: other seen legs may still lead on, so try those before stopping.
 			buildRefusalCode = firstRefusal != null && "out-of-blocks".equals(firstRefusal.refusalCode()) ? "OUT_OF_BLOCKS" : "NO_ROUTE";
+			String before = others != null && buildRefusal != null ? "; before that: " + buildRefusal : "";
 			buildRefusal = (firstRefusal == null ? "no direction toward the target can be walked or built" : firstRefusal.refusal())
-					+ ("OUT_OF_BLOCKS".equals(buildRefusalCode) ? offHotbarText(player) : "");
+					+ ("OUT_OF_BLOCKS".equals(buildRefusalCode) ? offHotbarText(player) : "") + before;
 			if (DEBUG) LOGGER.info("TRAVEL_BUILD_REFUSED at={} {}", cell(feet), buildRefusal);
 			phase = Phase.PLAN;
 			return TickResult.running(progress(player));
@@ -1819,6 +1846,7 @@ public final class ServerTravelController implements ServerController {
 			TravelBuilder.Plan next = TravelBuilder.decide(world, states(world), feet(player), buildDirection, TravelBuilder.blockSlot(player) >= 0,
 					Double.isFinite(targetY) ? (int) Math.floor(targetY) - feet(player).y() : 0);
 			if (next.possible() && next.kind() == TravelBuilder.Kind.TUNNEL && tunnelRefusal(player, world, feet(player), buildDirection) != null) next = null;
+			if (others != null && next != null && next.possible() && others.spent(feet(player), buildDirection, next.kind())) next = null;
 			if (DEBUG) LOGGER.info("TRAVEL_BUILD_NEXT at={} plan={} {}", cell(feet(player)), next == null ? "-" : next.kind(), next == null ? "" : next.possible() ? next.direction() : next.refusal());
 			if (next != null && !next.possible() && "unseen".equals(next.refusalCode()) && !glanced) {
 				// Bridging faces backwards: look ahead along the line before judging the next cell.
@@ -1846,17 +1874,36 @@ public final class ServerTravelController implements ServerController {
 		buildRun = 0;
 		buildDirection = null;
 		failedLegs = 0;
+		builtOnAt = nowEpochMs;
 		// No looks after a build run (the march itself shows more), and refused legs stay refused.
 		buildRefusal = null;
 		phase = Phase.PLAN;
 		return null;
 	}
 
+	/** Where the body is and what it stands in, for the debug log only. */
+	private static String bodyFacts(ServerPlayer player) {
+		StringBuilder text = new StringBuilder(String.format(Locale.ROOT, "at=%.2f,%.2f,%.2f move=%.3f,%.3f,%.3f ground=%s water=%s swims=%s climbs=%s;", player.getX(), player.getY(), player.getZ(),
+				player.getDeltaMovement().x, player.getDeltaMovement().y, player.getDeltaMovement().z, player.onGround(), player.isInWater(), player.isUnderWater(), player.onClimbable()));
+		BlockPos feet = player.blockPosition();
+		for (int dy = -1; dy <= 2; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++)
+			text.append(dx == -1 && dz == -1 ? " y" + dy + ":" : ",").append(player.level().getBlockState(feet.offset(dx, dy, dz)).toString().replaceAll("Block\\{minecraft:|\\}", ""));
+		return text.toString();
+	}
+
 	private TickResult moveFailed(ServerPlayer player, String why) {
 		releaseInput(player);
-		if (DEBUG) LOGGER.info("TRAVEL_MOVE_FAILED {}", why);
+		if (DEBUG) LOGGER.info("TRAVEL_MOVE_FAILED {} move={} span={} sneak={} {}", why, move, stepSpan, stepSneak, bodyFacts(player));
 		buildRefusalCode = "BUILD_FAILED";
 		buildRefusal = why;
+		if (others != null && move != null) {
+			others.failed(moveFeet, move.direction(), move.kind());
+			// Another move comes now: the time on this one is not standing still.
+			if (retreatCode == null && others.goesOn(buildRefusalCode)) {
+				stallWatch.reset();
+				others.acts(moveFeet, "goes on after a failed " + move.kind() + " " + move.direction() + ": " + why);
+			}
+		}
 		failedLegs++;
 		looks = 0;
 		phase = Phase.PLAN;
@@ -2060,7 +2107,9 @@ public final class ServerTravelController implements ServerController {
 			return null;
 		}
 		float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-		boolean jump = goal.y() > moveFeet.y() && player.onGround() && dx * dx + dz * dz < 1.44D && feet(player).y() < goal.y();
+		// Feet in water never touch the ground: with travel.otherMove the jump is held there too, which lifts the body over the rim.
+		boolean jump = goal.y() > moveFeet.y() && (player.onGround() || others != null && player.isInWater()) && dx * dx + dz * dz < 1.44D && feet(player).y() < goal.y();
+		if (jump && !player.onGround()) others.acts(moveFeet, "jumps out of water");
 		apply(player, new AgentInputStates.MotorTarget(yaw, 30.0F, true, jump, stepSpan >= 4 && dx * dx + dz * dz > 4.0D && !stepSneak && player.getFoodData().getFoodLevel() > SPRINT_FOOD), stepSneak, false, false, nowEpochMs);
 		return null;
 	}
@@ -2373,7 +2422,16 @@ public final class ServerTravelController implements ServerController {
 		}
 		if (moveTicks > 400) return moveFailed(player, "Could not mine through " + cell(target));
 		// Aim near eye height on the visible block face, rather than swinging to each block's centre.
-		float[] look = TravelBuilder.lookAt(player.getEyePosition(), TravelBuilder.miningAim(player.getEyePosition(), target));
+		Vec3 aim = TravelBuilder.miningAim(player.getEyePosition(), target);
+		if (others != null) {
+			// A thin block (dripstone, a fence, a chain) stands off the face of its cell: that aim passes beside it.
+			net.minecraft.world.phys.shapes.VoxelShape shape = state.getShape(player.level(), target);
+			if (!shape.isEmpty() && !state.isCollisionShapeFullBlock(player.level(), target)) {
+				aim = shape.bounds().getCenter().add(Vec3.atLowerCornerOf(target));
+				others.acts(moveFeet, "aims at the thin block at " + cell(target));
+			}
+		}
+		float[] look = TravelBuilder.lookAt(player.getEyePosition(), aim);
 		BlockHitResult hit = TravelBuilder.crosshair(player);
 		boolean aimed = hit != null && hit.getBlockPos().equals(target);
 		if (aimed && handSlot >= 0) claimHandPassage(body);

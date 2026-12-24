@@ -755,6 +755,18 @@ export const SWITCHES = Object.freeze([
 		reason: 'Where water would end a walk or dig (WATER_AHEAD, or TUNNEL_FLOODED by water), the body plans the quickest way past it over the ground it has seen and takes it: it fills what leaks with blocks from the bag, digs those out again where the way goes, wades, swims up, or begins again some way off; at most six times and two minutes an order. It never opens a cell beside seen lava, and with little breath left it goes for air (needs dig.leaveWater). Before, the order ended there.',
 		readers: ['WaterCrossing.java enabled (per walk and dig)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// LeaveSpot.java enabled(): per walk or dig.
+	entry({ name: 'body.leaveSpot', env: 'MINEAGEN_BODY_LEAVE_SPOT', property: 'mineagen.body.leaveSpot', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A travel_to or dig_to that begins where the one before it ended in water or lava, by a mob or with no way on first goes back, for at most 20 s of its own time, to the last dry ground the body itself stood on 6 to 24 blocks away, and is then done as asked. Nothing when its aim is right there, when no such ground is known, or when the way back was already taken from that spot. Before, it began on the bad spot.',
+		readers: ['LeaveSpot.java enabled (per travel_to and dig_to)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// OtherMove.java enabled(): per walk.
+	entry({ name: 'travel.otherMove', env: 'MINEAGEN_TRAVEL_OTHER_MOVE', property: 'mineagen.travel.otherMove', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A walk that may build and could not take one step, bridge, pillar or tunnel block tries another move from there (at most six failed moves a walk), jumps a step up out of water, and digs or builds on when its legs got it no closer for 25 s. Before, one failed move switched building off for the rest of the walk, a body in water never jumped, and a walk whose legs all arrived could pace until it gave up.',
+		readers: ['OtherMove.java enabled (per walk)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

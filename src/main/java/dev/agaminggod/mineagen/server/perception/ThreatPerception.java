@@ -125,6 +125,8 @@ public final class ThreatPerception {
 	public static final double PASS_CREEPER_DIG = 5.0D, PASS_CREEPER_WALK = 7.0D;
 	/** A mob is passed only with at least this much health. */
 	public static final float PASS_MOB_HEALTH = 10.0F;
+	/** An order that begins by the mob the last one ended for goes away from it when it is this near, to ground this much farther from it. */
+	public static final double LEFT_BEHIND_RANGE = 16.0D, LEFT_BEHIND_GAIN = 6.0D;
 
 	public record Entry(String uuid, String type, double distance, double bearing, boolean targeting,
 			boolean swelling, boolean lineOfSight, List<String> signals, double risk, Map<String, Double> riskFactors,
