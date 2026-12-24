@@ -231,7 +231,8 @@ public final class CarryOnController implements ServerController {
 		UUID named = CarryOnRules.mob(result.message());
 		// A hit names no mob in its message: the one that dealt it, or nobody (a fall, a fire), which is the model's call.
 		Mob mob = named != null ? player.level().getEntity(named) instanceof Mob seen ? seen : null
-				: player.getLastHurtByMob() instanceof Mob hitter && player.tickCount - player.getLastHurtByMobTimestamp() < 20 ? hitter : null;
+				: player.getLastDamageSource() != null && player.getLastDamageSource().getEntity() instanceof Mob hitter && player.getLastHurtByMob() == hitter
+						&& player.tickCount - player.getLastHurtByMobTimestamp() < 20 ? hitter : null;
 		// Too far to come: a mob is met where the work is, never chased.
 		if (mob == null || !mob.isAlive() || passed(player, mob) || player.distanceTo(mob) > CarryOnRules.PACK_RANGE) return null;
 		List<Mob> pack = pack(player, mob);
