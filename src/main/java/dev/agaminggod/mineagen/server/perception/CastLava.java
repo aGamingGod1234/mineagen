@@ -1,11 +1,13 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Function;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
@@ -25,9 +27,19 @@ public final class CastLava {
 		return Math.max(1, FRAME_CELLS - obsidian);
 	}
 
+	/** False only for a pool seen to be too small: one that runs into ground still being made is not known to be small. */
 	public static boolean usable(ServerPlayer player, BlockPos source) {
-		BlockState state = player.level().getBlockState(source);
-		return !lava(state) || sources(player.level()::getBlockState, source, needed(player)) >= needed(player);
+		return usable(player.level(), source, needed(player));
+	}
+
+	static boolean usable(ServerLevel level, BlockPos source, int needed) {
+		boolean[] unread = {false};
+		Function<BlockPos, BlockState> world = position -> {
+			BlockState state = ReadyChunks.state(level, position);
+			if (state == null) unread[0] = true;
+			return state;
+		};
+		return !lava(world.apply(source)) || sources(world, source, needed) >= needed || unread[0];
 	}
 
 	/** Sources a bucket takes in the pool of {@code source}, counted up to {@code cap} within 16 blocks across and 3 below it. */

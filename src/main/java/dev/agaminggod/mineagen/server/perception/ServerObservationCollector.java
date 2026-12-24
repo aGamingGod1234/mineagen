@@ -19,6 +19,7 @@ import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuCapabilityRegistry;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuInspection;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuStackIdentity;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import dev.agaminggod.mineagen.world.WorldMutationRevisionAccess;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -443,7 +444,7 @@ public final class ServerObservationCollector {
 			}
 			case "block" -> {
 				BlockPos position = new BlockPos(query.get("x").getAsInt(), query.get("y").getAsInt(), query.get("z").getAsInt());
-				if (!agent.level().hasChunkAt(position) || !ObservationVisibility.canSeeBlock(agent.level(), agent, position)) {
+				if (!ReadyChunks.ready(agent.level(), position) || !ObservationVisibility.canSeeBlock(agent.level(), agent, position)) {
 					throw new AgentDomainException("TARGET_NOT_VISIBLE", "Block must be in the current visible, loaded view");
 				}
 				if (!agent.isWithinBlockInteractionRange(position, 0.0D)) {
@@ -490,7 +491,7 @@ public final class ServerObservationCollector {
 				ObservationVisibility.Frame visibility = ObservationVisibility.frame(agent.level(), agent);
 				JsonArray visible = nearbyTransactionTargets(
 						rawSpatialObservation(agent.level(), agent, agent.blockPosition()).containers(), agent.level()::getBlockState,
-						target -> agent.level().hasChunkAt(target) && visibility.canSeeBlock(target), agent.position(),
+						target -> ReadyChunks.ready(agent.level(), target) && visibility.canSeeBlock(target), agent.position(),
 						target -> agent.isWithinBlockInteractionRange(target, 0.0D), Integer.MAX_VALUE);
 				result = ObservationPage.collect(visible.size(), offset, limit, index -> visible.get(index).getAsJsonObject(),
 						"current_visible_menu_blocks_in_13_by_7_by_13_cube");
@@ -731,7 +732,7 @@ public final class ServerObservationCollector {
 		}
 		if (sighted != null) value.add("sighted", sighted);
 		value.add("nearbyContainers", nearbyTransactionTargets(raw.containers(), level::getBlockState,
-				target -> level.hasChunkAt(target) && visibility.canSeeBlock(target), agent.position(),
+				target -> ReadyChunks.ready(level, target) && visibility.canSeeBlock(target), agent.position(),
 				target -> agent.isWithinBlockInteractionRange(target, 0.0D)));
 		return value;
 	}
@@ -741,7 +742,10 @@ public final class ServerObservationCollector {
 				position, worldMutationRevision(level, position, BLOCK_RADIUS));
 		RawSpatialObservation.Key previous = spatialKeys.put(agentId, key);
 		if (previous != null && !previous.equals(key)) spatialCache.invalidate(previous);
-		return spatialCache.getOrCompute(key, level.getGameTime(), () -> rawSpatialObservation(level, agent, position));
+		RawSpatialObservation raw = spatialCache.getOrCompute(key, level.getGameTime(), () -> rawSpatialObservation(level, agent, position));
+		// Freshly made ground records a change, but ground that only regains its place in memory does not: a scan that missed it is not kept.
+		if (raw.pending()) spatialCache.invalidate(key);
+		return raw;
 	}
 
 	private static LandmarkSampleKey landmarkKey(AgentId agentId, ServerLevel level, ServerPlayer agent, BlockPos position) {
@@ -770,7 +774,7 @@ public final class ServerObservationCollector {
 	}
 
 	private SightSample sightSample(ServerLevel level, ServerPlayer agent, BlockPos position, LandmarkSampleKey landmarkKey) {
-		return landmarkCache.getOrCompute(
+		SightSample sample = landmarkCache.getOrCompute(
 			landmarkKey,
 			level.getGameTime(),
 			() -> {
@@ -780,6 +784,8 @@ public final class ServerObservationCollector {
 				return rays;
 			}
 		);
+		if (sample.pending()) landmarkCache.invalidate(landmarkKey);
+		return sample;
 	}
 
 	static RawSpatialObservation.Key spatialKey(AgentId agentId, String dimension, BlockPos position, long revision) {
@@ -861,7 +867,7 @@ public final class ServerObservationCollector {
 
 	static JsonObject crosshair(ServerPlayer agent) {
 		double reach = Math.max(agent.blockInteractionRange(), agent.entityInteractionRange());
-		HitResult block = agent.pick(reach, 0.0F, false);
+		HitResult block = agent.pick(readyReach(agent, reach), 0.0F, false);
 		Vec3 eye = agent.getEyePosition();
 		Vec3 view = agent.getViewVector(0.0F).scale(reach);
 		double distanceSquared = block.getType() == HitResult.Type.MISS ? reach * reach : eye.distanceToSqr(block.getLocation());
@@ -880,6 +886,15 @@ public final class ServerObservationCollector {
 			return result;
 		}
 		return rayTarget(block, position -> BuiltInRegistries.BLOCK.getKey(agent.level().getBlockState(position).getBlock()).toString());
+	}
+
+	/** How far along the crosshair every block can be read now: {@code reach}, or short of ground still being made. */
+	private static double readyReach(ServerPlayer agent, double reach) {
+		// The same eye and view as Entity.pick at partial tick 0.
+		Vec3 eye = agent.getEyePosition(0.0F), view = agent.getViewVector(0.0F);
+		double ready = reach;
+		while (ready > 0.0D && !ObservationVisibility.hasLoadedSightPath(agent.level(), eye, eye.add(view.scale(ready)))) ready -= 0.25D;
+		return Math.max(0.0D, ready);
 	}
 
 	private static JsonObject menuIdentity(ServerPlayer agent) {
@@ -1276,11 +1291,15 @@ public final class ServerObservationCollector {
 		ArrayList<BlockObservationOrdering.Candidate> candidates = new ArrayList<>();
 		ArrayList<RawSpatialObservation.ContainerCandidate> containers = new ArrayList<>();
 		BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
+		boolean pending = false;
 		for (int y = -BLOCK_VERTICAL_RADIUS; y <= BLOCK_VERTICAL_RADIUS; y++) {
 			for (int x = -BLOCK_RADIUS; x <= BLOCK_RADIUS; x++) {
 				for (int z = -BLOCK_RADIUS; z <= BLOCK_RADIUS; z++) {
 					position.set(center.getX() + x, center.getY() + y, center.getZ() + z);
-					if (!level.hasChunkAt(position)) continue;
+					if (!ReadyChunks.ready(level, position)) {
+						pending |= ReadyChunks.pending(level, position);
+						continue;
+					}
 					BlockState state = level.getBlockState(position);
 					if (state.isAir()) continue;
 					String blockId = blockId(state.getBlock());
@@ -1304,7 +1323,7 @@ public final class ServerObservationCollector {
 				.thenComparingInt(RawSpatialObservation.ContainerCandidate::y)
 				.thenComparingInt(RawSpatialObservation.ContainerCandidate::x)
 				.thenComparingInt(RawSpatialObservation.ContainerCandidate::z));
-		return new RawSpatialObservation(blocks, List.copyOf(containers));
+		return new RawSpatialObservation(blocks, List.copyOf(containers), pending);
 	}
 
 	private static JsonArray blocks(
@@ -1327,7 +1346,7 @@ public final class ServerObservationCollector {
 				MAX_BLOCK_VISIBILITY_CHECKS_PER_TYPE,
 				selectable -> {
 					BlockPos target = center.offset(selectable.x(), selectable.y(), selectable.z());
-					if (!level.hasChunkAt(target)) return false;
+					if (!ReadyChunks.ready(level, target)) return false;
 					BlockObservationOrdering.Candidate current = refreshCurrentBlockCandidate(
 							selectable, center, level::getBlockState);
 					if (current == null) return false;
@@ -1447,9 +1466,10 @@ public final class ServerObservationCollector {
 	}
 
 	/** Sight-ray surfaces (landmarks) plus each hit block and the open cell in front, cached per quantized view. */
-	record SightSample(List<VisibleSurfaceCandidate> surfaces, List<BlockPos> hits, List<BlockPos> openings) {
+	/** {@code pending}: a line stopped at ground still being made, so this sample is only good for one look. */
+	record SightSample(List<VisibleSurfaceCandidate> surfaces, List<BlockPos> hits, List<BlockPos> openings, boolean pending) {
 		SightSample(List<VisibleSurfaceCandidate> surfaces) {
-			this(surfaces, List.of(), List.of());
+			this(surfaces, List.of(), List.of(), false);
 		}
 	}
 
@@ -1505,7 +1525,7 @@ public final class ServerObservationCollector {
 		Sighted computed = sightedNow(agentId, level, agent, center, visibility, raw, rays, FarSight.Request.passive());
 		PerceptionTiming.record("sighted", started);
 		synchronized (sightedSamples) {
-			sightedSamples.put(agentId, new SightedMemo(dimension, gameTime, computed.sample(), pose, computed.far().complete()));
+			sightedSamples.put(agentId, new SightedMemo(dimension, gameTime, computed.sample(), pose, computed.far().complete() && !rays.pending() && !raw.pending()));
 		}
 		return computed.sample();
 	}
@@ -1526,7 +1546,7 @@ public final class ServerObservationCollector {
 			if (SightedFeatures.oreFamily(candidate.blockId()) == null) continue;
 			if (visibilityChecks++ == SightedFeatures.MAX_VEIN_SEEDS * 2) break;
 			BlockPos position = center.offset(candidate.x(), candidate.y(), candidate.z());
-			if (level.hasChunkAt(position) && visibility.canSeeBlock(position)) seenLocalOre.add(position);
+			if (ReadyChunks.ready(level, position) && visibility.canSeeBlock(position)) seenLocalOre.add(position);
 		}
 		FarSight.Result far = farSight(agentId, level, agent, request);
 		seenLocalOre.addAll(far.seenOre());
@@ -1630,7 +1650,13 @@ public final class ServerObservationCollector {
 				.thenComparingInt(VisibleSurfaceCandidate::y)
 				.thenComparingInt(VisibleSurfaceCandidate::x)
 				.thenComparingInt(VisibleSurfaceCandidate::z));
-		return new SightSample(List.copyOf(ordered), List.copyOf(hits), List.copyOf(openings));
+		boolean pending = false;
+		for (Long2ObjectOpenHashMap.Entry<Boolean> chunk : loadedChunks.long2ObjectEntrySet()) {
+			// The key holds chunk x above chunk z, as hasLoadedChunk packs it.
+			int chunkX = (int) (chunk.getLongKey() >> 32), chunkZ = (int) chunk.getLongKey();
+			if (!chunk.getValue() && ReadyChunks.pending(level, new BlockPos(chunkX << 4, center.getY(), chunkZ << 4))) pending = true;
+		}
+		return new SightSample(List.copyOf(ordered), List.copyOf(hits), List.copyOf(openings), pending);
 	}
 
 	static boolean rayContainsNonAir(
@@ -1768,7 +1794,7 @@ public final class ServerObservationCollector {
 				^ ((long) (position.getZ() >> 4) & 0xffffffffL);
 		Boolean loaded = loadedChunks.get(chunkKey);
 		if (loaded == null) {
-			loaded = level.hasChunkAt(position);
+			loaded = ReadyChunks.ready(level, position);
 			loadedChunks.put(chunkKey, loaded);
 		}
 		return loaded;

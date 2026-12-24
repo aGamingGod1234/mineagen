@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
@@ -138,7 +139,7 @@ public final class EdgeExposure {
 		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 		for (int y = fromY; y > fromY - GLANCE_DEPTH && y >= level.getMinY(); y--) {
 			cursor.set(columnX, y, columnZ);
-			if (!level.hasChunkAt(cursor)) return null;
+			if (!ReadyChunks.ready(level, cursor)) return null;
 			BlockState state = level.getBlockState(cursor);
 			FluidState fluid = state.getFluidState();
 			var hit = state.getCollisionShape(level, cursor).clip(new Vec3(x, y + 1.01D, z), new Vec3(x, y - 0.01D, z), cursor);

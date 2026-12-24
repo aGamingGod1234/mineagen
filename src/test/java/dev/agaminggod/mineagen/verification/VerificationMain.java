@@ -380,6 +380,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.perception.FoodObservationVerification.verify();
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.perception.BurnEstimateContractVerification.class, dev.agaminggod.mineagen.server.perception.BurnEstimateContractVerification::verify);
 		passedAssertions += ServerObservationRayTargetVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.perception.UnfinishedGroundVerification.verify();
 		passedAssertions += ServerObservationWireBudgetVerification.verify();
 		passedAssertions += runSuite(ObservationWirePipelineVerification.class, ObservationWirePipelineVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.perception.ObservationBlockTagsVerification.verify();
