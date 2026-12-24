@@ -113,8 +113,8 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	const meta = await roomMeta(out);
 	const topUps = valid ? topUp({ rooms, arms: arms.map(arm => arm.name), valid, out, meta, code: batch.code }) : null;
 	const settler = settle ? settleWatch({ rooms, arms: arms.map(arm => arm.name), out, meta, code: batch.code, log }) : null;
-	// A batch whose first rooms gave some arm no valid run at all stops there (barrenAfter null: never).
-	const barren = barrenAfter ? barrenWatch({ arms: arms.map(arm => arm.name), out, after: barrenAfter, meta, code: batch.code, log }) : null;
+	// A batch whose first rooms gave some arm no valid run at all stops there (barrenAfter null: never). A card has its own stop.
+	const barren = barrenAfter && !card ? barrenWatch({ rooms, arms: arms.map(arm => arm.name), out, after: barrenAfter, meta, code: batch.code, log }) : null;
 	const over = () => Boolean(card?.watch.reached() || barren?.reached());
 	// --card: card.watch (lib/room-card.mjs) judges the rooms in play order as they settle; once it stops, no room starts.
 	const settled = new Map();
@@ -128,6 +128,7 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 			const closesAt = () => pool.closesAt?.(vm) ?? null;
 			const closed = () => closesAt() !== null && Date.now() >= closesAt();
 			if (closed()) { await retire(vm, 'past its cutoff'); return { lost: true, requeue: true, reason: 'its machine is past its cutoff' }; }
+			barren?.started(room);
 			const layout = layouts.get(vm.id);
 			const job = { room: room.room, code: layout.code, outDir: path.posix.join(layout.out, room.room), javaHome: layout.javaHome, template: layout.template, serverMods: serverMods.map(file => rewrite(file, layout)), timeoutMs: roomTimeoutMs, wrapper: layout.wrapper ?? [],
 				portBase: layout.portBase ?? 28000, env: layout.env ?? {},
