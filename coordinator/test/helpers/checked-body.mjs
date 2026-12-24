@@ -1,6 +1,6 @@
 // A fake body checks every move the way the production body does (coordinator/src/native-tool-runtime.mjs), so a move
 // the game refuses fails its unit test instead of failing in a game. The wrap only checks: the fake still gets the raw arguments.
-// Tests import searchFor, runObtain, keepKit, lootChest, followEyes, findPortalRoom, pickUpThrownEye, runErrand and runHaul from here, not from src.
+// Tests import searchFor, runObtain, keepKit, lootChest, followEyes, findPortalRoom, pickUpThrownEye, runErrand, runHaul and runBed from here, not from src.
 import { after } from 'node:test';
 import { normalizeMinecraftToolCall } from '../../src/native-minecraft-tools.mjs';
 import { validateAction } from '../../src/schema.mjs';
@@ -13,6 +13,7 @@ import { findPortalRoom as findPortalRoomUnchecked } from '../../src/find-portal
 import { pickUpThrownEye as pickUpThrownEyeUnchecked } from '../../src/eye-pickup.mjs';
 import { runErrand as runErrandUnchecked } from '../../src/portal-bag.mjs';
 import { runHaul as runHaulUnchecked } from '../../src/haul-chest.mjs';
+import { runBed as runBedUnchecked } from '../../src/end-bed.mjs';
 
 export const CHECKED_BODY = Symbol.for('mineagen.test.checkedBody');
 const refusals = [];
@@ -122,3 +123,4 @@ export const findPortalRoom = (body, options) => findPortalRoomUnchecked(checked
 export const pickUpThrownEye = (body, options) => pickUpThrownEyeUnchecked(checkedSearchBody(body), options);
 export const runErrand = (tool, options) => runErrandUnchecked(tool, options.body ? { ...options, body: checkedSearchBody(options.body) } : options);
 export const runHaul = (plan, body, note) => runHaulUnchecked(plan, checkedObtainBody(body), note);
+export const runBed = (plan, body) => runBedUnchecked(plan, checkedObtainBody(body));

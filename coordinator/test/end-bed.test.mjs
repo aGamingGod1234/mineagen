@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
-import { bedCells, bedStep, endDropsBy, runBed } from '../src/end-bed.mjs';
+import { bedCells, bedStep, endDropsBy } from '../src/end-bed.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
+import { runBed } from './helpers/checked-body.mjs';
 import { immutableGoalSpec } from './fixtures/dynamic-main-fixture.mjs';
 
 // end.bedByPortal: the bed goes down in the End portal's room and is used once before the body steps in.
