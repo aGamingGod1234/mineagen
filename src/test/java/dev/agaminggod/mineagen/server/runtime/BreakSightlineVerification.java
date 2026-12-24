@@ -182,6 +182,26 @@ public final class BreakSightlineVerification {
 		check(wall != null && !wall.getBlockPos().equals(buried), "the block first on the line to a hidden target is reported");
 		assertions++;
 
+		// A portal or a teleport mid-dig: the line back to the old block must not read (and so load) the ground between.
+		BlockPos leftBehind = new BlockPos(4_000, 70, 2_000);
+		Vec3 arrivedEye = new Vec3(0.5D, 101.62D, 0.5D);
+		boolean[] inWay = {false};
+		Fixture between = new Fixture(position -> {
+			if (Vec3.atCenterOf(position).distanceTo(arrivedEye) > 18.0D) throw new AssertionError("the line to a block left behind read " + position);
+			return true;
+		}) {
+			@Override public BlockState getBlockState(BlockPos position) {
+				BlockState state = super.getBlockState(position);
+				return inWay[0] && position.getX() == 2 ? Blocks.SHORT_GRASS.defaultBlockState() : state;
+			}
+		};
+		check(BreakSightline.carriedAway(arrivedEye, leftBehind) && !BreakSightline.carriedAway(arrivedEye, new BlockPos(5, 100, 3)),
+				"only a block no walk could leave behind mid-swing counts as left behind"); assertions++;
+		check(BreakSightline.blocker(between, context, arrivedEye, leftBehind) == null
+				&& BreakSightline.plantToClear(between, context, arrivedEye, leftBehind, reach) == null, "nothing near the eye stands in its way"); assertions++;
+		inWay[0] = true;
+		check(BreakSightline.plantToClear(between, context, arrivedEye, leftBehind, reach) != null, "a plant within reach on that line is still found"); assertions++;
+
 		// Remembered air, then unseen stone on the line: neither is reported until the crosshair sees the stone.
 		Fixture changed = new Fixture(position -> true);
 		BlockPos rememberedCell = new BlockPos(8, 101, -15), hiddenTarget = new BlockPos(10, 100, -15);
@@ -417,7 +437,7 @@ public final class BreakSightlineVerification {
 	}
 
 	/** Known cells hold what was put there, else air; cells outside {@code known} are unknown to the player. */
-	private static final class Fixture extends BreakSightline.SeenWorld {
+	private static class Fixture extends BreakSightline.SeenWorld {
 		private final Map<BlockPos, BlockState> states = new HashMap<>();
 		private final Predicate<BlockPos> known;
 
