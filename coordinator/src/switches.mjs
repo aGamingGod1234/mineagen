@@ -183,7 +183,7 @@ export const SWITCHES = Object.freeze([
 		reason: 'Surface stock once: 8 fresh games of 25 Nov left the Nether for food in 3 of 5 saves and entered it with no food 14 of 20 times; the route now holds a food-points and wood minimum before the descent and the portal; off is the A/B off arm.',
 		readers: ['coordinator/src/skill-fits.mjs foodFloorOn (per call)', 'coordinator/src/obtain-runner.mjs gatherNeed (per call)'] }),
 	// coordinator/src/meal-rule.mjs anyMeatOn(environment): per call.
-	entry({ name: 'food.anyMeat', env: 'MINEAGEN_FOOD_ANYMEAT', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+	entry({ name: 'food.anyMeat', env: 'MINEAGEN_FOOD_ANY_MEAT', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'An order for one land meat takes any grown cow, pig, sheep or chicken on its way and ends with a trip\'s food: four steaks\' worth, eight while one is in view. Not hungry, it looks four minutes at most. In 36 recorded games food orders took 18.8 min a game, 81 of 375 finished and 258 began with a full hunger bar.',
 		readers: ['coordinator/src/meal-rule.mjs anyMeatOn (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Default on once at least 40 recorded food moments nobody picked, played from the same place each way, bring a trip\'s food more often and no more deaths than off; else drop it.' } }),
