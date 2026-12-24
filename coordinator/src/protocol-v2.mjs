@@ -2153,12 +2153,15 @@ function normalizeDeath(value) {
 function normalizeConversationEvent(value) {
 	exactKeys(
 		value,
-		['sequence', 'kind', 'sourceId', 'sourceName', 'operator', 'recipientId', 'scope', 'text', 'goalRevision', 'observedAtEpochMs'],
+		['sequence', 'kind', 'sourceId', 'sourceName', 'operator', 'recipientId', 'scope', 'text', 'goalRevision', 'observedAtEpochMs', 'wakes'],
 		['sequence', 'kind', 'sourceId', 'recipientId', 'scope', 'text', 'goalRevision', 'observedAtEpochMs'],
 		'conversation_event',
 	);
 	if (value.operator !== undefined && typeof value.operator !== 'boolean') {
 		throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.operator must be boolean');
+	}
+	if (value.wakes !== undefined && typeof value.wakes !== 'boolean') {
+		throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.wakes must be boolean');
 	}
 	const kind = requireIdentifier(value.kind, 'conversation_event.kind');
 	if (!['agent_message', 'player_message', 'player_steer', 'proximity_speech'].includes(kind)) {
@@ -2179,6 +2182,7 @@ function normalizeConversationEvent(value) {
 		text: boundedCodePointText(value.text, 'conversation_event.text', MAX_CONVERSATION_LENGTH),
 		goalRevision: revision(value.goalRevision, 'conversation_event.goalRevision'),
 		observedAtEpochMs: nonnegativeInteger(value.observedAtEpochMs, 'conversation_event.observedAtEpochMs'),
+		...(value.wakes === undefined ? {} : { wakes: value.wakes }),
 	};
 }
 
