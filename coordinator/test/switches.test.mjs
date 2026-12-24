@@ -232,6 +232,7 @@ const READS = [
 	['reflex.lavaCutStep', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'Switches.get("reflex.lavaCutStep")'],
 	['body.junkRoom', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/KillDropCollector.java', 'Switches.get("body.junkRoom")'],
 	['orders.clockFollowsGame', 'coordinator/src/dynamic-main.mjs', "getSwitch('orders.clockFollowsGame', coordinatorEnvironment)"],
+	['orders.concurrentPlan', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.concurrentPlan', this.#environment)"],
 	['orders.newerTakesOver', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.newerTakesOver')"],
 	['reflex.respawnRearm', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('reflex.respawnRearm')"],
 	['reflex.airLastBreath', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.airLastBreath')"],
@@ -598,5 +599,19 @@ test('the Java Switches mirror resolves and describes the same values as the coo
 		});
 	} finally {
 		rmSync(work, { recursive: true, force: true });
+	}
+});
+
+test('normal play enables planning and portal readiness with independent rollback', () => {
+	const settings = {
+		'orders.concurrentPlan': 'MINEAGEN_CONCURRENT_PLAN',
+		'portal.readyCrossing': 'MINEAGEN_READY_CROSSING',
+	};
+	const defaults = resolveSwitches({});
+	for (const [name, variable] of Object.entries(settings)) {
+		assert.deepEqual(defaults.get(name), { value: true, source: 'default' });
+		const restored = resolveSwitches({ [variable]: 'off' });
+		assert.deepEqual(restored.get(name), { value: false, source: 'env' });
+		for (const other of Object.keys(settings)) if (other !== name) assert.deepEqual(restored.get(other), defaults.get(other));
 	}
 });

@@ -18,7 +18,10 @@ for (const [actionType, args, ordinaryReason] of [
 					if (type === 'action_command') commands.push(payload);
 				} } });
 				t.after(() => runtime.dispose());
-				runtime.updateObservation(record, { player: { x: 0, y: 64, z: 0, health: 20 }, observedAtEpochMs: Date.now() }, { eventSequence: 1 });
+				const push = leg => runtime.updateObservation(record, { ready: true, world: { worldId: 'w', dimension: 'minecraft:overworld' },
+					player: { x: 0, y: 64, z: (args.heading === 'north' ? -10 : 10) * leg, health: 20, onGround: true },
+					observedAtEpochMs: 1_000 * (leg + 1) }, { eventSequence: leg + 1 });
+				push(0);
 				const request = (toolName, arguments_) => ({ agentId: record.agentId, goalRevision: record.goalRevision,
 					turnId: 'turn-sight', callId: toolName, tool: normalizeMinecraftToolCall(toolName, arguments_) });
 				const pending = runtime.execute(request(name, { actionType, arguments: args, keepGoing: true }), record);
@@ -28,7 +31,10 @@ for (const [actionType, args, ordinaryReason] of [
 					assert.equal(commands.length, leg, 'ordinary completion starts the next leg');
 					runtime.onActionResult(record, { actionId: commands.at(-1).actionId, state: 'SUCCEEDED',
 						reasonCode: leg === sightLeg ? 'TARGET_SEEN' : ordinaryReason,
-						actionObservation: { position: { x: 0, y: 64, z: 10 * leg } } });
+						executionStarted: true, physicalAttempted: true, observedAtEpochMs: 1_000 * (leg + 1) });
+					await tick();
+					assert.equal(commands.length, leg, 'the result itself did not include a position');
+					push(leg);
 					await tick();
 				}
 				const result = await pending;

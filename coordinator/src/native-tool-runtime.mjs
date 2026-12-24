@@ -20,10 +20,12 @@ import { classifyBodyFailure, composeTwoCallView } from './two-call-llm-wrap.mjs
 import { DugStairs, PlacedWorkstations } from './resource-facts.mjs';
 import { howto, howtoHoldings } from './howto.mjs';
 import { manualTableDrop, recoveredBreak, recoverTable } from './table-recovery.mjs';
+import { ConcurrentPlans, mineTarget } from './concurrent-plan.mjs';
 import { getSwitch } from './switches.mjs';
 import { firstStepWake, noteTold, takesOver } from './newer-order.mjs';
 import { Habits } from './system1/habits.mjs';
 import { matchesAction, serverTimingTraceFields, modelActionObservation, terminalReceipt } from './action-feedback.mjs';
+import { continuationStop } from './travel-continuation.mjs';
 import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent, UNSEARCHABLE_BLOCKS } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
@@ -91,8 +93,12 @@ const BODY_SEEN_VERBS = new Set(['travel_to', 'dig_to']);
 const STEP_RUNNING_NOTE = 'End your turn: the step runs on its own and you are woken when it ends or the body stops it, or for danger your reflexes did not handle, chat or death.';
 // keepGoing: at most this many legs in one chain, so a model that never replies still gets a completion wake.
 export const MAX_KEEP_GOING_LEGS = 8;
-// A leg that moved the body less than this is no progress (blocked heading), so the chain stops and hands back.
-const KEEP_GOING_MIN_PROGRESS_BLOCKS = 1;
+// The body publishes a position in the tick that ends a walk. A lost push
+// must hand control back to the model even on a paused game clock.
+const LEASE_RENEW_MS = 5_000;
+const LEG_PUBLICATION_MS = 1_500;
+// A newly mined item needs ten game ticks before the player can collect it.
+const DIG_PICKUP_TICKS = 11;
 const RUNNING_ACTION_STATES = new Set(['RUNNING', 'PREPARING', 'CANCELLING', 'CANCELLATION_UNCONFIRMED']);
 // Body calls that may carry reflex rules to install before they act.
 const REFLEX_CARRIER_KINDS = new Set(['action', 'sequence', 'gather', 'find', 'obtain']);
@@ -122,6 +128,7 @@ export class NativeToolRuntime {
 	#holdCancelRefusals = new Map();
 	#actions = new Map();
 	#pendingRespawns = new Map();
+	#plans = new ConcurrentPlans();
 	#environment;
 	#completions = new Map();
 	#staleActions = new Map();
@@ -431,12 +438,17 @@ export class NativeToolRuntime {
 	 */
 	#notePublishedSample(record) {
 		const pending = this.#postResultSamples.get(record.agentId);
-		if (pending === undefined || pending.goalRevision !== record.goalRevision || pending.published) return;
+		if (pending === undefined || pending.goalRevision !== record.goalRevision) return;
 		// A forced local update (a synthetic death notice) is stored at the last live sequence, which is no newer
 		// than the result: it must neither satisfy the barrier nor count as proof that the server published.
 		const stored = this.#observations.get(record.agentId);
 		if (stored?.goalRevision !== record.goalRevision || stored.eventSequence <= pending.eventSequence) return;
+		if (pending.published) {
+			this.#legChains.get(record.agentId)?.pickup?.();
+			return;
+		}
 		pending.published = true;
+		pending.publishedTick = stored.observation.world?.gameTime;
 		this.#publicationStreaks.set(record.agentId, (this.#publicationStreaks.get(record.agentId) ?? 0) + 1);
 		pending.wake?.();
 	}
@@ -492,6 +504,7 @@ export class NativeToolRuntime {
 			observation: storedObservation,
 			...(conversation === undefined ? {} : { conversation: structuredClone(conversation) }),
 		});
+		this.#plans.observe(record.agentId, this.#observations.get(record.agentId), force);
 		this.#considerReflexes(record, storedObservation);
 		this.#habits.onSample(record.agentId, { dead, observation: storedObservation, goalRevision: record.goalRevision,
 			nether: storedObservation.world?.dimension === 'minecraft:the_nether',
@@ -667,6 +680,7 @@ export class NativeToolRuntime {
 	 * interruptedBy 'fork' and obtain ends with the stop's own code and line instead of DANGER.
 	 */
 	interruptBlockingTool(agentId, { armNext = false, forkStop = null, steer } = {}) {
+		this.#plans.interrupted(agentId, forkStop === null);
 		if (forkStop === null) {
 			// Advice must yield to danger before the asynchronous action interruption marker catches up.
 			const action = this.#actions.get(agentId);
@@ -864,6 +878,18 @@ export class NativeToolRuntime {
 		validateRecord(record);
 		validateRequest(request, record);
 		if (lifecycleGeneration !== null && (!Number.isSafeInteger(lifecycleGeneration) || lifecycleGeneration < 0)) throw new TypeError('lifecycleGeneration must be a nonnegative safe integer or null');
+		// Reserve before any asynchronous gate, habit, intent or order can affect the body.
+		// A reply between a leg's receipt and its following push owns the next move.
+		const chain = this.#legChains.get(record.agentId);
+		if (chain?.goalRevision === record.goalRevision && chain.currentId && !this.#actions.has(record.agentId)
+			&& (STOOD_STILL_KINDS.has(request.tool.kind) && request.tool.actionType !== 'chat'
+				|| ['cancel_action', 'replace_action'].includes(request.tool.kind) && request.tool.goalRevision === chain.goalRevision && chain.ids.has(request.tool.actionId))) {
+			chain.replied = true;
+			chain.release?.();
+		}
+		const plan = this.#plans.claim(request.tool.after === undefined ? request : this.#withLegChainHandle(record, request), this.#actions.get(record.agentId)?.actionId);
+		if (plan?.refused) return { state: 'NOT_STARTED', reasonCode: 'PLAN_SLOT_CLOSED', message: plan.refused };
+		if (plan) return this.#executePlanned(plan, request, request.tool, record, lifecycleGeneration);
 		const idleSince = STOOD_STILL_KINDS.has(request.tool.kind) && request.tool.actionType !== 'chat'
 			&& !this.#actions.has(record.agentId) ? this.#bodyIdleSince.get(record.agentId) : undefined;
 		const arrivedAt = Date.now();
@@ -1041,7 +1067,7 @@ export class NativeToolRuntime {
 			const result = await this.#executeTool(request, record, lifecycleGeneration);
 			return result !== null && typeof result === 'object' ? { ...result, replacedAction: endedLeg } : result;
 		}
-		const older = this.#olderOrder(record, request);
+		const older = request.plan ? null : this.#olderOrder(record, request);
 		if (older !== null) {
 			this.#holdCancelGate(record, { ...request.tool, kind: 'replace_action', actionId: older.actionId });
 			const expectedEpoch = this.#executionEpoch(record.agentId) + 1;
@@ -1134,6 +1160,7 @@ export class NativeToolRuntime {
 	 */
 	async #executeStep(request, record, lifecycleGeneration) {
 		const { step, reflexes: entries, ...tool } = request.tool;
+		const originalMine = step.mineOnArrival ? mineTarget(tool.arguments, this.#observations.get(record.agentId)?.observation ?? {}) : undefined;
 		const reflexes = entries === undefined ? null : await this.#setReflexes(record, entries);
 		const background = tool.kind === 'start_action';
 		const entry = { goalRevision: record.goalRevision, verb: step.verb, ...(step.seen === undefined ? {} : { seen: step.seen }), intentId: null, actionId: null, seenWoken: false, orderId: null };
@@ -1153,7 +1180,7 @@ export class NativeToolRuntime {
 		}
 		entry.orderId = this.#orders.beginStep(record.agentId, { goalRevision: record.goalRevision, verb: step.verb, target: tool.arguments ?? null, why: step.why });
 		let result;
-		try { result = await this.#executeTool({ ...request, tool }, record, lifecycleGeneration); }
+		try { result = await this.#executeTool({ ...request, tool, planStep: step, originalMine }, record, lifecycleGeneration); }
 		catch (error) { this.#orders.end(record.agentId, entry.orderId, { error }); throw reflexes === null ? error : Object.assign(error, { reflexes }); }
 		finally { if (this.#steps.get(record.agentId) === entry && !this.#jobs.holds(entry)) this.#steps.delete(record.agentId); }
 		// A background job keeps this entry and ends its order itself (skill-jobs.mjs).
@@ -1162,7 +1189,15 @@ export class NativeToolRuntime {
 		if (result === null || typeof result !== 'object') return result;
 		if (admitted && !job) await this.#beginStep(record, entry, result.actionId, step);
 		const { seen: _seen, ...shown } = step;
-		return { ...result, step: { ...shown, ...(admitted ? { started: true, next: STEP_RUNNING_NOTE } : {}) }, ...(reflexes === null ? {} : { reflexes }), ...(replaced === null ? {} : { replacedAction: replaced }) };
+		const active = this.#actions.get(record.agentId);
+		const invitation = admitted && !job && active?.actionId === result.actionId ? this.#plans.invitation(record.agentId, result.actionId) : null;
+		const suggestedStep = invitation && this.#plans.suggestedStep(record.agentId, result.actionId);
+		if (step.mineOnArrival && suggestedStep) {
+			const mine = normalizeMinecraftToolCall('do_step', suggestedStep);
+			const plan = this.#plans.claim({ ...request, tool: mine }, result.actionId);
+			if (plan && !plan.refused) return this.#executePlanned(plan, request, mine, record, lifecycleGeneration);
+		}
+		return { ...result, step: { ...shown, ...(suggestedStep ? { suggestedStep } : {}), ...(step.mineOnArrival ? { mineQueued: false } : {}), ...(admitted ? { started: true, next: invitation ?? STEP_RUNNING_NOTE } : {}) }, ...(reflexes === null ? {} : { reflexes }), ...(replaced === null ? {} : { replacedAction: replaced }) };
 	}
 
 	async #beginStep(record, entry, actionId, step) {
@@ -1346,10 +1381,16 @@ export class NativeToolRuntime {
 		let resolved = null;
 		if (active?.actionId === after && active.goalRevision === record.goalRevision) {
 			this.#answerLegChain(record, after);
-			const settled = await this.#awaitPredecessor(record, active);
+			// This call waits for a step with its own time limit: its own time starts once that one has ended.
+			const renew = () => { try { request.renewLease?.(); } catch { /* the lease is the planner's */ } };
+			const renewing = setInterval(renew, LEASE_RENEW_MS);
+			const settled = await this.#awaitPredecessor(record, active).finally(() => { clearInterval(renewing); renew(); });
 			if (settled.type === 'error') throw settled.error;
 			if (settled.type === 'interruption') {
 				const status = this.#actionStatus(record, after);
+				if (request.plan && RUNNING_ACTION_STATES.has(status.state)) this.#plans.release(request.plan);
+				if (settled.forkStop) return { state: 'NOT_STARTED', ...settled.forkStop, interruptedBy: 'fork', predecessor: status,
+					recoveryHint: 'The planned action did not start. Check the predecessor and stop or replace it before changing course.' };
 				if (RUNNING_ACTION_STATES.has(status.state)) {
 					return { state: 'NOT_STARTED', reasonCode: 'AFTER_INTERRUPTED', interruptedBy: 'danger', predecessor: status,
 						recoveryHint: `${tool.actionType} did not start. replaceAction with actionId ${after} and your authored fight_target/flee_from switches now; cancelAction with the same actionId stops it.` };
@@ -1378,9 +1419,28 @@ export class NativeToolRuntime {
 		this.#executionEpoch(record.agentId), resolved);
 	}
 
+	async #executePlanned(plan, request, tool, record, lifecycleGeneration) {
+		try { return await this.#executeAfter({ ...request, plan, tool: { ...tool, after: plan.after } }, record, lifecycleGeneration); }
+		finally { this.#plans.settle(plan); }
+	}
+
+	#planReady(plan, record, reserved = undefined) {
+		if (plan.sent) return true;
+		// A queued chat reserves the communications channel, leaving the body free.
+		const body = reserved?.actionType === 'chat' ? undefined : reserved;
+		return this.#actions.get(record.agentId) === body && (plan.urgent || !this.#reflexes.firing(record.agentId) && !this.#armedDangerInterrupts.has(record.agentId))
+			&& this.#plans.valid(plan, record, this.#executionEpoch(record.agentId), this.#terminalActionReceipt(record, plan.after, plan.goalRevision));
+	}
+
 	async #executeAfterSuccess(request, record, lifecycleGeneration, predecessor) {
+		if (request.plan) await this.#plans.wait(request.plan);
+		const followUpReady = request.plan ? this.#planReady(request.plan, record)
+			: !getSwitch('orders.concurrentPlan', this.#environment).value || this.#plans.allowsUnclaimed(record.agentId, predecessor, request.tool);
+		if (!followUpReady) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', predecessor,
+			message: `${request.tool.actionType} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
 		const before = this.#habits.beforeOrder('after', request, record);
 		const { turned } = typeof before?.then === 'function' ? await before : before;
+		if (turned !== null && request.plan) this.#plans.sent(request.plan);
 		const result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration);
 		turned?.onResult?.(result);
 		if (result === null || typeof result !== 'object') return result;
@@ -1393,19 +1453,28 @@ export class NativeToolRuntime {
 		return reply;
 	}
 
-	/** The predecessor's terminal result, or a danger interruption of this wait (as a blocking body tool sees one). */
+	/** An open turn waiting for this specific body action can receive a stall through the same call. */
+	waitingForStep(record) {
+		const active = this.#actions.get(record.agentId);
+		return active?.goalRevision === record.goalRevision && this.#blockingToolRuns.get(record.agentId)?.waitingFor === active.actionId;
+	}
+
 	#awaitPredecessor(record, active) {
-		const settle = (interruption) => Promise.race([
-			active.result.then((value) => ({ type: 'result', value }), (error) => ({ type: 'error', error })),
-			interruption.then(() => ({ type: 'interruption' })),
+		const settle = run => Promise.race([
+			active.result.then(value => ({ type: 'result', value }), error => ({ type: 'error', error })),
+			run.interruption.then(() => ({ type: 'interruption', forkStop: run.forkStop })),
 		]);
 		const existing = this.#blockingToolRuns.get(record.agentId);
-		return existing === undefined ? this.#withBlockingToolRun(record, (run) => settle(run.interruption)) : settle(existing.interruption);
+		if (existing) return settle(existing);
+		return this.#withBlockingToolRun(record, run => {
+			run.waitingFor = active.actionId;
+			return settle(run);
+		});
 	}
 
 	/**
-	 * keepGoing: run the leg as asked; each time a leg succeeds with progress, the same leg starts again at once, so the
-	 * body keeps going while the model reads the result. The chain ends at the model's next body call, cancelAction,
+	 * keepGoing: after progress, repeat the leg while the model reads the result. A counted dig waits for its drops.
+	 * The chain ends at the model's next body call, cancelAction,
 	 * replaceAction or after; at a leg that sees its requested target, fails, is interrupted or makes no progress;
 	 * or after MAX_KEEP_GOING_LEGS.
 	 */
@@ -1450,19 +1519,68 @@ export class NativeToolRuntime {
 		};
 		if (outcome?.state !== 'SUCCEEDED') return stop(outcome?.state ?? 'UNKNOWN');
 		// Seeing the requested landmark completes the whole trip, even when this leg made progress.
-		if (outcome.reasonCode === 'TARGET_SEEN') return stop(outcome.reasonCode);
+		if (['TARGET_SEEN', 'DIMENSION_TRANSITION'].includes(outcome.reasonCode)) return stop(outcome.reasonCode);
 		if (previous.interruptedBy !== undefined) return stop('INTERRUPTED');
 		if (chain.legs >= MAX_KEEP_GOING_LEGS) return stop('LEG_LIMIT');
-		const from = previous.startPosition?.position;
-		const ended = this.#bodyEnds.get(agentId);
-		const to = ended?.goalRevision === chain.goalRevision ? ended.position : null;
-		if (from == null || to == null || Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) < KEEP_GOING_MIN_PROGRESS_BLOCKS) return stop('NO_PROGRESS');
+		// Real walk and tunnel receipts usually lack position. Never substitute an
+		// earlier action's endpoint or an in-flight observation for this leg's end.
+		const pending = this.#postResultSamples.get(agentId);
+		if (pending?.result !== outcome) return stop('STALE_PLAN');
+		const until = chain.request.planStep?.until;
+		if (!pending.published && (!observationPosition(outcome.actionObservation) || until?.startsWith('has:'))) {
+			pending.publication ??= new Promise(resolve => { pending.wake = resolve; });
+			let timer;
+			const released = new Promise(resolve => { chain.release = resolve; timer = setTimeout(resolve, LEG_PUBLICATION_MS); });
+			try { await Promise.race([pending.publication, released]); }
+			finally { clearTimeout(timer); chain.release = null; }
+			if (chain.replied || this.#legChains.get(agentId) !== chain) return;
+			if (!pending.published) return stop('NO_FRESH_POSITION');
+		}
+		const checkLeg = () => {
+			const latest = this.#observations.get(agentId);
+			if (chain.replied || this.#legChains.get(agentId) !== chain || this.#postResultSamples.get(agentId) !== pending
+				|| latest?.goalRevision !== chain.goalRevision || record.goalRevision !== chain.goalRevision
+				|| pending.published && Number.isFinite(pending.endedAt) && !(latest.observation.observedAtEpochMs >= pending.endedAt))
+				return 'STALE_PLAN';
+			if (this.#armedDangerInterrupts.has(agentId)) return 'DANGER';
+			return continuationStop(previous, outcome, latest.observation, pending.published, until);
+		};
+		const reason = checkLeg();
+		if (reason) return stop(reason);
+		// The first post-physics sample can still show a short inventory while
+		// the last block's drop is on the ground. Wait in game ticks, never
+		// assuming that a wall-clock delay means the game has advanced.
+		if (previous.actionType === 'dig_to' && outcome.reasonCode === 'DIG_LIMIT_REACHED' && until?.startsWith('has:')) {
+			const start = pending.publishedTick;
+			if (!Number.isSafeInteger(start) || start < 0) return stop('COUNT_UNKNOWN');
+			const stopped = await new Promise(resolve => {
+				const finish = result => {
+					clearTimeout(timer);
+					chain.release = chain.pickup = null;
+					resolve(result);
+				};
+				const timer = setTimeout(() => finish('COUNT_UNKNOWN'), LEG_PUBLICATION_MS);
+				chain.release = () => finish('STALE_PLAN');
+				chain.pickup = () => {
+					const issue = checkLeg();
+					if (issue) return finish(issue);
+					const now = this.#observations.get(agentId).observation.world.gameTime;
+					if (!Number.isSafeInteger(now) || now < start) return finish('STALE_PLAN');
+					if (now - start >= DIG_PICKUP_TICKS) finish(null);
+				};
+				chain.pickup();
+			});
+			if (chain.replied || this.#legChains.get(agentId) !== chain) return;
+			const issue = stopped ?? checkLeg();
+			if (issue) return stop(issue);
+		}
 		if (this.#actions.has(agentId) || this.#completions.has(agentId) || this.#sequenceFinishReservations.has(agentId) || this.#sweeps.has(agentId)) return stop('BODY_BUSY');
 		const current = this.#registry?.get(agentId);
 		if (this.#registry !== null && current?.goalRevision !== chain.goalRevision) return stop('STALE_PLAN');
 		this.#pendingLegChains.set(agentId, chain);
 		try {
-			await this.#executeAction({ ...chain.request, callId: `${chain.request.callId ?? 'keep-going'}-leg${chain.legs + 1}` }, chain.record, chain.request.tool, null, false, null, { issuer: 'skill_leg' });
+			const next = await this.#executeAction({ ...chain.request, callId: `${chain.request.callId ?? 'keep-going'}-leg${chain.legs + 1}` }, chain.record, chain.request.tool, null, false, null, { issuer: 'skill_leg', checkLeg });
+			if (chain.currentId === previous.actionId) return stop(next?.reasonCode ?? 'LEG_NOT_STARTED');
 			this.#trace('native_keep_going_leg_started', { agentId, goalRevision: chain.goalRevision, actionId: chain.currentId, leg: chain.legs });
 		} catch (error) { stop(error?.code ?? 'LEG_NOT_STARTED'); }
 		finally { if (this.#pendingLegChains.get(agentId) === chain) this.#pendingLegChains.delete(agentId); }
@@ -2618,7 +2736,9 @@ export class NativeToolRuntime {
 		return planCountDefault(tool, { needs, entities });
 	}
 
-	async #executeAction(request, record, tool, sequenceIndex = null, waitForCompletion = true, sequenceFinishToken = null, { issued = null, issuer = null } = {}) {
+	async #executeAction(request, record, tool, sequenceIndex = null, waitForCompletion = true, sequenceFinishToken = null, { issued = null, issuer = null, checkLeg = null } = {}) {
+		if (request.plan && !this.#planReady(request.plan, record)) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED',
+			message: `${tool.actionType} was not started: ${this.#plans.lost(request.plan)}. Send it without after if it is still right.` };
 		// All native routes, including replacement, meet here.
 		tool = constrainNavigationAction(tool, record.currentGoalSpec);
 		// A fight the model called directly on a mob whose drop its plan counts runs to that count (plan-count.mjs).
@@ -2748,6 +2868,24 @@ export class NativeToolRuntime {
 			if (this.#registry !== null && (current === null || current === undefined || current.goalRevision !== record.goalRevision)) {
 				throw codedError('STALE_PLAN', 'Native action became stale before bridge send');
 			}
+			if (request.plan && !this.#planReady(request.plan, record, active)) throw codedError('STALE_PLAN', 'Follow-up invalidated before bridge send');
+			if (request.plan) this.#plans.sent(request.plan);
+			// A push can change the footing, the count or the dimension while the
+			// dispatch is written. Recheck before letting the body move again.
+			if (checkLeg) {
+				const reason = checkLeg();
+				if (reason) throw codedError(reason, 'Continuation stopped before bridge send');
+				payload.provenance.eventSequence = this.#observations.get(record.agentId).eventSequence;
+			}
+			if (latest !== this.#observations.get(record.agentId) && this.#habits.protectRetreat({ tool }, record))
+				throw codedError('RETREAT_RECOVERY', 'Retreat started before bridge send');
+			// Register the next dependency before the bridge can return a result.
+			// A replacement or raw movement has no step wrapper or invitation,
+			// but a later mine can still depend on its arrival.
+			if (sequenceIndex === null && (request.planStep || TRAVEL_ACTIONS.has(active.actionType) || active.actionType === 'dig_to')
+				&& getSwitch('orders.concurrentPlan', this.#environment).value) {
+				this.#plans.offer(request, active, this.#observations.get(record.agentId), executionEpoch, request.originalMine);
+			}
 			active.dispatched = true;
 			const sendStartedAt = performance.now();
 			publication = Promise.resolve(this.#bridge.send('action_command', record.agentId, payload)).then(() => {
@@ -2832,6 +2970,9 @@ export class NativeToolRuntime {
 			return outcome;
 		}
 		if (!sampleAfter) return outcome;
+		// Let a continuing walk consume its own server push before a blocking
+		// call requests another observation, which can race the publication.
+		if (active.legChain?.release) await active.legChain.decision;
 		const sampleStartedAt = performance.now();
 		const sampled = await this.#withPostAction(record, outcome, executionEpoch, outcome);
 		this.#trace('native_tool_post_action_sampled', { agentId: record.agentId, goalRevision: record.goalRevision, traceId, actionId, callId, waitMs: Math.round((performance.now() - sampleStartedAt) * 10) / 10 });
@@ -3002,6 +3143,7 @@ export class NativeToolRuntime {
 		const endedAt = observationPosition(observation);
 		if (!historical && endedAt !== null && active.actionType !== 'chat') this.#bodyEnds.set(record.agentId, { goalRevision: record.goalRevision, position: endedAt,
 			at: this.#clock.at(observation) ?? this.#clock.now() });
+		this.#plans.ended(record.agentId, payload, this.#observations.get(record.agentId)?.eventSequence);
 		this.#retainReceipt(record, active, { ...result, source: 'server_action_result' });
 		// The receipt's cell is in the world and dimension the action was dispatched in, even if the body has moved since.
 		const latest = this.#observations.get(record.agentId)?.observation;
@@ -3028,7 +3170,7 @@ export class NativeToolRuntime {
 		this.#trace('native_tool_action_completed', { agentId: record.agentId, goalRevision: record.goalRevision, actionId: active.actionId, ...result, ...serverTimingTraceFields(payload) });
 		if (!historical && active.actionType !== 'chat') {
 			const latest = this.#observations.get(record.agentId);
-			this.#postResultSamples.set(record.agentId, { result, goalRevision: record.goalRevision, published: false, wake: null, publication: null,
+			this.#postResultSamples.set(record.agentId, { result, goalRevision: record.goalRevision, endedAt: payload.observedAtEpochMs, published: false, wake: null, publication: null,
 				eventSequence: latest?.goalRevision === record.goalRevision ? latest.eventSequence : 0 });
 		}
 		active.resolve(result);
@@ -3082,6 +3224,7 @@ export class NativeToolRuntime {
 	}
 
 	async #disposeOnce(agentId, reason, next) {
+		this.#plans.forget(agentId);
 		this.#jobs.dispose(agentId);
 		this.#orders.disposing(agentId, [this.#stepRuns.get(agentId), this.#steps.get(agentId)], reason, FORGET_REASONS.test(String(reason)));
 		this.#obtainPlaced.get(agentId)?.approaches.splice(0);
@@ -3105,7 +3248,7 @@ export class NativeToolRuntime {
 		this.#takeovers.delete(agentId);
 		this.#sequenceFinishReservations.delete(agentId);
 		const chain = this.#legChains.get(agentId);
-		if (chain !== undefined) chain.stopped = true;
+		chain?.release?.();
 		this.#legChains.delete(agentId);
 		this.#pendingLegChains.delete(agentId);
 		this.#sweeps.delete(agentId);

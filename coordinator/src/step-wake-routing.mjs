@@ -68,9 +68,9 @@ export function routeStepWake({ record, attention, observation, forcedContinuati
 	// (wake-filter.mjs stalled): a background step wakes it while the step runs on; obtain, which runs inside the model's
 	// own call, is stopped with its own code so its result reaches the model now.
 	// obtain is judged only while its own find drives the body: walking to a seen block, gathering and crafting are progress.
-	// A background step is judged only while the model's turn is closed: a blocking walk (travelTo, act) runs inside the
-	// model's own call, where a wake could only arrive when the call ends.
-	const judged = STALL_STOP_STEPS.has(step) ? (runtime.searching?.(record) === true ? step : null) : modelCallOpen ? null : step;
+	// A turn waiting for its own predecessor can be interrupted through that wait. An unrelated open turn cannot.
+	const waiting = modelCallOpen && runtime.waitingForStep?.(record) === true;
+	const judged = STALL_STOP_STEPS.has(step) ? (runtime.searching?.(record) === true ? step : null) : modelCallOpen && !waiting ? null : step;
 	const stall = wakeFilter.stalled(record.agentId, judged, attention.trigger, observation, runtime.reflexEvents(record));
 	if (stall === null) {
 		trace('fold', `step ${step} running`);
@@ -83,6 +83,8 @@ export function routeStepWake({ record, attention, observation, forcedContinuati
 		trace(stopped ? 'stop' : 'fold', `step ${step} stalled ${Math.round(stall.stalledMs / 1_000)} s`);
 		return { hold: true };
 	}
+	if (waiting) runtime.interruptBlockingTool(record.agentId, { forkStop: { reasonCode: STALL_STOP_CODE,
+		message: `The running ${step} stalled for ${Math.round(stall.stalledMs / 1000)} seconds. The next step was withdrawn.` } });
 	wakeFilter.noteStall(record.agentId, stall.stalledMs, observation);
 	trace('wake', `step ${step} stalled ${Math.round(stall.stalledMs / 1_000)} s`);
 	return { wake: STEP_STALLED_TRIGGER };

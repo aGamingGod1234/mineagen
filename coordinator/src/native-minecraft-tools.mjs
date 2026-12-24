@@ -106,6 +106,7 @@ Omitted facts are unknown; failure.changed absent=none. queryMemory pages. explo
 export const MINECRAFT_DYNAMIC_TOOLS = Object.freeze([
 	tool('do_step', { ...objectSchema({
 		verb: { type: 'string', enum: Object.keys(STEP_VERBS) },
+		mineOnArrival: { type: 'boolean', description: 'travel_to: mine the visible ore or log at target after safe arrival.' },
 		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: 'Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.' },
 		why: { type: 'string', minLength: 1, maxLength: STEP_WHY_LENGTH },
 		until: { type: 'string', minLength: 1, maxLength: INTENT_FIELDS.until },
@@ -785,7 +786,10 @@ function veinFamily(blockId) {
  * model could call itself, so a step's target meets exactly that call's contract and repairs.
  */
 function normalizeStep(args) {
-	requireExactKeys(args, ['verb', 'target', 'why', 'until', 'after', 'keepGoing']);
+	requireExactKeys(args, ['verb', 'target', 'why', 'until', 'after', 'keepGoing', 'mineOnArrival']);
+	if (args.mineOnArrival !== undefined && (typeof args.mineOnArrival !== 'boolean' || args.verb !== 'travel_to'
+		|| args.keepGoing !== undefined || args.after !== undefined || args.until !== undefined || args.target?.stopWhenSeen !== undefined))
+		invalid('mineOnArrival needs a plain travel_to with no after, until, keepGoing or stopWhenSeen');
 	if (typeof args.verb !== 'string' || !Object.hasOwn(STEP_VERBS, args.verb)) invalid(`verb must be one of ${Object.keys(STEP_VERBS).join(', ')}`);
 	let target = args.verb === 'escape' && args.target === undefined ? {} : requireObject(args.target);
 	// escape needs nothing: an emergency call must never be refused for its arguments, so anything but timeoutMs is
@@ -818,10 +822,13 @@ function normalizeStep(args) {
 		return text;
 	};
 	const step = { verb: args.verb, why: args.verb === 'escape' && args.why === undefined ? 'get out safely' : line(args.why, 'why', STEP_WHY_LENGTH), ...(args.until === undefined ? {} : { until: line(args.until, 'until', INTENT_FIELDS.until) }) };
+	// A single held count guards follow-ups and remains attached to the order.
+	// Expand the same bare item spelling the action tools accept, before either reads it.
+	if (step.until) step.until = line(step.until.replace(/^has:([a-z0-9_]+\*[1-9][0-9]*)$/, 'has:minecraft:$1'), 'until', INTENT_FIELDS.until);
 	const background = !FOREGROUND_VERBS.has(args.verb);
 	if (!background && (args.after !== undefined || args.keepGoing !== undefined)) invalid(`after and keepGoing apply to the background verbs, not ${args.verb}`);
 	// until "seen:<block id>" is executable: travel_to and dig_to stop themselves on that sighting; for the other background
-	// verbs the coordinator wakes the model when the block comes into view. Any other until is a label.
+	// verbs the coordinator wakes the model when the block comes into view. Free text is a label.
 	const seen = step.until === undefined ? null : step.until.match(STEP_SEEN_PATTERN);
 	if (seen !== null) {
 		if (!background) invalid(`until "seen:<block id>" needs a background verb; ${args.verb} returns its result`);
@@ -860,6 +867,10 @@ function normalizeStep(args) {
 	} else {
 		const actionType = args.verb === 'craft' ? (['x', 'y', 'z'].some(key => target[key] !== undefined) ? 'craft_table' : 'craft_inventory') : STEP_VERBS[args.verb];
 		body = normalizeMinecraftToolCall('act', { actionType, arguments: target });
+	}
+	if (args.mineOnArrival) {
+		if (![target.x, target.y, target.z].every(Number.isSafeInteger)) invalid('mineOnArrival requires integer block coordinates x,y,z');
+		step.mineOnArrival = true;
 	}
 	const result = { ...body, step };
 	const adjusted = { ...(dropped ?? {}), ...Object.fromEntries(Object.entries(TOOL_ADJUSTMENTS.get(body) ?? {}).map(([key, note]) => [`target.${key.replace(/^arguments\./, '')}`, note])) };
