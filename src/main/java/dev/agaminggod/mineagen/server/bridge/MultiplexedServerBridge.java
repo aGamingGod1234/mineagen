@@ -852,8 +852,20 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	public void onServerStopping() {
 		JsonObject payload = new JsonObject();
 		payload.addProperty("reason", "server_stopping");
-		send("shutdown", "server", payload);
-		close();
+		// Closes the bridge even when the notice fails.
+		try (MultiplexedServerBridge closing = this) {
+			try {
+				closing.send("shutdown", "server", payload);
+			} catch (BridgeProtocolException exception) {
+				// A missed notice must not interrupt Minecraft before it saves the world.
+				switch (exception.code()) {
+					case "COORDINATOR_DISCONNECTED" -> LOGGER.debug("Coordinator disconnected before the shutdown notice");
+					case "AGENT_BACKPRESSURE", "CONNECTION_BACKPRESSURE" ->
+							LOGGER.warn("Could not queue the coordinator shutdown notice ({})", exception.code());
+					default -> throw exception;
+				}
+			}
+		}
 	}
 
 	@Override
