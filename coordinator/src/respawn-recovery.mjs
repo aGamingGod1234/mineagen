@@ -13,14 +13,14 @@ const finite = (p) => [p?.x, p?.y, p?.z].every(Number.isFinite);
 export const dimensionName = (id) => DIMENSION_NAMES[id] ?? id;
 
 /**
- * 'void' or 'lava' when the death itself destroyed the drops (vanilla death messages), else null. Only the words right
- * after the player's name say how it died; names of mobs and items come later in the message.
+ * 'void' or 'lava' when the death itself destroyed the drops (vanilla death messages), else null. A message says how the
+ * bot died before it names a mob, player or item, so the words from there on are left out: those names are not facts.
  */
 export function dropLoss(death) {
-	const cause = typeof death?.cause === 'string' ? death.cause.trim() : '';
-	if (/^\S+ (fell out of the world|didn't want to live in the same world as)/.test(cause)) return 'void';
+	const cause = typeof death?.cause === 'string' ? death.cause.split(/ (?:by|using|escape|fighting|due to|because of) /, 1)[0] : '';
+	if (/fell out of the world|didn't want to live in the same world/.test(cause)) return 'void';
 	if (Number.isFinite(death?.y) && Number.isFinite(MIN_Y[death?.dimensionId]) && death.y < MIN_Y[death.dimensionId]) return 'void';
-	if (/^\S+ tried to swim in lava/.test(cause)) return 'lava';
+	if (/tried to swim in lava/.test(cause)) return 'lava';
 	return null;
 }
 

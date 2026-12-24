@@ -11,6 +11,9 @@ test('only how the player died decides whether the drops are gone, not a name in
 	assert.equal(dropLoss({ ...at, cause: 'a was slain by fell out of the world' }), null);
 	assert.equal(dropLoss({ ...at, cause: 'a tried to swim in lava to escape Zombie' }), 'lava');
 	assert.equal(dropLoss({ ...at, cause: "a didn't want to live in the same world as Zombie" }), 'void');
+	assert.equal(dropLoss({ ...at, cause: 'a was killed by magic whilst trying to escape tried to swim in lava' }), null);
+	assert.equal(dropLoss({ ...at, cause: '[Red Team] a tried to swim in lava' }), 'lava', 'a team prefix stands in front of the name');
+	assert.equal(dropLoss({ ...at, cause: '[Red Team] a fell out of the world' }), 'void');
 });
 
 test('a death message stands in quotes and stays short in the lines that lead a wake', () => {
