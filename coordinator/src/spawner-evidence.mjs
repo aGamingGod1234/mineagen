@@ -41,6 +41,14 @@ export function forgetBrokenSpawners(known, o) {
 	return gone.length > 0;
 }
 
+// The bot broke the cage itself. Nothing else tells: the cell is air afterwards, which no view lists.
+export function forgetMinedSpawner(known, dimension, receipt) {
+	if (receipt?.actionType !== 'break_block' || receipt.state !== 'SUCCEEDED' || receipt.reasonCode !== 'BLOCK_BROKEN' || !cell(receipt.arguments)) return false;
+	const rows = known.structuresSeen.filter(r => r.id === SPAWNER && !r.gone && r.dimension === dimension && cell(r) && same(r, receipt.arguments));
+	for (const r of rows) r.gone = true;
+	return rows.length > 0;
+}
+
 function visibleBlocks(o) {
 	return o?.continuity?.rememberedSections?.includes('blocks') ? [] : (o?.blocks ?? []).filter(b => b?.blockId && cell(b) && currentLandmark(o, b));
 }
