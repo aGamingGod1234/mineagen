@@ -1269,7 +1269,7 @@ public final class ServerTravelController implements ServerController {
 		if (!boat.why().isEmpty()) boatNotes.add(boat.why());
 		if (DEBUG) LOGGER.info("TRAVEL_BOAT {} at={} left={} {}", result, cell(feet(player)), format(left(player.position())), boat.why());
 		noBoat = result != BoatTrip.Result.DONE;
-		boat.cancel(player);
+		boat.ends(player);
 		releaseInput(player);
 		phase = Phase.PLAN;
 		failedLegs = 0;
@@ -2690,6 +2690,7 @@ public final class ServerTravelController implements ServerController {
 		return String.format(Locale.ROOT, "; at %.1f,%.1f,%.1f; %.0f blocks left to the target (yaw %.0f)%s; covered %.0f blocks toward it in %.0f s (%.0f blocks/min, %.0f walked); %d legs, bridged %d, pillared %d, tunnelled %d; %d plain blocks carried",
 				at.x, at.y, at.z, left(at), bearing, Double.isFinite(targetY) ? String.format(Locale.ROOT, ", %.0f above", targetY - at.y) : "",
 				gained, seconds, gained / seconds * 60.0D, travelled, legs, bridged, pillared, tunnelled, TravelBuilder.blocksOnHotbar(player) + TravelBuilder.blocksOffHotbar(player))
+				+ (boat == null || boat.report(player).isEmpty() ? "" : "; " + boat.report(player))
 				+ (fightLog.isEmpty() ? "" : "; fought through " + String.join(", ", fightLog))
 				+ (reflexResumes == 0 ? "" : "; replanned after " + reflexResumes + " reflex firing(s)")
 				+ (passedHostiles.isEmpty() ? "" : "; passed " + passedHostiles.size() + " hostile(s) not coming for you")

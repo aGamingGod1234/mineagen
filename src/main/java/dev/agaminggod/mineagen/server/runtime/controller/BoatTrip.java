@@ -71,6 +71,10 @@ final class BoatTrip {
 	private float lastBoatYaw;
 	private ServerItemPickupController pickup;
 	private String why = "";
+	private double rowed;
+	private Vec3 rowedFrom;
+	/** Boats in the bag before this order's own was put down. */
+	private int bagged;
 
 	BoatTrip(double targetX, double targetZ, double tolerance, BiPredicate<ServerPlayer, BlockPos> mayModify) {
 		this.targetX = targetX;
@@ -88,6 +92,12 @@ final class BoatTrip {
 		return -1;
 	}
 
+	private static int boats(ServerPlayer player) {
+		int count = 0;
+		for (int slot = 0; slot < 36; slot++) if (player.getInventory().getItem(slot).getItem() instanceof BoatItem) count += player.getInventory().getItem(slot).getCount();
+		return count;
+	}
+
 	String why() { return why; }
 	/** It has the body, rather than only looking over the water while the trip walks on. */
 	boolean started() { return step != null; }
@@ -95,12 +105,25 @@ final class BoatTrip {
 	UUID own() { return own; }
 	void keeps(UUID boat) { own = boat; }
 
-	/** Lets go of everything but the seat and what the order learnt. */
+	/** Lets go of everything but the seat and what the order learnt: rowing goes on when the trip does. */
 	void cancel(ServerPlayer player) {
 		if (pickup != null) pickup.cancel(player);
 		pickup = null;
 		search = null;
-		if (step != null && step != Step.ROW) step = null;
+		if (step != Step.ROW) step = null;
+	}
+
+	/** The boat's part is over: the trip has the body again. */
+	void ends(ServerPlayer player) {
+		cancel(player);
+		step = null;
+	}
+
+	/** What the order's own report says of the boat; empty when none was used. */
+	String report(ServerPlayer player) {
+		if (rowed < 1.0D && own == null) return "";
+		String kept = own == null ? "" : boat != null && player.getVehicle() == boat ? ", still in it" : boats(player) >= bagged ? ", boat back in the bag" : ", boat not in the bag";
+		return "rowed " + Math.round(rowed) + " blocks" + kept;
 	}
 
 	/**
@@ -170,6 +193,7 @@ final class BoatTrip {
 		if (!looks(player, body, spot)) return Result.RUNNING;
 		// Moving water or a wave of the body can bring another block into the line: only a clear click is made.
 		if (!clicks(player, launch)) return stepTicks > 30 ? gaveUp(body, "the water at " + launch + " is out of reach") : Result.RUNNING;
+		bagged = boats(player);
 		if (!player.gameMode.useItem(player, player.level(), player.getMainHandItem(), InteractionHand.MAIN_HAND).consumesAction())
 			return stepTicks > 30 ? gaveUp(body, "the boat did not go down at " + launch) : Result.RUNNING;
 		ArmSwing.use(player, InteractionHand.MAIN_HAND);
@@ -210,6 +234,8 @@ final class BoatTrip {
 		}
 		boat = (AbstractBoat) player.getControlledVehicle();
 		Vec3 at = boat.position();
+		if (rowedFrom != null && stepTicks > 1) rowed += at.distanceTo(rowedFrom);
+		rowedFrom = at;
 		double left = left(at);
 		nearest = Math.min(nearest, left);
 		if (left <= tolerance) {
