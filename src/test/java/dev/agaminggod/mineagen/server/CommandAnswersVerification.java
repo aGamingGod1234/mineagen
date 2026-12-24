@@ -60,6 +60,7 @@ public final class CommandAnswersVerification {
 		assertions = 0;
 		new CommandAnswersVerification().run();
 		words();
+		waitingDead();
 		return assertions;
 	}
 
@@ -87,6 +88,10 @@ public final class CommandAnswersVerification {
 			Setup quiet = () -> manager.registry().setAutomaticProgress(add("Rook").agentId(), false, 2_000L);
 
 			answers(empty, "status", "You have not created any agents yet.", "Nobody's here yet. Type /mineagen summon to bring a player into your world.");
+			answers(empty, "", "Type /mineagen summon to bring an agent into your world, then /mineagen start, its name and a task. G opens the control center.",
+					"Type /mineagen summon to bring an agent into your world, then /mineagen start, its name and a task. G opens the control center.");
+			answers(ready, "", "Type /mineagen start, an agent's name and a task. /mineagen list shows who's here. G opens the control center.",
+					"Type /mineagen start, an agent's name and a task. /mineagen list shows who's here. G opens the control center.");
 			answers(empty, "stop rok", "AGENT_NOT_FOUND: Unknown agent: rok", "There's no agent called rok. Press Tab to see who's here.");
 			answers(empty, "goal cancel nonsense", "INVALID_GOAL_DRAFT_ID: Draft ID must be a UUID", "That isn't a task you can answer. Use the command from the message.");
 			answers(ready, "status Rook", "Rook | Ready. Current task: none. Queued tasks: 0.", "Rook has nothing to do yet.");
@@ -137,7 +142,7 @@ public final class CommandAnswersVerification {
 			set(source, CommandSourceStack.class, "entity", asker);
 		}
 		try {
-			dispatcher.execute("mineagen " + command, source);
+			dispatcher.execute(("mineagen " + command).strip(), source);
 		} catch (CommandSyntaxException refused) {
 			heard.add(refused.getRawMessage().getString());
 		}
@@ -176,6 +181,33 @@ public final class CommandAnswersVerification {
 		says("The requested item count must be positive.", CommandVoice.refusal("GOAL_REQUIRES_CLARIFICATION", "The requested item count must be positive.", working));
 		says("That didn't work: agent time is odd.", CommandVoice.refusal("SOMETHING_NEW", "Agent time is odd", working));
 		says("Rook 2 is on the way. You can give it a task as soon as it joins.", CommandVoice.creating(working));
+		says("Rook 2 is on the way. When it joins, type /mineagen start Rook_2 and a task, or talk to it with /msg Rook_2.",
+				CommandVoice.createdInChat(working, ""));
+		says(CommandVoice.createdInChat(working, ""), CommandVoice.createdInChat(working, dev.agaminggod.mineagen.control.AgentControlSnapshot.STATUS_CONNECTING));
+		says("Rook 2 is on the way, but it will only stand there. Your agents can't think right now, because Minecraft is set not to start their AI.",
+				CommandVoice.createdInChat(working, "Automation is offline. Minecraft is set not to start the coordinator, and none is connected."));
+		says("That AI isn't ready on the computer running this world. Press G to open the control center and sign in.",
+				CommandVoice.refusal("UNSUPPORTED_MODEL_PROFILE", "Provider codex does not support x / low (provider profiles: 0)", null));
+		says("You can't use that AI and thinking level here. Press Tab to see the AIs, or pick one in the control center.",
+				CommandVoice.refusal("UNSUPPORTED_MODEL_PROFILE", "Provider codex does not support x / low (provider profiles: 10)", null));
+		says("Rook 2 has started: Get 3 logs.", CommandVoice.taken("Rook 2", false, "Get 3 logs."));
+		says("Rook 2 will do this next: Get 3 logs.", CommandVoice.taken("Rook 2", true, "Get 3 logs."));
+		says("Rook couldn't go on. Type /mineagen start Rook and a task to get it going again.",
+				CommandVoice.status(new CommandVoice.Who("Rook", "Rook", AgentLifecycleState.ERROR), "", 0, false));
+		says("Rook stays dead until you bring it back. Type /mineagen respawn Rook.", CommandVoice.waitsDead(dead));
+		says("Cheats are off for you in this world, so you can't create agents or give them tasks. Press G to see what to do.",
+				CommandVoice.howToBegin(false, false, true));
+		says("Only this server's operators can create agents and give them tasks. You can talk to an agent with /msg and its name.",
+				CommandVoice.howToBegin(false, true, true));
+		var luna = new dev.agaminggod.mineagen.control.AgentControlModelOption("codex", "gpt-6-luna", "Luna", List.of("medium", "high"), List.of());
+		var sol = new dev.agaminggod.mineagen.control.AgentControlModelOption("codex", AgentCommands.defaultBrain(List.of()).model(), "Sol", List.of("low"), List.of());
+		var opus = new dev.agaminggod.mineagen.control.AgentControlModelOption("claude", "claude-opus-5-5", "Opus", List.of("low", "high"), List.of());
+		var usual = AgentCommands.defaultBrain(List.of());
+		check(usual.equals(AgentCommands.defaultBrain(List.of(opus, luna, sol))), "the usual AI is kept whenever it can run");
+		check(new AgentCommands.Brain("claude", "claude-opus-5-5", "low").equals(AgentCommands.defaultBrain(List.of(opus))),
+				"with only Claude Code signed in, summon alone still makes an agent");
+		check(new AgentCommands.Brain("codex", "gpt-6-luna", "medium").equals(AgentCommands.defaultBrain(List.of(opus, luna))),
+				"another model of the usual AI comes before another AI");
 		says("Rook 2 has your task and is working out where to start.", CommandVoice.transition("start", working, true, 0));
 		says("That's on Rook 2's list now, with 2 tasks waiting.", CommandVoice.transition("queue", working, true, 2));
 		says("Rook 2 is reading your task first, then it'll go on its list.", CommandVoice.reading("queue", working));
@@ -185,6 +217,23 @@ public final class CommandAnswersVerification {
 		says("Rook is waking up.", CommandVoice.status(new CommandVoice.Who("Rook", "Rook", AgentLifecycleState.STARTING), "", 0, false));
 		says("Rook is already paused.", CommandVoice.transition("stop", new CommandVoice.Who("Rook", "Rook", AgentLifecycleState.PAUSED), false, 0));
 		says("You've agreed that Rook 2 is done. Its task only ends if nothing else is missing.", CommandVoice.confirmed(working));
+	}
+
+	/** Who is told that a dead agent lies there until somebody acts. */
+	private static void waitingDead() {
+		var registry = new dev.agaminggod.mineagen.agent.AgentRegistry(16, 8, () -> { }, ignored -> { });
+		var id = registry.create("codex", "gpt-6.1-sol", "low", Optional.of("Rook"), 1_000L).agentId();
+		check(!AgentManager.waitsForAPerson(registry.require(id), false, 90_000L), "a living agent isn't waiting to be brought back");
+		var death = new dev.agaminggod.mineagen.agent.AgentDeathSnapshot("Rook fell", "minecraft:overworld", 0, 64, 0,
+				Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), 2_000L);
+		registry.die(id, death, 2_000L);
+		check(!AgentManager.waitsForAPerson(registry.require(id), true, 31_999L), "a fresh death is left alone");
+		check(AgentManager.waitsForAPerson(registry.require(id), true, 32_000L), "without a task nobody brings it back but a person");
+		var busy = registry.create("codex", "gpt-6.1-sol", "low", Optional.of("Wren"), 1_000L).agentId();
+		registry.start(busy, "Beat the game", 1_500L);
+		registry.die(busy, death, 2_000L);
+		check(!AgentManager.waitsForAPerson(registry.require(busy), true, 90_000L), "with a task its AI decides about the respawn");
+		check(AgentManager.waitsForAPerson(registry.require(busy), false, 90_000L), "no AI, no decision");
 	}
 
 	private static void says(String expected, String actual) { check(expected.equals(actual), "expected: " + expected + "\n   heard: " + actual); }

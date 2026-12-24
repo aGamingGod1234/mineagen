@@ -297,14 +297,47 @@ public final class AgentManager {
 		spawnProtectionTold = true;
 		String told = CommandVoice.spawnProtected(agent.getGameProfile().name());
 		LOGGER.warn("{}", told);
-		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-			if (!(player instanceof carpet.patches.EntityPlayerMPFake) && GoalControl.mayControl(player.createCommandSourceStack())) {
-				player.sendSystemMessage(net.minecraft.network.chat.Component.literal(told));
-			}
-		}
+		tellOperators(told);
 	}
 
 	private boolean spawnProtectionTold;
+
+	/** Whether anybody who may give commands was there to read it. */
+	private boolean tellOperators(String line) {
+		boolean heard = false;
+		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+			if (!(player instanceof carpet.patches.EntityPlayerMPFake) && GoalControl.mayControl(player.createCommandSourceStack())) {
+				player.sendSystemMessage(net.minecraft.network.chat.Component.literal(line));
+				heard = true;
+			}
+		}
+		return heard;
+	}
+
+	/** Once per death: an agent with a task and an AI decides about its respawn itself, any other lies there until a person acts. */
+	void tellAboutWaitingDead() {
+		long now = System.currentTimeMillis();
+		boolean thinking = AgentServerRuntime.automationAvailable(server);
+		List<AgentRecord> records = records();
+		deathsTold.keySet().retainAll(records.stream().map(AgentRecord::agentId).toList());
+		for (AgentRecord record : records) {
+			if (!waitsForAPerson(record, thinking, now) || AgentControlReservations.isReserved(server, record.agentId())
+					|| pendingVerifiedRespawns.containsKey(record.agentId())) continue;
+			long diedAt = record.deathSnapshot().orElseThrow().diedAtEpochMs();
+			if (Long.valueOf(diedAt).equals(deathsTold.get(record.agentId()))) continue;
+			if (tellOperators(CommandVoice.waitsDead(CommandVoice.Who.of(displayName(record), record)))) deathsTold.put(record.agentId(), diedAt);
+		}
+	}
+
+	static boolean waitsForAPerson(AgentRecord record, boolean thinking, long now) {
+		return record.state() == dev.agaminggod.mineagen.agent.AgentLifecycleState.DEAD
+				&& record.respawnPolicy() == dev.agaminggod.mineagen.agent.RespawnPolicy.PAUSE_UNTIL_RESPAWN
+				&& (record.currentGoal().isEmpty() || !thinking)
+				&& record.deathSnapshot().filter(death -> now - death.diedAtEpochMs() >= WAITING_DEAD_MS).isPresent();
+	}
+
+	private static final long WAITING_DEAD_MS = 30_000L;
+	private final Map<AgentId, Long> deathsTold = new LinkedHashMap<>();
 
 	boolean hasPendingPlayerName(String name) {
 		return cancelledPlayerSpawns.active(System.currentTimeMillis()).stream().anyMatch(entry ->
