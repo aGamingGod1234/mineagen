@@ -3087,6 +3087,9 @@ function isInventoryMarker(value) {
 	return isPlainObject(value) && Object.keys(value).length === 1 && typeof value.unchanged === 'string';
 }
 
+// The inventories kept for markers, each with its checked, frozen form once it has one. They come from the wire and nothing writes to them.
+const KEPT_INVENTORIES = new WeakMap();
+
 /**
  * Expands an observation's {unchanged: hash} inventory from the last full one kept for the agent. Returns null when the
  * marker names an inventory not kept; malformed values pass through so the strict observation schema rejects them.
@@ -3097,16 +3100,19 @@ export function expandInventoryMarker(baselines, agentId, payload) {
 		if (typeof inventoryHash !== 'string' || !isPlainObject(rest.inventory) || isInventoryMarker(rest.inventory)) return payload;
 		baselines.delete(agentId);
 		if (baselines.size >= MAX_REGISTRY_SNAPSHOT_AGENTS) baselines.delete(baselines.keys().next().value);
-		baselines.set(agentId, { hash: inventoryHash, inventory: structuredClone(rest.inventory) });
+		KEPT_INVENTORIES.set(rest.inventory, null);
+		baselines.set(agentId, { hash: inventoryHash, inventory: rest.inventory });
 		return rest;
 	}
 	if (!isInventoryMarker(payload.inventory)) return payload;
 	const baseline = baselines.get(agentId);
 	if (baseline?.hash !== payload.inventory.unchanged) return null;
-	return { ...payload, inventory: structuredClone(baseline.inventory) };
+	return { ...payload, inventory: baseline.inventory };
 }
 
 function inventoryObservation(value) {
+	const kept = KEPT_INVENTORIES.get(value);
+	if (kept) return kept;
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'inventory must be an object');
 	exactKeys(value, INVENTORY_ALLOWED, INVENTORY_REQUIRED, 'inventory');
 	const normalizedInventory = {
@@ -3132,6 +3138,7 @@ function inventoryObservation(value) {
 	};
 	if (value.tagCounts !== undefined) normalizedInventory.tagCounts = observationTagCounts(value.tagCounts, 'inventory.tagCounts');
 	if (value.food !== undefined) normalizedInventory.food = inventoryFoodObservation(value.food);
+	if (kept === null) KEPT_INVENTORIES.set(value, deepFreeze(normalizedInventory));
 	return normalizedInventory;
 }
 

@@ -1189,6 +1189,8 @@ ${encoded}`);
 			let commit = () => {};
 			try {
 				tool = normalizeMinecraftToolCall(name, args);
+				// The player's activity list, as on Codex; nothing the model reads.
+				safeVerbose(active.onVerbose, 'live_tool', `${name} ${String(JSON.stringify(args)).slice(0, 1200)}`);
 				active.toolExecutions += 1;
 				try { result = await active.executeTool({
 					agentId: this.agentId,

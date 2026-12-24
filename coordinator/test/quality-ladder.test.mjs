@@ -406,3 +406,17 @@ test('a room that stages a death counts its check only after that death (the kit
 	// Without staged deaths the kit held at the start still answers at once.
 	assert.equal(evaluateSamples(before, { ...check, aiRoom: null }).passAt, 0);
 });
+
+test('a shield in the off hand counts as held, worn or damaged', async () => {
+	const { LadderEvaluator, parseSuccessCheck, evaluateProgress } = await import('../../scripts/quality/ladder-evaluator.mjs');
+	const { parseEntitySample } = await import('../src/benchmark/quality-metrics.mjs');
+	const spec = parseSuccessCheck('inventory: bucket, shield >=1');
+	const at = (ms, offhand) => sample(ms, ms / 50, parseEntityFields(parseEntitySample(`Probe has the following entity data: {equipment: {chest: {count: 1, id: "minecraft:iron_chestplate"}${offhand}}, Inventory: [{Slot: 3b, count: 1, id: "minecraft:bucket"}], Dimension: "minecraft:overworld"}`, ms)));
+	const shield = ', offhand: {components: {"minecraft:damage": 12}, count: 1, id: "minecraft:shield"}';
+	const passes = samples => { const run = new LadderEvaluator(spec, { goalStartAt: 0, goalStartTick: 0, budgetMs: 10_000 }); return samples.some(s => run.push(s)?.pass === true); };
+	assert.equal(passes([at(0, ''), at(1000, '')]), false);
+	assert.equal(passes([at(0, ''), at(1000, shield)]), true);
+	const progress = evaluateProgress(spec, [at(0, ''), at(1000, shield)], { goalStartAt: 0, budgetMs: 10_000 });
+	assert.deepEqual(progress.map(p => [p.items[0], p.supplied, p.endHeld]), [['bucket', 1, 1], ['shield', 0, 1]]);
+});
+const parseEntityFields = ({ entityNbt, equipmentNbt, inventoryNbt }) => ({ entityNbt, equipmentNbt, inventoryNbt });
