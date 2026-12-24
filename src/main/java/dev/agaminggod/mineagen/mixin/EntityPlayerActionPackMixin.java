@@ -2,6 +2,8 @@ package dev.agaminggod.mineagen.mixin;
 
 import carpet.helpers.EntityPlayerActionPack;
 import carpet.patches.EntityPlayerMPFake;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard;
 import dev.agaminggod.mineagen.server.runtime.input.CarpetActionArbitration;
 import dev.agaminggod.mineagen.server.runtime.input.CarpetInputStateSink;
@@ -14,7 +16,6 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -65,7 +66,7 @@ abstract class EntityPlayerActionPackMixin {
 		ModelPlayerInputBridge.tickPlayer(player);
 	}
 
-	@Redirect(
+	@WrapOperation(
 			method = "onUpdate",
 			at = @At(
 					value = "INVOKE",
@@ -75,10 +76,10 @@ abstract class EntityPlayerActionPackMixin {
 	private Boolean mineagen$arbitrateExactHandUse(
 			EntityPlayerActionPack.Action action,
 			EntityPlayerActionPack actionPack,
-			EntityPlayerActionPack.ActionType actionType
+			EntityPlayerActionPack.ActionType actionType,
+			Operation<Boolean> call
 	) {
-		Supplier<Boolean> original = () -> ((EntityPlayerActionInvoker) (Object) action)
-				.mineagen$invokeTick(actionPack, actionType);
+		Supplier<Boolean> original = () -> call.call(action, actionPack, actionType);
 		if (actionType != EntityPlayerActionPack.ActionType.ATTACK) return original.get();
 		// Null is Carpet's skipped-Action.tick result; onUpdate keeps continuous actions until Action.done.
 		return CarpetActionArbitration.arbitrate(player,

@@ -11,6 +11,7 @@ import { decodeModelFacts } from '../src/model-fact-encoding.mjs';
 import { validWhenFor } from '../src/failure-schema.mjs';
 import { ModelNotebook } from '../src/model-notebook.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
+import { waitUntil as eventually } from './helpers/wait-until.mjs';
 
 function record(overrides = {}) {
 	const fields = {
@@ -2313,15 +2314,6 @@ test('a superseded post-result request cannot repopulate a disposed goal', async
 });
 
 const navigate = { kind: 'action', actionType: 'navigate_to', arguments: { x: 1, y: 64, z: 0, tolerance: 1, sprint: false, timeoutMs: 1000 } };
-// The deadline only bounds a failure; a passing test never waits for it.
-async function eventually(predicate, timeoutMs = 20_000) {
-	const started = Date.now();
-	while (!predicate()) {
-		if (Date.now() - started > timeoutMs) throw new Error('condition was not reached');
-		await new Promise((resolve) => setTimeout(resolve, 5));
-	}
-}
-
 // Runs one navigate_to whose result is followed by the server's publication, as the Java bridge does in the same tick.
 async function publishedAction(runtime, sent, sequence) {
 	const pending = runtime.execute(nativeCall(navigate), record());

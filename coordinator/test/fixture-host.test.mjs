@@ -165,6 +165,23 @@ test('sprint tick rate switches cleanly, reports askedTps, and works in planBenc
 	assert.deepEqual(sent.filter(c => c.startsWith('tick ')), ['tick sprint 40t']);
 	assert.equal(idleSrv.rate, 20);
 
+	// A machine that sprints a tick a millisecond: no wait between two looks at the clock runs past the pause's end.
+	let quick = 500, left = 0;
+	const waits = [], quickSrv = installTickRate({
+		command: async (text) => {
+			const m = /^tick sprint (\d+)t$/.exec(text);
+			if (m) left = Number(m[1]);
+			return text === 'time query gametime' ? `The time is ${quick}` : '';
+		},
+	}, 'sprint', { wait: async (ms) => { waits.push(ms - left); const passed = Math.min(left, Math.round(ms)); quick += passed; left -= passed; } });
+	await quickSrv.idleSleep(2000);
+	assert.equal(quick, 540);
+	assert.ok(waits.every(over => over <= 0), `waited past the end by ${Math.max(...waits)} ms`);
+	// The same for a pause that begins with the game already sprinting, where nothing stops the clock at the pause's end.
+	await quickSrv.fastRate();
+	await quickSrv.idleSleep(2000);
+	assert.ok(quick - 540 >= 40 && quick - 540 <= 42, `a pause of 40 ticks took ${quick - 540}`);
+
 	const plan = planBenchmark([
 		{ room: 'r-sprint', line: 'node scripts/quality/test-water-live.mjs $OUT $JAR', tickRate: 'sprint' },
 		{ room: 'r-normal', line: 'node scripts/quality/test-rest-live.mjs $OUT $JAR', tickRate: 20 },
