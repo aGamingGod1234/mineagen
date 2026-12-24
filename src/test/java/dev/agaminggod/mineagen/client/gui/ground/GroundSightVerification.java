@@ -26,6 +26,8 @@ public final class GroundSightVerification {
 		caves();
 		doorsAndOres();
 		underTheSky();
+		sunkenFeet();
+		roofsAndFloors();
 		standIns();
 		return checks;
 	}
@@ -87,6 +89,55 @@ public final class GroundSightVerification {
 		check(outside.open(14, 1, 0) && !outside.open(8, 0, 0) && !outside.open(11, 1, 0), "beyond its mouth, the cave in the hill's far side stays rock");
 	}
 
+	/** Feet sink into soul sand, so the block they are in is the sand itself. */
+	private static void sunkenFeet() {
+		for (Block block : new Block[] {Blocks.SOUL_SAND, Blocks.MUD, Blocks.DIRT_PATH}) {
+			Map<BlockPos, BlockState> dug = new HashMap<>();
+			dig(dug, -5, 1, -5, 5, 4, 5);
+			for (BlockPos at : BlockPos.betweenClosed(-5, 0, -5, 5, 0, 5)) dug.put(at.immutable(), block.defaultBlockState());
+			dug.put(new BlockPos(0, 2, 6), Blocks.NETHER_GOLD_ORE.defaultBlockState());
+			Vec3 eye = new Vec3(.5, .875 + 1.62, .5);
+			GroundCells cells = look(dug, 0, null, eye);
+			check(cells.open(4, 1, 4) && cells.open(0, 1, 0) && cells.open(-5, 4, 5), "a bot on " + block + " sees the room it stands in");
+			check(shown(dug, 0, 2, 6, eye).is(Blocks.NETHER_GOLD_ORE), "and the ore in its wall");
+		}
+	}
+
+	private static void roofsAndFloors() {
+		BlockState slab = Blocks.OAK_SLAB.defaultBlockState(), hatch = Blocks.OAK_TRAPDOOR.defaultBlockState();
+		BlockState high = slab.setValue(BlockStateProperties.SLAB_TYPE, net.minecraft.world.level.block.state.properties.SlabType.TOP);
+		for (BlockState roof : new BlockState[] {slab, high, Blocks.OAK_STAIRS.defaultBlockState(), hatch, Blocks.LAVA.defaultBlockState()}) {
+			Map<BlockPos, BlockState> dug = new HashMap<>();
+			dig(dug, -26, 0, -26, 26, 10, 26);
+			// A house without windows, 8 blocks wide, and a shaft under one lid of the same stuff.
+			for (int x = 6; x <= 13; x++) for (int z = -4; z <= 3; z++) for (int y = 0; y <= 4; y++) {
+				boolean wall = x == 6 || x == 13 || z == -4 || z == 3;
+				if (y == 4) dug.put(new BlockPos(x, y, z), roof);
+				else if (wall) dug.remove(new BlockPos(x, y, z));
+			}
+			dig(dug, -8, -7, 0, -8, -2, 0);
+			dug.put(new BlockPos(-8, -1, 0), roof);
+			GroundCells cells = look(dug, 15, null, EYE);
+			check(!cells.open(9, 0, 0) && !cells.open(9, 3, 0), "the inside of a house stays hidden under a roof of " + roof);
+			check(!cells.open(-8, -2, 0) && !cells.open(-8, -6, 0), "a shaft stays hidden under a lid of " + roof);
+			check(cells.open(9, 5, 0) && cells.open(-8, 0, 0), "the air above it is open");
+			if (roof == high) check(shown(dug, 9, 4, 0, EYE, 15) == high, "a roof of high slabs is drawn as slabs");
+		}
+		// A cellar under a slab floor, with a stairwell the bot can't see down from where it stands, and an ore under snow.
+		Map<BlockPos, BlockState> dug = new HashMap<>();
+		dig(dug, -6, 0, -6, 6, 3, 6);
+		dig(dug, -6, -5, -6, 6, -2, 6);
+		for (BlockPos at : BlockPos.betweenClosed(-6, -1, -6, 6, -1, 6)) dug.put(at.immutable(), slab);
+		dug.put(new BlockPos(6, -1, 6), Blocks.AIR.defaultBlockState());
+		GroundCells cells = look(dug, 0, null, EYE);
+		check(cells.open(0, -1, 0) && !cells.open(-3, -3, -3), "a slab floor hides the cellar below it");
+		Map<BlockPos, BlockState> hill = cave();
+		hill.put(new BlockPos(1, -1, 1), Blocks.COAL_ORE.defaultBlockState());
+		check(shown(hill, 1, -1, 1).is(Blocks.COAL_ORE), "an ore in the floor shows");
+		hill.put(new BlockPos(1, 0, 1), Blocks.SNOW.defaultBlockState());
+		check(!shown(hill, 1, -1, 1).is(Blocks.COAL_ORE), "an ore under a layer of snow is drawn as rock");
+	}
+
 	private static void standIns() {
 		for (Block block : BuiltInRegistries.BLOCK) {
 			if (!(block instanceof EntityBlock)) continue;
@@ -108,9 +159,17 @@ public final class GroundSightVerification {
 	}
 
 	private static BlockState shown(Map<BlockPos, BlockState> dug, int x, int y, int z) {
-		GroundCells cells = new GroundCells(at -> dug.getOrDefault(at, Blocks.STONE.defaultBlockState()), 0);
+		return shown(dug, x, y, z, EYE);
+	}
+
+	private static BlockState shown(Map<BlockPos, BlockState> dug, int x, int y, int z, Vec3 eye) {
+		return shown(dug, x, y, z, eye, 0);
+	}
+
+	private static BlockState shown(Map<BlockPos, BlockState> dug, int x, int y, int z, Vec3 eye, int sky) {
+		GroundCells cells = new GroundCells(at -> dug.getOrDefault(at, Blocks.STONE.defaultBlockState()), sky);
 		GroundBuilder builder = new GroundBuilder();
-		builder.findWhatIsSeen(cells, null, EYE);
+		builder.findWhatIsSeen(cells, null, eye);
 		return builder.shown(cells.state(x, y, z), x, y, z);
 	}
 

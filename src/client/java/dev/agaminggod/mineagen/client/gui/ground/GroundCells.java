@@ -130,7 +130,7 @@ final class GroundCells {
 		indoors = sky(0, 1, 0) < 6;
 		if (!indoors) openSky();
 		int[] queue = new int[SIZE];
-		join(queue);
+		join(queue, (int) Math.floor(eyeX), (int) Math.floor(eyeY), (int) Math.floor(eyeZ));
 		for (int at = 0; at < SIZE; at++) {
 			if (!joined[at] || open[at]) continue;
 			int dx = at % SIDE - REACH, dy = at / LAYER + LOW, dz = at / SIDE % SIDE - REACH;
@@ -141,22 +141,27 @@ final class GroundCells {
 		roundCorners(queue);
 	}
 
-	/** Air with nothing but leaves between it and the sky. */
+	/** Air with nothing but leaves and glass between it and the sky; a slab, a stair or a closed trapdoor is a roof. */
 	private void openSky() {
 		for (int dz = -FLOOD; dz <= FLOOD; dz++) for (int dx = -FLOOD; dx <= FLOOD; dx++) {
 			if (sky(dx, HIGH - 1, dz) < SKY) continue;
 			for (int dy = HIGH - 1; dy > LOW; dy--) {
 				int at = index(dx, dy, dz);
-				if (states[at] == null || states[at].isSolidRender()) break;
+				if (states[at] == null || states[at].isSolidRender() || walled(states[at], Direction.UP)) break;
 				open[at] = true;
+				if (walled(states[at], Direction.DOWN) || blocksView(states[at]) && !(states[at].getBlock() instanceof LeavesBlock)) break;
 			}
 		}
 	}
 
-	/** Everything the bot's place is joined to by gaps in the blocks. */
-	private void join(int[] queue) {
+	/** Everything the bot's place is joined to by gaps in the blocks, from its feet and its eyes: feet sink into soul sand. */
+	private void join(int[] queue, int eyeX, int eyeY, int eyeZ) {
 		int head = 0, tail = 0;
 		joined[queue[tail++] = index(0, 0, 0)] = true;
+		if (inside(eyeX, eyeY, eyeZ)) {
+			int eyes = index(eyeX, eyeY, eyeZ);
+			if (!joined[eyes] && states[eyes] != null && !states[eyes].isSolidRender()) joined[queue[tail++] = eyes] = true;
+		}
 		while (head < tail) {
 			int from = queue[head++];
 			for (Direction way : DIRECTIONS) {
@@ -195,7 +200,7 @@ final class GroundCells {
 		return level == now.level && inside(hx, hy, hz) && seen[index(hx, hy, hz)];
 	}
 
-	/** A clear line between two points: through air, water and glass, not through rock, leaves, lava or a closed door. */
+	/** A clear line between two points: through air, water and glass, not through rock, leaves, lava, a closed door or a slab's flat side. */
 	boolean inView(double x0, double y0, double z0, double x1, double y1, double z1) {
 		int cx = (int) Math.floor(x0), cy = (int) Math.floor(y0), cz = (int) Math.floor(z0);
 		int ex = (int) Math.floor(x1), ey = (int) Math.floor(y1), ez = (int) Math.floor(z1);
@@ -204,17 +209,24 @@ final class GroundCells {
 		// From block to block: how far along the line the next side of each kind lies, the whole line being 1.
 		double nextX = next(x0, dx), nextY = next(y0, dy), nextZ = next(z0, dz);
 		for (int left = Math.abs(ex - cx) + Math.abs(ey - cy) + Math.abs(ez - cz); left > 0; left--) {
+			BlockState from = states[index(cx, cy, cz)];
+			Direction way;
 			if (cx != ex && nextX <= nextY && nextX <= nextZ || cy == ey && cz == ez) {
 				cx += dx > 0 ? 1 : -1;
+				way = dx > 0 ? Direction.EAST : Direction.WEST;
 				nextX = cx == ex ? Double.MAX_VALUE : nextX + Math.abs(1 / dx);
 			} else if (cy != ey && nextY <= nextZ || cz == ez) {
 				cy += dy > 0 ? 1 : -1;
+				way = dy > 0 ? Direction.UP : Direction.DOWN;
 				nextY = cy == ey ? Double.MAX_VALUE : nextY + Math.abs(1 / dy);
 			} else {
 				cz += dz > 0 ? 1 : -1;
+				way = dz > 0 ? Direction.SOUTH : Direction.NORTH;
 				nextZ = cz == ez ? Double.MAX_VALUE : nextZ + Math.abs(1 / dz);
 			}
-			if (!lets(cx, cy, cz) || left > 1 && blocksView(states[index(cx, cy, cz)])) return false;
+			if (!lets(cx, cy, cz)) return false;
+			BlockState to = states[index(cx, cy, cz)];
+			if (left > 1 && blocksView(to) || walled(from, way) || walled(to, way.getOpposite())) return false;
 		}
 		return true;
 	}
@@ -234,7 +246,7 @@ final class GroundCells {
 	}
 
 	/** A side that hides everything behind it although the block itself isn't full, such as the bottom of a path block. */
-	private static boolean walled(BlockState state, Direction side) {
+	static boolean walled(BlockState state, Direction side) {
 		return state != null && !state.isAir() && state.canOcclude() && Block.isShapeFullBlock(state.getFaceOcclusionShape(side));
 	}
 

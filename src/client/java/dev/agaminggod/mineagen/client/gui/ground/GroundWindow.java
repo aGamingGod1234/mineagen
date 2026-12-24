@@ -41,8 +41,10 @@ public final class GroundWindow {
 
 	private final AtomicReference<GroundMesh> finished = new AtomicReference<>();
 	private volatile boolean working;
-	/** Set when a picture could not be built, by another mod's block for example; this window then keeps what it has. */
-	private volatile boolean failed;
+	private static final long TRY_AGAIN_NANOS = 5_000_000_000L;
+
+	/** When a picture last could not be built, by another mod's block for example; 0 for never. */
+	private volatile long failedAt;
 	private GroundBuilder builder = new GroundBuilder();
 	private GroundMesh shown;
 	private LivingEntity body;
@@ -66,12 +68,12 @@ public final class GroundWindow {
 		int scale = minecraft.getWindow().getGuiScale();
 		float edge = edge(x1 - x0, y1 - y0, scale);
 		follow(entity, at.y);
-		look(entity, at, edge);
 		GroundMesh fresh = finished.getAndSet(null);
 		if (fresh != null) {
 			if (shown == null || shown.camera != fresh.camera) turnedAt = System.nanoTime();
 			shown = fresh;
 		}
+		look(entity, at, edge);
 		if (shown == null) return;
 		last = at;
 		place(graphics, x0, y0, x1, y1, scale, at);
@@ -111,9 +113,10 @@ public final class GroundWindow {
 	}
 
 	private void look(LivingEntity entity, Vec3 at, float edge) {
-		if (working || failed) return;
+		if (working || failedAt != 0 && System.nanoTime() - failedAt < TRY_AGAIN_NANOS) return;
 		long now = level.getGameTime();
-		BlockPos feet = BlockPos.containing(at.x, at.y + .001, at.z);
+		// Feet sink a little into soul sand, mud and paths; the bot is in the block above those.
+		BlockPos feet = BlockPos.containing(at.x, at.y + .2, at.z);
 		boolean jumping = centre != null && feet.getX() == centre.getX() && feet.getZ() == centre.getZ() && !entity.onGround()
 				&& Math.abs(at.y - centre.getY()) < 1.6;
 		boolean moved = !feet.equals(centre) && !jumping || shown == null || shown.edge != edge;
@@ -137,8 +140,8 @@ public final class GroundWindow {
 				GroundMesh made = using.build(cells, edge, day, eye, yaw, before, models, mayTurn);
 				if (using == builder) finished.set(made);
 			} catch (RuntimeException | LinkageError error) {
-				failed = true;
-				LOGGER.warn("The control center's window on the bot stopped: its picture could not be built", error);
+				if (failedAt == 0) LOGGER.warn("The control center's window on the bot could not build its picture; it tries again every few seconds", error);
+				failedAt = System.nanoTime();
 			} finally {
 				working = false;
 			}

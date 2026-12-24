@@ -23,7 +23,6 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.RenderShape;
@@ -102,7 +101,8 @@ final class GroundBuilder {
 		for (int dy = BOTTOM; dy <= TOP; dy++) for (int dz = -SPAN; dz <= SPAN; dz++) for (int dx = -SPAN; dx <= SPAN; dx++) {
 			if (!ore(cells.state(dx, dy, dz)) || seenOres.contains(key(dx, dy, dz))) continue;
 			for (Direction side : Direction.values()) {
-				if (!GroundCells.blocksView(cells.state(dx + side.getStepX(), dy + side.getStepY(), dz + side.getStepZ()))
+				BlockState beside = cells.state(dx + side.getStepX(), dy + side.getStepY(), dz + side.getStepZ());
+				if (!GroundCells.blocksView(beside) && !GroundCells.walled(beside, side.getOpposite())
 						&& cells.inView(ex, ey, ez, dx + .5 + side.getStepX() * .52, dy + .5 + side.getStepY() * .52, dz + .5 + side.getStepZ() * .52)) {
 					seenOres.add(key(dx, dy, dz));
 					break;
@@ -113,15 +113,14 @@ final class GroundBuilder {
 
 	/** What to draw for a block no open space touches: common ground stays, anything else is plain rock. */
 	BlockState shown(BlockState state, int dx, int dy, int dz) {
-		boolean touched = false;
+		// A block with one flat side, such as a slab in a roof, shows on that side like a full one.
+		boolean plain = false;
 		for (Direction side : Direction.values()) {
-			if (cells.open(dx + side.getStepX(), dy + side.getStepY(), dz + side.getStepZ())) {
-				touched = true;
-				break;
-			}
+			if (!plain) plain = cells.open(dx + side.getStepX(), dy + side.getStepY(), dz + side.getStepZ())
+					&& (state.isSolidRender() || GroundCells.walled(state, side));
 		}
 		if (ore(state)) return seenOres.contains(key(dx, dy, dz)) ? state : rock(dy);
-		if (touched && state.isSolidRender()) return state;
+		if (plain) return state;
 		boolean ground = state.isSolidRender() && (state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER)
 				|| state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) || state.is(BlockTags.TERRACOTTA) || state.is(BlockTags.LOGS)
 				|| state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.GRAVEL) || state.is(Blocks.SANDSTONE) || state.is(Blocks.END_STONE)
@@ -279,7 +278,8 @@ final class GroundBuilder {
 		BlockState real = cells.state(dx, y, dz);
 		BlockState state = open ? real : shown(real, dx, y, dz);
 		BlockPos pos = new BlockPos(cells.x + dx, cells.y + y, cells.z + dz);
-		if (state.getRenderShape() != RenderShape.INVISIBLE) {
+		// The game draws the End's portals in a way of their own and marks them invisible.
+		if (state.getRenderShape() != RenderShape.INVISIBLE || state.is(Blocks.END_PORTAL) || state.is(Blocks.END_GATEWAY)) {
 			Model model = models.computeIfAbsent(state, this::model);
 			List<Face> faces = new ArrayList<>(model.quads.length);
 			for (BakedQuad quad : model.quads) {
