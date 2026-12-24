@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// Provider-free check of the animal order (switch work.animals) on natural ground nobody picked: node scripts/quality/test-animals-live.mjs OUT_DIR [--places N] [--seed S] [--only tame|told|lead|theirs|beside|ride]
+// Provider-free check of the animal order (switch work.animals) on natural ground nobody picked: node scripts/quality/test-animals-live.mjs OUT_DIR [--places N] [--seed S] [--only tame|told|lead|theirs|beside|ride|fish]
 // One server, one body, N places drawn from the seed (a draw on water, lava, ice or a tree top is thrown again and counted). At
 // each place, in this order: tame a wolf, cat, parrot or horse put down 5 to 12 blocks away (by turns) and tell the pet to stay
 // and to follow; lead a cow, two sheep or, by its food, a pig to ground 30 to 60 blocks off; a horse that is somebody's (a name,
 // a pen, a lead on a fence, a stable with an open front, by turns), which has to be left alone; a horse on open ground beside a shut house, which is nobody's;
 // and saddle and ride a horse, donkey or camel 80 to 200 blocks.
+// --only fish (switch work.fishing) plays the fishing job instead, at N dry places drawn the same way with water 5 to 14 blocks off:
+// three fish asked with a rod in the bag, then one order that has to end by itself (night falls, the rod breaks, no rod, by turns).
 // Results are read from the world, not from the order's words: owner, sitting, where the animals and the body are at the end.
 // Peaceful by day: it tests the work, not fights. A ride that no way leads to is a miss like any other.
 // Needs ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, SLOT_PORT_BASE. It plays at 20 ticks a second; practice may go faster with FIXTURE_TICK_RATE and FIXTURE_TICK_RATE_UNSHOWN=1, a judged run may not.
@@ -14,12 +16,13 @@ import { join, resolve } from 'node:path';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 
 const args = process.argv.slice(2);
-if (args.includes('--help')) { console.log('Usage: test-animals-live.mjs OUT_DIR [--places N] [--seed S] [--only tame|told|lead|theirs|beside|ride]\n' + EDIT_LOOP_HELP + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
+if (args.includes('--help')) { console.log('Usage: test-animals-live.mjs OUT_DIR [--places N] [--seed S] [--only tame|told|lead|theirs|beside|ride|fish]\n' + EDIT_LOOP_HELP + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
 if (!args[0] || !process.env.ARENA_JAR || !process.env.ARENA_HEADLESS_SERVER_TEMPLATE || !process.env.SLOT_PORT_BASE) {
 	console.error('needs OUT_DIR, ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE and SLOT_PORT_BASE: nothing can be measured');
 	process.exit(2);
 }
 process.env.MINEAGEN_WORK_ANIMALS ??= 'on';
+if (args.includes('fish')) process.env.MINEAGEN_WORK_FISHING ??= 'on';
 const { boot, unshownTickRate } = await import('./watch-replay.mjs');
 const TICK_RATE = unshownTickRate('not played in the 20 v 60 TPS A/B');
 const { damageCounter, deathCounter } = await import('./lib/damage-counter.mjs');
@@ -57,11 +60,18 @@ try {
 		for (const block of BAD) if (/time is/i.test(await surface(x, z, `execute if block ~ ~-1 ~ ${block} run time query gametime`))) return false;
 		return true;
 	};
+	const nearWater = async (x, z) => {
+		for (let i = 0; i < 24; i++) {
+			const angle = i / 24 * Math.PI * 2, far = [5, 9, 14][i % 3];
+			if (/time is/i.test(await surface(Math.round(x + Math.cos(angle) * far), Math.round(z + Math.sin(angle) * far), 'execute if block ~ ~-1 ~ minecraft:water run time query gametime'))) return true;
+		}
+		return false;
+	};
 	const place = async () => {
 		for (;;) {
 			const x = between(-6000, 6000), z = between(-6000, 6000);
 			await load(x, z);
-			if (await ground(x, z)) return { x, z };
+			if (await ground(x, z) && (only !== 'fish' || await nearWater(x, z))) return { x, z };
 			results.thrownAgain++;
 			await run('forceload remove all');
 		}
@@ -128,10 +138,26 @@ try {
 			throw new Error(`no ground for a ${what}`);
 		};
 		const guarded = async (kind, name, work) => {
-			if (only && only !== kind) return;
+			if (only ? only !== kind : kind === 'fish') return;
 			const row = { place: id, x, z, order: name };
 			try { await back(); await work(row); } catch (error) { row.error = String(error?.stack ?? error).slice(0, 600); results.rows.push(row); await save(); console.log(`${id} ${name} INVALID ${row.error.split('\n')[0]}`); }
 		};
+		const fishes = async () => Number(/(\d+) matching|has (\d+)/i.exec(await run('clear Probe #minecraft:fishes 0'))?.slice(1).find(Boolean) ?? 0);
+		await guarded('fish', 'fish', async row => {
+			await run('time set 1000'); await kit(['fishing_rod 1']);
+			await order(row, { job: 'fish', count: 3 });
+			row.world = { fish: await fishes() };
+			await push(row, row.state === 'SUCCEEDED' && row.world.fish >= 3);
+		});
+		const ending = ['night', 'rod-breaks', 'no-rod'][index % 3];
+		await guarded('fish', `fish-${ending}`, async row => {
+			await run(`time set ${ending === 'night' ? 12400 : 1000}`); await kit(ending === 'no-rod' ? [] : [`fishing_rod${ending === 'rod-breaks' ? '[damage=63]' : ''} 1`]);
+			const dusk = ending === 'night' ? sleep(6000).then(() => run('time set 12700')) : null;
+			await order(row, { job: 'fish', count: 16 });
+			await dusk; await run('time set 1000');
+			row.world = { fish: await fishes() };
+			await push(row, row.code === (ending === 'night' ? 'NIGHT' : 'NO_ROD'));
+		});
 		const pet = TAMES[index % TAMES.length];
 		let tamed = false;
 		await guarded('tame', `tame-${pet.what}`, async row => {

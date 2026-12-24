@@ -1976,7 +1976,9 @@ public final class ServerActionExecutor {
 		return dev.agaminggod.mineagen.server.runtime.controller.AnimalJobs.start(string(arguments, "job"), nullableString(arguments, "what"),
 				arguments.has("count") ? integer(arguments, "count") : null, arguments.has("x") ? blockPosition(arguments) : null,
 				arguments.has("radius") ? integer(arguments, "radius") : null, arguments.has("allowed") && bool(arguments, "allowed"),
-				integer(arguments, "timeoutMs"), GameClock.nowMs(), workHands(parent));
+				integer(arguments, "timeoutMs"), GameClock.nowMs(), workHands(parent), body -> {
+					if (body.gameMode.useItem(body, body.level(), body.getMainHandItem(), InteractionHand.MAIN_HAND).consumesAction()) ArmSwing.use(body, InteractionHand.MAIN_HAND);
+				});
 	}
 
 	/** The gated single actions a farm or animal order is made of. */
