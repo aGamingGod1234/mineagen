@@ -6,6 +6,8 @@ import dev.agaminggod.mineagen.server.runtime.ArmSwing;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -17,9 +19,11 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -134,6 +138,42 @@ final class TravelBuilder {
 		boolean unminedFace = bodyState != null && unmineable(bodyState) != null || headState != null && unmineable(headState) != null;
 		if (ledge < 0 && (climb > 3 || climb > 0 && unminedFace) && haveBlocks && world.isBodyClear(feet.above(2))) return new Plan(Kind.PILLAR, direction, 1, null, null);
 		return new Plan(Kind.TUNNEL, direction, 1, null, null);
+	}
+
+	/** Breaking the upper half removes both cells. Only clear this one plant in a still-safe pillar column. */
+	static boolean canClearPillarGrass(WalkabilityView world, Function<GridPosition, BlockState> states, GridPosition feet,
+			BlockHitResult hit, Predicate<BlockPos> mayBreak) {
+		BlockPos lower = new BlockPos(feet.x(), feet.y(), feet.z());
+		if (hit == null || hit.getType() != HitResult.Type.BLOCK || hit.getDirection() != Direction.UP
+				|| !hit.getBlockPos().equals(lower.above()) || !directPillar(world, states, feet).possible()) return false;
+		BlockState bottom = states.apply(feet), top = states.apply(feet.above());
+		return bottom.is(Blocks.TALL_GRASS) && bottom.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.LOWER
+				&& top.is(Blocks.TALL_GRASS) && top.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.UPPER
+				&& mayBreak.test(lower) && mayBreak.test(lower.above());
+	}
+
+	/** One jump up the current column. Ordinary travel never mines through an unseen or blocked ceiling. */
+	static Plan directPillar(WalkabilityView world, java.util.function.Function<GridPosition, BlockState> states, GridPosition feet) {
+		BlockState support = states.apply(feet.below());
+		if (support == null || world.cellAt(feet.below()) != WalkabilityView.Cell.SAFE_SUPPORT
+				|| !support.getFluidState().isEmpty() || !support.isCollisionShapeFullBlock(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO))
+			return Plan.refuse(Direction.UP, "no-footing", "no full, dry support under " + cell(feet));
+		if (world.exposureCost(feet) > 0 || world.exposureCost(feet.above()) > 0)
+			return Plan.refuse(Direction.UP, "hazard", "fire or lava beside the pillar at " + cell(feet));
+		for (int rise = 0; rise <= 2; rise++) {
+			GridPosition at = feet.above(rise);
+			BlockState state = states.apply(at);
+			if (state == null || world.cellAt(at) == WalkabilityView.Cell.UNLOADED)
+				return Plan.refuse(Direction.UP, "unseen", "the pillar column is unseen at " + cell(at));
+			if (rise == 2 && !world.isBodyClear(at)) {
+				Plan roof = shaftHeadroom(world, states, feet);
+				return roof.possible() ? Plan.refuse(Direction.UP, "ceiling", "a ceiling blocks the jump at " + cell(at)) : roof;
+			}
+			if (world.cellAt(at) != WalkabilityView.Cell.CLEAR || !state.getFluidState().isEmpty()
+					|| world.teleportsOnContact(at) || world.lavaFlowsInto(at) || rise == 0 && !state.canBeReplaced())
+				return Plan.refuse(Direction.UP, "blocked", "the pillar column is blocked or unsafe at " + cell(at));
+		}
+		return new Plan(Kind.PILLAR, Direction.UP, 1, null, null);
 	}
 
 	/**
@@ -322,9 +362,12 @@ final class TravelBuilder {
 
 	/** One vanilla use click on the crosshair's block face with the selected item, as a right click sends it. */
 	static boolean click(ServerPlayer player, BlockHitResult hit) {
+		return click(player, hit, hit.getBlockPos().relative(hit.getDirection()));
+	}
+
+	static boolean click(ServerPlayer player, BlockHitResult hit, BlockPos placed) {
 		ServerLevel level = player.level();
 		ItemStack stack = player.getMainHandItem();
-		BlockPos placed = hit.getBlockPos().relative(hit.getDirection());
 		BlockState before = level.getBlockState(placed);
 		InteractionResult result = player.gameMode.useItemOn(player, level, stack, InteractionHand.MAIN_HAND, hit);
 		if (result.consumesAction()) ArmSwing.use(player, InteractionHand.MAIN_HAND);

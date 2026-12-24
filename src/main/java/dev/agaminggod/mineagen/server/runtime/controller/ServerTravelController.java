@@ -1,11 +1,13 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import carpet.script.utils.Tracer;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.LocalPathfinder;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import dev.agaminggod.mineagen.server.perception.CastLava;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
+import dev.agaminggod.mineagen.server.runtime.ArmSwing;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputStates;
@@ -24,9 +26,11 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.Mth;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -979,6 +983,15 @@ public final class ServerTravelController implements ServerController {
 		return ground;
 	}
 
+	/** A pillar centres the body on its support. Only use it where that centre already meets the horizontal goal. */
+	static boolean directlyAbove(GridPosition feet, double y, double targetX, double targetY, double targetZ, double heightTolerance) {
+		return digsUp(y, targetY, heightTolerance) && Math.hypot(targetX - feet.x() - 0.5D, targetZ - feet.z() - 0.5D) <= 1.0D;
+	}
+
+	private boolean directAscent(ServerPlayer player) {
+		return !routeLeg && directlyAbove(feet(player), player.getY(), targetX, targetY, targetZ, heightTolerance());
+	}
+
 	private TickResult plan(ServerPlayer player, long nowEpochMs) {
 		if (onMagma(player)) apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), true, false, false, nowEpochMs);
 		else releaseInput(player);
@@ -1004,6 +1017,7 @@ public final class ServerTravelController implements ServerController {
   }
   if (failedLegs >= MAX_FAILED_LEGS) return fail(player, buildRefusal == null ? "NO_ROUTE" : buildRefusalCode, "No seen leg gets closer"
 				+ (buildRefusal == null ? "" : ", and building cannot continue: " + buildRefusal) + lastFailureText());
+		boolean ascent = directAscent(player);
 		boolean buildNow = build && failedLegs >= FAILED_LEGS_BEFORE_BUILD && buildRefusal == null;
 		long pickStarted = System.nanoTime();
 		TravelCheckpoints.Checkpoint next = null;
@@ -1011,7 +1025,7 @@ public final class ServerTravelController implements ServerController {
 		else {
 			if (checkpointSearch != null && !checkpointSearch.origin.equals(feet(player))) checkpointSearch = null;
 			if (checkpointSearch == null) checkpointSearch = TravelCheckpoints.beginWalkingPick(legs, player.getX(), player.getY(), player.getZ(),
-					targetX, targetY, targetZ, LEG_REACH, this::isRefused, sightedSpots(player));
+					targetX, targetY, targetZ, LEG_REACH, this::isRefused, sightedSpots(player), ascent ? tolerance : 0);
 			if (checkpointSearch != null) {
 				next = checkpointSearch.advance(legs);
 				if (!checkpointSearch.finished()) return TickResult.running(progress(player));
@@ -1025,6 +1039,8 @@ public final class ServerTravelController implements ServerController {
 		if (next != null) {
 			legFinal = next.finalApproach();
 			startForwardLeg(player, next.feet(), nowEpochMs);
+			// Sprint momentum carries the body over a tight switchback's landing. Sneak up the connected steps.
+			if (ascent && next.finalApproach() && next.stairsOnly()) leg.crouched(true);
 			legAllowedBacktrack += next.backtrack();
 			return leg(player, nowEpochMs);
 		}
@@ -1036,6 +1052,11 @@ public final class ServerTravelController implements ServerController {
 			lookTicks = 0;
 			phase = Phase.LOOK;
 			return look(player, nowEpochMs);
+		}
+		// There is no horizontal bearing left. A detour or a level build step would only walk away and back.
+		if (ascent) {
+			if (!build) return fail(player, "NO_ROUTE", "No walkable way up and building is disabled");
+			return startBuild(player, world, nowEpochMs);
 		}
 		if (!onMagma(player) && failedLegs < MAX_FAILED_LEGS && (buildRefusal != null || !build)) {
 			GridPosition detour = TravelCheckpoints.detour(legs, player.getX(), player.getY(), player.getZ(), targetX, targetZ, this::isRefused);
@@ -1233,11 +1254,27 @@ public final class ServerTravelController implements ServerController {
 		TravelBuilder.Plan best = null, firstRefusal = null;
 		TunnelRefusal toolRefusal = null;
 		boolean shaft = routeLeg && climb>0 && Math.hypot(targetX-player.getX(),targetZ-player.getZ())<0.8D;
-  if(shaft) {
-   if(!glanced) {
-    glanced=true;lookYaw=player.getYRot();lookPitch=-90;lookTicks=0;phase=Phase.LOOK;
-    return look(player,nowEpochMs);
-   }
+		boolean ascent = directAscent(player);
+		if ((shaft || ascent) && !glanced) {
+			glanced = true;
+			lookYaw = player.getYRot();
+			lookPitch = -90.0F;
+			lookTicks = 0;
+			phase = Phase.LOOK;
+			return look(player, nowEpochMs);
+		}
+		if (ascent) {
+			glanced = false;
+			best = TravelBuilder.directPillar(world, states(world), feet);
+			// Under a mineable roof the ordinary guarded staircase still owns excavation. Never drill straight up.
+			if ("ceiling".equals(best.refusalCode()) && descent != null && digs < MAX_DIGS && !surfacedHere(player))
+				return startDig(player, nowEpochMs);
+			if (!best.possible()) return fail(player, "NO_ROUTE", "Cannot pillar up: " + best.refusal());
+			if (!haveBlocks) return fail(player, "OUT_OF_BLOCKS", "No plain block to pillar up at " + cell(feet));
+			if (!mayModify.test(player, new BlockPos(feet.x(), feet.y(), feet.z())))
+				return fail(player, "NO_ROUTE", "Cannot build a pillar in the protected cell at " + cell(feet));
+		}
+		if (shaft) {
    if(failedLegs>=MAX_FAILED_LEGS) return fail(player,"NO_ROUTE","Remembered shaft could not be climbed"+(buildRefusal==null?"":": "+buildRefusal));
    // Blocked headroom under the route's own way up is mined first when nothing seen can pour or fall in.
    TravelBuilder.Plan headroom=TravelBuilder.shaftHeadroom(world,states(world),feet);
@@ -1252,7 +1289,7 @@ public final class ServerTravelController implements ServerController {
    }
    best=headroom!=null?headroom:new TravelBuilder.Plan(TravelBuilder.Kind.PILLAR,Direction.NORTH,1,null,null);
   }
-  for (Direction direction : shaft ? new Direction[0] : directionsToward(player)) {
+		if (best == null) for (Direction direction : directionsToward(player)) {
 			TravelBuilder.Plan plan = TravelBuilder.decide(world, states(world), feet, direction, haveBlocks, climb);
 			if (plan.possible() && plan.kind() == TravelBuilder.Kind.TUNNEL) {
 				TunnelRefusal why = tunnelRefusal(player, world, feet, direction);
@@ -1287,7 +1324,7 @@ public final class ServerTravelController implements ServerController {
 		}
 		if (DEBUG) LOGGER.info("TRAVEL_BUILD at={} plan={} {} count={}", cell(feet), best.kind(), best.direction(), best.count());
 		move = best;
-		buildDirection = best.direction();
+		buildDirection = ascent ? null : best.direction();
 		moveFeet = feet;
 		moveTicks = 0;
 		shaftSettle = shaft && best.kind() == TravelBuilder.Kind.CLEAR_UP ? 0 : -1;
@@ -1374,6 +1411,7 @@ public final class ServerTravelController implements ServerController {
 				centred = true;
 				moveTicks = 0;
 			} else if (moveTicks > 40) {
+				if (plan.direction() == Direction.UP) return fail(player, "BUILD_FAILED", "Cannot centre on the pillar at " + cell(moveFeet));
 				centred = true;
 				moveTicks = 0;
 			} else {
@@ -1767,6 +1805,8 @@ public final class ServerTravelController implements ServerController {
 
 	/** Look straight down, jump, and place under the feet at the top of the jump. */
 	private TickResult pillarTick(ServerPlayer player, long nowEpochMs) {
+		if (move.direction() == Direction.UP && moveTicks > 60)
+			return fail(player, "BUILD_FAILED", "Could not pillar up at " + cell(moveFeet));
 		GridPosition current = feet(player);
 		if (moveStage == 0) {
 			int slot = TravelBuilder.blockSlot(player);
@@ -1783,7 +1823,6 @@ public final class ServerTravelController implements ServerController {
 		if (moveTicks > 60) return moveFailed(player, "Could not pillar up at " + cell(moveFeet));
 		BlockPos cellBelow = new BlockPos(moveFeet.x(), moveFeet.y(), moveFeet.z());
 		if (solid(player, cellBelow) && player.onGround() && current.y() > moveFeet.y()) {
-			pillared++;
 			if (++pillarDone >= move.count()) return moveDone(player, nowEpochMs);
 			moveStage = 0;
 			return null;
@@ -1800,9 +1839,30 @@ public final class ServerTravelController implements ServerController {
 		}
 		boolean high = player.getY() >= moveFeet.y() + 1.0D + 1.0E-3D;
 		BlockHitResult hit = TravelBuilder.crosshair(player);
-		if (high && hit != null && hit.getDirection() == Direction.UP && hit.getBlockPos().equals(cellBelow.below())
-				&& mayModify.test(player, cellBelow)) {
-			click(player, hit);
+		if (high && move.direction() == Direction.UP && player.level().getBlockState(cellBelow).is(Blocks.TALL_GRASS)) {
+			// The top half intercepts placement one block too high. A single vanilla punch cannot carry on into the floor.
+			var level = player.level();
+			var seen = new MinecraftNavigationWorld(level, player);
+			if (current.x() == moveFeet.x() && current.z() == moveFeet.z() && TravelBuilder.buildingBlock(player.getMainHandItem())
+					&& TravelBuilder.canClearPillarGrass(seen, states(seen), moveFeet, hit, at -> mayModify.test(player, at)
+							&& level.mayInteract(player, at) && !level.getServer().isUnderSpawnProtection(level, at, player)
+							&& !player.blockActionRestricted(level, at, player.gameMode.getGameModeForPlayer())
+							&& level.getBlockState(at) == seen.stateAt(at))
+					&& Tracer.rayTrace(player, 1.0F, player.blockInteractionRange(), false) instanceof BlockHitResult aim
+					&& aim.getType() == HitResult.Type.BLOCK && aim.getBlockPos().equals(hit.getBlockPos())) {
+				player.gameMode.handleBlockBreakAction(hit.getBlockPos(), ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK,
+						hit.getDirection(), level.getMaxY(), 0);
+				ArmSwing.attack(player, InteractionHand.MAIN_HAND);
+				if (!level.getBlockState(cellBelow).isAir() || !level.getBlockState(cellBelow.above()).isAir())
+					return fail(player, "BUILD_FAILED", "Could not clear tall grass at " + cell(moveFeet));
+			}
+			// Reacquire the crosshair on a later tick. Short replaceable cover can take the placement itself.
+		} else if (high && hit != null && hit.getDirection() == Direction.UP
+				&& new BlockPlaceContext(player, InteractionHand.MAIN_HAND, player.getMainHandItem(), hit).getClickedPos().equals(cellBelow)
+				&& mayModify.test(player, cellBelow) && TravelBuilder.click(player, hit, cellBelow) && solid(player, cellBelow)) {
+			// Arrival is checked before the next grounded tick. Count the verified placement, including the last one.
+			work++;
+			pillared++;
 		}
 		apply(player, new AgentInputStates.MotorTarget(player.getYRot(), 90.0F, false, player.onGround() && player.getXRot() > 85.0F, false), true, false, false, nowEpochMs);
 		return null;
