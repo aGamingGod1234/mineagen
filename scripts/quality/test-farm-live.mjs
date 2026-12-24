@@ -4,7 +4,7 @@
 // each place, in this order: a new wheat field of 8 from a hoe, 8 seeds and a water bucket; a second visit once it is ripe; one
 // herd job (breed sheep, cows, chickens or pigs, shear, milk, by turns) with four animals put down within 9 blocks; and, where
 // the biome is woods, two trees felled and replanted with carried saplings. --rooms first plays five built rooms: a fenced
-// pen with a gate, a fenced field beside a melon stem, a raised bed, leaning acacias, an oak beside a hedge. Results are read from the world and the bag, not from the order's words:
+// pen with a gate (--room NAME plays one of them, --rounds N the acacias N times), a fenced field beside a melon stem, a raised bed, leaning acacias, an oak beside a hedge. Results are read from the world and the bag, not from the order's words:
 // wheat standing, animals counted, wool, milk and saplings. Peaceful by day: it tests the work, not fights.
 // Needs ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, SLOT_PORT_BASE. FIXTURE_TICK_RATE runs the orders faster.
 // Exit: 0 every order did its work, 1 one did not, 2 something could not be measured.
@@ -136,7 +136,9 @@ try {
 		const y = 200, at = (dx, dy, dz) => `${x + dx} ${y + dy} ${z + dz}`, holds = async (cell, block) => /time is/i.test(await run(`execute if block ${cell} minecraft:${block} run time query gametime`));
 		// Nothing grows meanwhile, so what stands at age 0 afterwards is what was planted.
 		await run('gamerule minecraft:random_tick_speed 0');
+		const only = args.includes('--room') ? args[args.indexOf('--room') + 1] : null;
 		const room = async (name, build, work) => {
+			if (only && only !== name) return;
 			const row = { place: 'room', order: `room-${name}` };
 			try {
 				await run('kill @e[type=!player]');
@@ -190,7 +192,7 @@ try {
 			}
 		};
 		// Acacia trunks lean over: their tops hang beside the shaft.
-		await room('acacias', async () => { await grown('acacia', [[-7, -3], [7, -3], [-7, 7], [7, 7], [0, 2]]); await kit(['stone_axe 1', 'acacia_sapling 5']); }, async row => {
+		for (let round = option('--rounds', 1); round > 0; round--) await room('acacias', async () => { await grown('acacia', [[-7, -3], [7, -3], [-7, 7], [7, 7], [0, 2]]); await kit(['stone_axe 1', 'acacia_sapling 5']); }, async row => {
 			await order(row, { job: 'trees', what: 'acacia', count: 3, x, y, z, radius: 12 });
 			row.world = { logs: await held('acacia_log'), ...await felledPlaces(row.message) };
 			await push(row, row.state === 'SUCCEEDED' && row.world.trees >= 3 && row.world.hanging === 0);
