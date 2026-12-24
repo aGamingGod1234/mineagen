@@ -475,7 +475,7 @@ export function forestFit(o, items, count) {
 }
 
 /** diedSincePortal: the body died after it last stood in the Nether, or after the portal stage was first seen, so the kit comes back first. */
-export function routeLine({ observation: o = null, approach = null, fortress = null, known = null, memory = null, foodHandedBack = false, woodHandedBack = false, kitHandedBack = new Set(), diedSincePortal = false, evaluate, instincts = false, environment = process.env } = {}) {
+export function routeLine({ observation: o = null, approach = null, fortress = null, known = null, memory = null, foodHandedBack = false, woodHandedBack = false, kitHandedBack = new Set(), diedSincePortal = false, endDrops = null, evaluate, instincts = false, environment = process.env } = {}) {
 	if (!live(o) || !Array.isArray(o.inventory?.items) || remembered(o, 'inventory') || known === null || typeof evaluate !== 'function') return null;
 	const items = o.inventory.items.filter(i => i?.count > 0);
 	const count = re => items.filter(i => re.test(i.itemId ?? '')).reduce((n, i) => n + i.count, 0);
@@ -663,6 +663,8 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		const kit = endKit(o, { handedBack: kitHandedBack });
 		const first = kit?.fixes.length ? `; in reach first: ${kit.fixes.join(', ')}` : '';
 		const lacks = kit?.missing.length ? `; End kit lacks ${kit.missing.join(', ')}` : '';
+		// end.bedByPortal: woken by the portal with everything carried lying in the End, whose clock stands still meanwhile.
+		if (endDrops !== null) return line(`step into the End portal${frame ? ` at ${frame.x},${frame.y},${frame.z}` : ''} again`, endDrops);
 		if (portalOpen) return line(`enter the End portal${first}`, `portal open${lacks}`);
 		// At the frames with eyes in hand, set them first: an observation lists at most 8 blocks of a kind, so the filled
 		// count seen here is a lower bound and must not send the agent back to the Nether while it still holds eyes.

@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
+import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
+import { bedCells, bedStep, endDropsBy, runBed } from '../src/end-bed.mjs';
+import { LiveTaskViews } from '../src/live-task-view.mjs';
+import { immutableGoalSpec } from './fixtures/dynamic-main-fixture.mjs';
+
+// end.bedByPortal: the bed goes down in the End portal's room and is used once before the body steps in.
+
+const ON = { MINEAGEN_END_BED_BY_PORTAL: 'on' };
+const it = (id, count = 1, slot = undefined) => ({ itemId: `minecraft:${id}`, count, slot });
+const act = (actionType, args) => normalizeMinecraftToolCall('act', { actionType, arguments: args });
+const walk = () => act('travel_to', { x: 0, y: 67, z: 6, tolerance: 1, timeoutMs: 10_000 });
+/** A portal room: floor at y 63, steps at z 4 to 5, the frame at y 66 round 0,8 with lava under it. */
+function room({ filled = 2, wall = () => false, lava = [] } = {}) {
+	const rows = [];
+	for (let x = -5; x <= 5; x++) for (let z = -5; z <= 11; z++) rows.push({ x, y: 63, z, blockId: 'minecraft:stone_bricks' });
+	for (let x = -1; x <= 1; x++) for (const [z, y] of [[4, 64], [5, 65]]) rows.push({ x, y, z, blockId: 'minecraft:stone_brick_stairs' });
+	const ring = [-1, 0, 1].flatMap(i => [[-2, i], [2, i], [i, -2], [i, 2]]);
+	ring.slice(0, 8).forEach(([dx, dz], i) => rows.push({ x: dx, y: 66, z: 8 + dz, blockId: 'minecraft:end_portal_frame', state: { eye: String(i < filled) } }));
+	for (let x = -5; x <= 5; x++) for (let z = -5; z <= 11; z++) if (wall(x, z)) rows.push({ x, y: 64, z, blockId: 'minecraft:stone_bricks' }, { x, y: 65, z, blockId: 'minecraft:stone_bricks' });
+	return [...rows, ...lava.map(([x, z]) => ({ x, y: 63, z, blockId: 'minecraft:lava' }))];
+}
+const sample = (items = [it('ender_eye', 10, 0), it('white_bed', 1, 20)], blocks = room(), extra = {}) => ({ ready: true, observedAtEpochMs: 1000, world: { worldId: 'w', dimension: 'minecraft:overworld' },
+	player: { x: 0.5, y: 64, z: 0.5, yaw: 0, health: 20, foodLevel: 20, onGround: true }, position: { x: 0.5, y: 64, z: 0.5 },
+	inventory: { selectedSlot: 0, items }, blocks, items: [], entities: [], perception: { events: [] }, ...extra });
+const VIEW = { spawn: null, frame: null, worldId: 'w', deaths: 0 };
+const step = (tool, o, view = VIEW, env = ON) => bedStep(tool, o, view, env);
+
+test('only in the portal room, with a bed, the eyes to open it, and no respawn set there yet', () => {
+	const o = sample();
+	assert.deepEqual(step(walk(), o), { bed: 'minecraft:white_bed', at: null });
+	assert.equal(step(walk(), o, VIEW, {}), null, 'off');
+	assert.equal(step(walk(), sample([it('ender_eye', 10, 0)])), null, 'no bed');
+	assert.equal(step(walk(), sample([it('ender_eye', 9, 0), it('white_bed', 1, 20)])), null, 'an eye short');
+	assert.notEqual(step(walk(), sample([it('ender_eye', 9, 0), it('white_bed', 1, 20)]), { ...VIEW, frame: { set: 3 } }), null, 'the remembered frame holds three');
+	assert.notEqual(step(walk(), sample([it('white_bed', 1, 20)]), { ...VIEW, frame: { set: 12, open: true } }), null, 'open already');
+	assert.equal(step(walk(), sample(undefined, room().filter(b => !/end_portal/.test(b.blockId)))), null, 'no frame in view');
+	assert.equal(step(walk(), sample(undefined, undefined, { world: { worldId: 'w', dimension: 'minecraft:the_end' } })), null, 'beds explode there');
+	assert.equal(step(walk(), o, { ...VIEW, spawn: { kind: 'set', dimension: 'minecraft:overworld', x: 3, y: 64, z: 3 } }), null, 'set already');
+	assert.notEqual(step(walk(), o, { ...VIEW, spawn: { kind: 'set', dimension: 'minecraft:overworld', x: 900, y: 64, z: 3 } }), null);
+	assert.equal(step(walk(), { ...o, player: { ...o.player, threats: [{ type: 'minecraft:silverfish', targeting: true }] } }), null, 'attacked');
+	assert.equal(step(normalizeMinecraftToolCall('observe', {}), o), null);
+	assert.equal(step(act('wait', { durationMs: 500 }), o), null);
+});
+
+test('the bed keeps clear of lava, the steps and the frame, with room to wake up beside it', () => {
+	const free = bedCells(sample(), []);
+	assert.ok(free.length > 0);
+	for (const c of free) assert.ok(c.z <= 2, `beside the steps: ${JSON.stringify(c)}`);
+	assert.deepEqual(bedCells(sample(undefined, room({ lava: [[3, 0], [-2, 0], [0, 3], [0, -2]] })), []), []);
+	assert.deepEqual(bedCells(sample(undefined, room({ wall: (x, z) => x !== 0 || z !== 0 })), []), [], 'a passage one block wide');
+	assert.deepEqual(bedCells(sample(undefined, []), []), [], 'no floor seen');
+});
+
+function world({ items = [it('ender_eye', 10, 0), it('white_bed', 1, 20)], blocks = room(), sets = true, place = () => true, danger = () => false } = {}) {
+	const bag = items.map(row => ({ ...row })), moves = [], events = [], beds = [];
+	let hand = 'minecraft:ender_eye', now = 1000;
+	const look = () => sample(bag.filter(i => i.count > 0), [...blocks, ...beds], { observedAtEpochMs: now += 50, inventory: { selectedSlot: 0, selectedItem: hand, items: bag.filter(i => i.count > 0) }, perception: { events: [...events] } });
+	const run = (type, args) => {
+		moves.push({ type, ...args }); now += 50;
+		if (type === 'place_block') {
+			if (!place(args)) return { state: 'FAILED', reasonCode: 'PLACE_REFUSED' };
+			beds.push({ x: args.x, y: args.y, z: args.z, blockId: args.itemId }); bag.find(i => i.itemId === args.itemId).count -= 1; hand = 'minecraft:air';
+		} else if (type === 'interact_block') { assert.equal(args.expectedItemId, hand); if (sets) events.push({ type: 'system_message', text: 'Respawn point set', observedAtEpochMs: now }); }
+		else if (type === 'select_item') hand = args.itemId;
+		else if (type === 'wake_up') return { state: 'FAILED', reasonCode: 'NOT_SLEEPING' };
+		return { state: 'SUCCEEDED', reasonCode: 'DONE' };
+	};
+	return { look, run, moves, beds, body: { act: async (t, a) => run(t, a), observe: async () => look(), blocksNear: async () => look().blocks, interrupted: () => danger(moves) } };
+}
+const kinds = w => w.moves.map(m => m.type);
+
+test('the bed goes down, is used once, and the eyes are back in hand', async () => {
+	const w = world(), done = await runBed({ bed: 'minecraft:white_bed', at: null }, w.body);
+	assert.deepEqual([done.ok, done.why], [true, null]);
+	assert.deepEqual(kinds(w), ['place_block', 'interact_block', 'wake_up', 'select_item']);
+	assert.equal(w.moves.at(-1).itemId, 'minecraft:ender_eye');
+});
+
+test('a bed standing there is only used; one that takes no respawn is clicked twice and left; danger stops it', async () => {
+	const standing = world(), at = { x: 2, y: 64, z: 0 };
+	assert.equal((await runBed({ bed: null, at }, standing.body)).ok, true);
+	assert.equal(kinds(standing).includes('place_block'), false);
+	const refused = world({ sets: false }), done = await runBed({ bed: 'minecraft:white_bed', at: null }, refused.body);
+	assert.deepEqual([done.ok, done.why, kinds(refused).filter(t => t === 'interact_block').length], [false, 'no respawn set', 2]);
+	const nowhere = world({ place: () => false }), none = await runBed({ bed: 'minecraft:white_bed', at: null }, nowhere.body);
+	assert.deepEqual([none.ok, none.why, kinds(nowhere)], [false, 'PLACE_REFUSED', ['place_block', 'place_block', 'place_block']]);
+	const attacked = world({ danger: moves => moves.length > 0 });
+	assert.equal((await runBed({ bed: 'minecraft:white_bed', at: null }, attacked.body)).ok, false);
+	assert.deepEqual(kinds(attacked), ['place_block']);
+});
+
+test('woken by that bed with everything lying in the End, the line says step back in; elsewhere, or with nothing there, it does not', () => {
+	const recovery = { lastDeath: { dimensionId: 'minecraft:the_end', x: 60, y: 60, z: 0, cause: 'x was slain by Enderman' }, lastLostInventory: [it('iron_pickaxe')] };
+	const known = { spawn: { kind: 'set', dimension: 'minecraft:overworld', x: 2, y: 64, z: 0 } }, o = sample([], undefined, { recovery });
+	assert.match(endDropsBy(o, known, ON), /40 blocks from where the portal puts you/);
+	assert.equal(endDropsBy(o, known, {}), null);
+	assert.equal(endDropsBy(o, { spawn: { ...known.spawn, x: 900 } }, ON), null);
+	assert.equal(endDropsBy({ ...o, recovery: { ...recovery, lastLostInventory: [it('dirt')] } }, known, ON), null);
+	assert.equal(endDropsBy({ ...o, recovery: { ...recovery, lastDeath: { ...recovery.lastDeath, cause: 'x fell out of the world' } } }, known, ON), null);
+	assert.equal(endDropsBy({ ...o, recovery: { ...recovery, dropTicking: { tickedSeconds: 300 } } }, known, ON), null);
+});
+
+test('through plan memory: a used bed is known, and after the death the route line leads back in', async () => {
+	const goal = { agentId: 'bed', goalRevision: 1, currentGoal: 'beat the game', currentGoalSpec: immutableGoalSpec('beat the game', { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon', afterGoalStart: true }) };
+	for (const environment of [ON, {}]) {
+		const views = new LiveTaskViews({ environment, now: () => 5000 });
+		await views.observe(goal, sample([], undefined, { world: { worldId: 'w', dimension: 'minecraft:the_nether' }, blocks: [] }));
+		await views.observe(goal, sample(undefined, [...room(), { x: 2, y: 64, z: 0, blockId: 'minecraft:white_bed' }], { perception: { events: [{ type: 'system_message', text: 'Respawn point set', observedAtEpochMs: 2000 }] } }));
+		assert.deepEqual([views.endBedView(goal).spawn?.x, views.endBedView(goal).spawn?.kind], [2, 'set']);
+		await views.observe(goal, sample([], undefined, { observedAtEpochMs: 3000, recovery: { lastDeath: { dimensionId: 'minecraft:the_end', x: 60, y: 60, z: 0, cause: 'x was slain by Enderman' }, lastLostInventory: [it('iron_pickaxe')] } }));
+		const route = views.continuity(goal).route;
+		if (environment === ON) assert.match(route, /step into the End portal again \(what you carried lies in the End, 40 blocks/); else assert.match(route, /wooden_pickaxe/);
+	}
+});
+
+test('through the runtime: the bed first, then the order as it was; off, only the order', async t => {
+	const record = { agentId: 'bed', provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', goalRevision: 1 };
+	for (const environment of [ON, {}]) {
+		const w = world(), traces = [], actions = [];
+		let runtime, n = 0;
+		runtime = new NativeToolRuntime({ registry: { get: () => record }, environment, trace: (event, fields) => traces.push({ event, ...fields }), bedMemory: () => VIEW,
+			inspectObservation: async (_, tool) => ({ eventSequence: n, entries: w.look().blocks.slice(tool.offset, tool.offset + tool.limit), coverage: { hasMore: tool.offset + tool.limit < w.look().blocks.length } }),
+			bridge: { send: async (type, agentId, payload) => {
+				if (type !== 'action_command') return;
+				actions.push(payload);
+				const result = w.run(payload.actionType, payload.arguments);
+				setTimeout(() => runtime.onActionResult(record, { actionId: payload.actionId, goalRevision: 1, executionStarted: true, physicalAttempted: true, ...result }), 1);
+			} },
+			requestObservation: async () => ({ observation: w.look(), eventSequence: ++n + 1 }) });
+		runtime.updateObservation(record, w.look(), { eventSequence: ++n + 1 });
+		t.after(() => runtime.dispose(record.agentId, 'test_complete'));
+		const result = await runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: 't1', callId: 'c1', tool: walk(), extendLease: () => {} }, record);
+		if (environment === ON) {
+			assert.deepEqual(actions.map(a => a.actionType), ['place_block', 'interact_block', 'wake_up', 'select_item', 'travel_to']);
+			assert.match(result.endBed, /^Set the bed at .* wakes you here/);
+			assert.equal(traces.filter(r => r.event === 'native_end_bed' && r.ok).length, 1);
+		} else {
+			assert.deepEqual(actions.map(a => a.actionType), ['travel_to']);
+			assert.equal('endBed' in result, false);
+		}
+	}
+});

@@ -264,6 +264,8 @@ export class NativeToolRuntime {
 		descentStock = null,
 		// The haul chests in plan memory (live-task-view.mjs haulView, noteHaul): { view(record), note(record, row, gone) }.
 		haulMemory = null,
+		// What a bed by the End portal is judged by (live-task-view.mjs endBedView): bedMemory(record).
+		bedMemory = null,
 		memoryObservation = null,
 		onRuntimeEvent = () => {},
 		onWorkStarted = () => () => {},
@@ -325,7 +327,7 @@ export class NativeToolRuntime {
 		this.#knownStations = knownStations;
 		if (planNeeds !== null && typeof planNeeds !== 'function') throw new TypeError('planNeeds must be a function');
 		this.#planNeeds = planNeeds;
-		this.#habits = new Habits({ environment, portalStock, descentStock, haulMemory, body: {
+		this.#habits = new Habits({ environment, portalStock, descentStock, haulMemory, bedMemory, body: {
 			latest: (agentId) => this.#observations.get(agentId),
 			acting: (agentId) => this.#actions.has(agentId),
 			blocking: (agentId) => this.#blockingToolRuns.has(agentId),
@@ -905,7 +907,7 @@ export class NativeToolRuntime {
 			const gated = typeof gate?.then === 'function' ? await gate : gate;
 			if (gated?.result !== undefined) return gated.result;
 			const before = this.#habits.beforeOrder('order', request, record);
-			const { turned, eyeThrow, haul, request: ordered } = typeof before?.then === 'function' ? await before : before;
+			const { turned, eyeThrow, haul, endBed, request: ordered } = typeof before?.then === 'function' ? await before : before;
 			// The haul chest cuts a pearl hunt to a few pearls.
 			if (turned === null) request = ordered;
 			// A habit's own obtain stays a blocking call: the habit reads its result.
@@ -916,6 +918,7 @@ export class NativeToolRuntime {
 			if (eyeThrow !== null) result = await this.#habits.afterOrder(request, record, result, eyeThrow);
 			if (turned !== null && result !== null && typeof result === 'object' && !Array.isArray(result)) result = { ...result, stockedFirst: turned.note };
 			if (haul !== undefined && result !== null && typeof result === 'object' && !Array.isArray(result)) result = { ...result, haulChest: haul };
+			if (endBed !== undefined && result !== null && typeof result === 'object' && !Array.isArray(result)) result = { ...result, endBed };
 			if (idleSince !== undefined && result !== null && typeof result === 'object' && !Array.isArray(result)) result = { ...result, stoodStillMs: Math.max(0, arrivedAt - idleSince) };
 			// Not shown to the model, and set last so no copy drops it: the food hand-back reads the obtain that ran, not the walk.
 			if (turned !== null && result !== null && typeof result === 'object' && !Array.isArray(result)) Object.defineProperty(result, 'stockedTool', { value: turned.request.tool, enumerable: false });

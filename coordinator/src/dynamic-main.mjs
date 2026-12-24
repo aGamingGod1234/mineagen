@@ -338,6 +338,7 @@ export class DynamicCoordinator extends EventEmitter {
 			portalStock: (record) => this.#taskViews.portalStock(record),
 			descentStock: (record) => this.#taskViews.descentStock(record),
 			haulMemory: { view: (record) => this.#taskViews.haulView(record), note: (record, row, gone) => this.#taskViews.noteHaul(record, row, gone) },
+			bedMemory: (record) => this.#taskViews.endBedView(record),
 			planVocabulary: (record, worldId) => this.#taskViews.activeResourceVocabulary(record, worldId),
 			sessionId: runtimeSessionId,
 			requestObservation: async (record) => {

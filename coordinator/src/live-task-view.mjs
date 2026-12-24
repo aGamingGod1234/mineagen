@@ -12,7 +12,8 @@ import { observedBlocks } from './seen-resource-facts.mjs';
 import { FactLifecycle, currentSample, deadSample, directBlockEvidence, evidenceClock, freshEvidence, invalidated, newerEvidence } from './fact-provenance.mjs';
 import { strategyHints } from './minecraft-strategy-reference.mjs';
 import { composeContinuityHeader, dependentChain, inventoryEffect, rememberResult, validateIntent } from './continuity-header.mjs';
-import { FrameClicks, frameCredit } from './frame-count.mjs';
+import { FrameClicks, frameCredit, frameHeld } from './frame-count.mjs';
+import { endDropsBy } from './end-bed.mjs';
 import { boundPlacements, functionalPlacement, placementAt, placementCellsInDimension, placementsForItems, prunePlacements, relevantPlacement, samePlacementBlock } from './plan-placement-memory.mjs';
 import { armorMaterialNeed, chainText, howtoChain, howtoHeldRecipe, howtoHoldings, howtoTopic } from './howto.mjs';
 import { localSpawner, rememberFortress, stepCheck } from './fortress-focus.mjs';
@@ -788,13 +789,19 @@ export class LiveTaskViews {
   const foodHandedBack = released(food, false) && near, woodHandedBack = released(current.woodHandback);
   const kitHandedBack = new Set((current.kitHandbacks ?? []).filter(row => row.worldId === current.worldId && row.deaths === state.deaths).map(row => row.item));
   const diedSincePortal = Number.isSafeInteger(state.portalDeaths) && state.deaths > state.portalDeaths;
-  return routeLine({ environment: this.#environment, observation: state.observation, approach: approachingFortress(state), fortress: state.fortress, known: state.known, memory: this.#memory(record, state, ROUTE_SOURCE_BLOCKS), foodHandedBack, woodHandedBack, kitHandedBack, diedSincePortal, evaluate: evaluatePlanCheck, instincts: this.#instincts });
+  return routeLine({ environment: this.#environment, observation: state.observation, approach: approachingFortress(state), fortress: state.fortress, known: state.known, memory: this.#memory(record, state, ROUTE_SOURCE_BLOCKS), foodHandedBack, woodHandedBack, kitHandedBack, diedSincePortal, endDrops: endDropsBy(state.observation, state.known, this.#environment), evaluate: evaluatePlanCheck, instincts: this.#instincts });
  }
  /** The haul chests (haul-chest.mjs), the world and the life they are read in; null for a goal without eyes to gather. */
  haulView(record) {
   if (!beatsTheGame(record.currentGoalSpec)) return null;
   const state = this.#state(record);
   return { hauls: state.known.hauls ?? [], worldId: state.worldId ?? null, deaths: state.deaths ?? 0 };
+ }
+ /** What a bed by the End portal is judged by (end-bed.mjs): the respawn known, the frame, the world and the life. */
+ endBedView(record) {
+  if (!beatsTheGame(record.currentGoalSpec)) return null;
+  const state = this.#state(record);
+  return { spawn: state.known.spawn ?? null, frame: frameHeld(state.known, this.#environment), worldId: state.worldId ?? null, deaths: state.deaths ?? 0 };
  }
  /** A haul chest placed, read or gone. An empty one makes room before one that still holds something. */
  noteHaul(record, row, gone = false) {
