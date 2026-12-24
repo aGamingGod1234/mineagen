@@ -87,13 +87,13 @@ public final class SpawnerHoldTickVerification {
 			seenPlayers.clear();
 			seenPlayers.putAll(savedPlayers);
 			sweptAt.setLong(null, savedSweptAt);
-			for (var holder : bare) field(net.minecraft.core.Holder.Reference.class, "components").set(holder, null);
+			unbind(bare);
 		}
 		return assertions;
 	}
 
 	/** Unit bootstrap leaves item components unbound; plain stacks of 64 do here. Returned for unbinding. */
-	private static List<net.minecraft.core.Holder.Reference<net.minecraft.world.item.Item>> bindBareItems() {
+	static List<net.minecraft.core.Holder.Reference<net.minecraft.world.item.Item>> bindBareItems() {
 		List<net.minecraft.core.Holder.Reference<net.minecraft.world.item.Item>> bare = new ArrayList<>();
 		for (var item : net.minecraft.core.registries.BuiltInRegistries.ITEM) {
 			var holder = item.builtInRegistryHolder();
@@ -103,6 +103,10 @@ public final class SpawnerHoldTickVerification {
 			bare.add(holder);
 		}
 		return bare;
+	}
+
+	static void unbind(List<net.minecraft.core.Holder.Reference<net.minecraft.world.item.Item>> bare) throws Exception {
+		for (var holder : bare) field(net.minecraft.core.Holder.Reference.class, "components").set(holder, null);
 	}
 
 	/** Breaking out of a pocket: a block gone before its break reports it ends that break, at the last block and between two. */
