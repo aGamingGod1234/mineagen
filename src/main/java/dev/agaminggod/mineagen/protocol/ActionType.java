@@ -36,6 +36,7 @@ public enum ActionType {
 	FIGHT_UNTIL("fight_until"),
 	FLEE_FROM("flee_from"),
 	FOLLOW_ENTITY("follow_entity"),
+	GIVE_ITEM("give_item"),
 	TRANSFER_CONTAINER("transfer_container"),
 	CRAFT_INVENTORY("craft_inventory"),
 	CRAFT_TABLE("craft_table"),

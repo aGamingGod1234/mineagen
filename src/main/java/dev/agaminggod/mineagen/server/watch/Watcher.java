@@ -72,7 +72,7 @@ public final class Watcher {
 	static final int ROUTE_WAIT_TICKS = 40;
 	/** Body actions whose movement the body (not the model) steers. */
 	static final Set<ActionType> BODY_MOVES = Set.of(ActionType.MOVE_TO, ActionType.NAVIGATE_TO, ActionType.TRAVEL_TO, ActionType.FLEE_FROM,
-			ActionType.FOLLOW_ENTITY, ActionType.FIGHT_TARGET, ActionType.FIGHT_UNTIL, ActionType.PICK_UP_ITEM);
+			ActionType.FOLLOW_ENTITY, ActionType.GIVE_ITEM, ActionType.FIGHT_TARGET, ActionType.FIGHT_UNTIL, ActionType.PICK_UP_ITEM);
 	private static final Pattern UUID_TEXT = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
 	private static final Map<MinecraftServer, Watcher> WATCHERS = WorldMemory.perWorld(new WeakHashMap<>());
@@ -636,7 +636,7 @@ public final class Watcher {
 		if (actionId != null && !actionId.equals(watch.lastActionId)) {
 			watch.pendingRoute = null;
 			switch (active.type()) {
-				case NAVIGATE_TO, TRAVEL_TO, MOVE_TO, FLEE_FROM, FOLLOW_ENTITY -> {
+				case NAVIGATE_TO, TRAVEL_TO, MOVE_TO, FLEE_FROM, FOLLOW_ENTITY, GIVE_ITEM -> {
 					watch.pendingRoute = active.type();
 					watch.routeWait = 0;
 				}

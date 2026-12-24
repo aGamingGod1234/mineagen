@@ -11,6 +11,18 @@ export const FAILURE_CODES = Object.freeze({
 	SHELTER_BUILT: ['ok'],
 	// rest and a cornered flee_from
 	RESTED: ['ok'],
+	// follow_entity and give_item (ServerFollowController).
+	FOLLOWED: ['ok'],
+	FOLLOW_LOST: ['entity', null],
+	GIVEN: ['ok'],
+	GIVEN_NOT_TAKEN: ['ok'],
+	GIVE_TIMED_OUT: ['body', null],
+	GIVE_REFUSED: ['item', null],
+	NOT_ENOUGH_HELD: ['item', null],
+	PLAYER_LEFT: ['entity', null],
+	PLAYER_ELSEWHERE: ['entity', null],
+	PLAYER_NOT_SEEN: ['entity', null],
+	NO_WAY_TO_PLAYER: ['cell', null],
 	// escape (do_step escape): ESCAPED is the safe hand-back; the rest name what it lacked.
 	ESCAPED: ['ok'],
 	ESCAPE_NO_SHORE: ['body', null],

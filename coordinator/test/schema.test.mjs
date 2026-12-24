@@ -100,7 +100,7 @@ test('rejects unknown fields, unsupported actions, and unsafe numeric/text value
 	assert.throws(() => validateAction({ type: 'interact_block', x: 1, y: 64, z: 2, face: 'north', hand: 'third', expectedItemId: 'minecraft:air' }), /hand/);
 	assert.throws(() => validateAction({ type: 'menu_button', menuId: 'minecraft:enchantment', buttonId: 256, timeoutMs: 5_000 }), /buttonId/);
 	assert.throws(() => validateAction({ type: 'pick_up_item', targetSelector: 'nearest_item' }), /UUID/);
-	for (const type of ['build_sequence', 'follow_entity', 'complete_goal']) {
+	for (const type of ['build_sequence', 'complete_goal']) {
 		assert.throws(() => validateAction({ type }), /Unsupported action/);
 	}
 	const target = '00000000-0000-0000-0000-000000000001';

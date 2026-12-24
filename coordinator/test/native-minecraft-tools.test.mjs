@@ -100,7 +100,7 @@ test('every native actionType entry point advertises exactly the catalogue enum 
 		replaceAction: MINECRAFT_DYNAMIC_TOOLS.find(({ name }) => name === 'replaceAction').inputSchema.properties.actionType,
 		sequence: MINECRAFT_DYNAMIC_TOOLS.find(({ name }) => name === 'sequence').inputSchema.properties.actions.items.properties.actionType,
 	};
-	assert.equal(catalogue.length, 50); // 40 + dig_to + travel_to + build_shelter + fight_until + cast_obsidian + barter_until + mine_vein + rest + build + escape
+	assert.equal(catalogue.length, 52); // 40 + follow_entity + give_item + dig_to + travel_to + build_shelter + fight_until + cast_obsidian + barter_until + mine_vein + rest + build + escape
 	// Step-only actions (escape) run through do_step; the raw action enums leave them out to save tool bytes.
 	const advertised = catalogue.filter(type => !STEP_ONLY_ACTIONS.has(type));
 	assert.deepEqual([...STEP_ONLY_ACTIONS].filter(type => !catalogue.includes(type)), []);
@@ -120,7 +120,9 @@ test('every native actionType entry point advertises exactly the catalogue enum 
 });
 
 test('capabilities reflect the shared action contract without inventing fields', () => {
-	assert.deepEqual(minecraftCapabilities().actions.map(({ actionType, fields }) => ({ actionType, fields })), Object.entries(ACTION_FIELDS).map(([actionType, fields]) => ({ actionType, fields: [...fields] })));
+	assert.deepEqual(minecraftCapabilities().actions.map(({ actionType, fields }) => ({ actionType, fields })), Object.entries(ACTION_FIELDS)
+		// follow and give are offered only with players.followGive on (player-orders.mjs).
+		.filter(([actionType]) => !['follow_entity', 'give_item'].includes(actionType)).map(([actionType, fields]) => ({ actionType, fields: [...fields] })));
 	assert.deepEqual(minecraftCapabilities().actions.find(({ actionType }) => actionType === 'use_item').optionalFields, ['hand', 'expectedItemId', 'mode', 'aimX', 'aimY', 'aimZ', 'acceptLavaRisk']);
 	assert.deepEqual(minecraftCapabilities().actions.find(({ actionType }) => actionType === 'move_to').optionalFields, ['sprint']);
 	const copy = minecraftCapabilities();
@@ -334,7 +336,7 @@ test('advertised native actions exactly match Java model-authored dispatch', asy
 	for (const type of STEP_ONLY_ACTIONS) assert.ok(javaActions.includes(type), `${type} runs from do_step`);
 	assert.ok(advertisedActions.includes('pick_up_item'), 'working Java pickup controller remains reachable');
 	assert.ok(advertisedActions.includes('fight_target') && advertisedActions.includes('flee_from'), 'Java fight/flee controllers are reachable');
-	for (const unsupportedComposite of ['build_sequence', 'follow_entity']) {
+	for (const unsupportedComposite of ['build_sequence']) {
 		assert.ok(!advertisedActions.includes(unsupportedComposite), `${unsupportedComposite} is not advertised without native dispatch`);
 	}
 });
