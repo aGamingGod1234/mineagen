@@ -9,7 +9,8 @@
 // `switches` are named as in coordinator/src/switches.mjs of the side's own commit, on or off (or the value the switch takes).
 // `orders` is a fixed rule for the orders that side is given, for a change that sends
 // other orders than the recorded ones; null in `when` means not given, null in `set` leaves the setting out. `look` is a
-// first look: numbers, no verdict. `jar` beside `ref` names a jar; otherwise it is the one CI built for that commit.
+// first look: numbers, no verdict, up to six sides. `builtOn` is a places file a side was made on; the report also gives
+// its count without those. `jar` beside `ref` names a jar; otherwise it is the one CI built for that commit.
 // Each side runs its own commit's coordinator code, because the body's default reflexes come from there; the test itself
 // is this checkout's on every side. Main surveys the places, then every side plays each world close together in time.
 // When not to use it: README.md "Random places".
@@ -33,15 +34,17 @@ const json = async file => JSON.parse(await readFile(file, 'utf8'));
 const round = flag('--round') ? await json(flag('--round')) : { batch: flag('--batch'), places: Number(flag('--places', 400)), main: { ref: flag('--old'), jar: flag('--old-jar') ?? undefined }, sides: { new: { ref: flag('--new'), jar: flag('--new-jar') ?? undefined } } };
 const names = Object.keys(round.sides ?? {}), builds = { main: round.main, ...round.sides }, vms = Number(flag('--vms'));
 if (!flag('--out') || !(vms > 0) || !round.batch) fail(USAGE);
-if (names.length < 1 || names.length > 4 || names.includes('main') || names.some(name => !/^[a-z][a-z0-9-]*$/.test(name))) fail('a round has one to four sides beside main, named in small letters, digits and dashes');
+if (names.length < 1 || names.length > (round.look === true ? 6 : 4) || names.includes('main') || names.some(name => !/^[a-z][a-z0-9-]*$/.test(name))) fail('a round has one to four sides beside main (a first look up to six), named in small letters, digits and dashes');
 for (const [name, side] of Object.entries(builds)) {
 	if (!side?.ref) fail(`${name} has no ref\n${USAGE}`);
-	const strange = Object.keys(side).find(key => !['ref', 'jar', 'switches', 'orders'].includes(key));
+	const strange = Object.keys(side).find(key => !['ref', 'jar', 'switches', 'orders', 'builtOn'].includes(key));
 	if (strange) fail(`${name}: ${strange} is not a setting of a side`);
 	const wrong = orderRuleProblem(side.orders ?? []);
 	if (wrong) fail(`${name}: ${wrong}`);
 }
 if (builds.main.orders?.length) fail('main plays the recorded orders as they are');
+const builtOn = {};
+for (const name of names) if (round.sides[name].builtOn) builtOn[name] = new Set((await json(round.sides[name].builtOn)).worlds.flatMap(world => world.places.map(place => place.id)));
 const out = path.resolve(flag('--out')), dry = argv.includes('--dry-run'), look = round.look === true;
 if (existsSync(out) && (await readdir(out)).length) fail(`${out} is not empty`);
 // A number draws new places; a file holds places drawn, or surveyed, before.
@@ -137,9 +140,9 @@ for (const name of names) {
 	// A side whose switch never took is another bot than the one asked about.
 	const unset = Object.keys(sides[name].switches).filter(key => !differs.some(word => word.startsWith(`${key}=`)));
 	if (unset.length) Object.assign(judged, { invalid: `not played with ${unset.join(', ')} changed`, verdict: 'INVALID' });
-	report[name] = { ...judged, switches: differs, byType: { main: ordersByType(rows.main), side: ordersByType(rows[name]) } };
+	report[name] = { ...judged, switches: differs, ...(builtOn[name] ? { unseen: judgeSide(places.filter(id => !builtOn[name].has(id)), rows.main, rows[name]) } : {}), byType: { main: ordersByType(rows.main), side: ordersByType(rows[name]) } };
 }
 await writeFile(path.join(out, 'rows.json'), JSON.stringify(Object.fromEntries(Object.entries(rows).map(([name, map]) => [name, [...map.values()]]))));
 await writeFile(path.join(out, 'compare.json'), JSON.stringify(report, null, 2));
-console.log(names.flatMap(name => [...sideLines(name, report[name], { look }), `  switches unlike main's: ${report[name].switches.join(' ') || 'none'}`]).join('\n'));
+console.log(names.flatMap(name => [...sideLines(name, report[name], { look }), ...(report[name].unseen ? [`  without the places it was built on: main ${report[name].unseen.finishedA}%, ${name} ${report[name].unseen.finishedB}% (p ${report[name].unseen.p}) over ${report[name].unseen.places}`] : []), `  switches unlike main's: ${report[name].switches.join(' ') || 'none'}`]).join('\n'));
 process.exit(names.some(name => report[name].invalid) ? 3 : 0);
