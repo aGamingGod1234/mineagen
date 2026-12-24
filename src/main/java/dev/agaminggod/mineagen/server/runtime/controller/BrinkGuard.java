@@ -4,6 +4,7 @@ import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.VoidColumn;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
@@ -978,6 +979,8 @@ public final class BrinkGuard {
 			for (double reach : BRACE_STEPS) {
 				if (reach >= best) break;
 				AABB shifted = box.move(cos * reach, 0.0D, sin * reach);
+				// Ground still being made is no edge yet; asking the game about it would stop the server until it is there.
+				if (!ReadyChunks.ready(player.level(), shifted)) break;
 				if (!player.level().noCollision(player, shifted.deflate(1.0E-3D))) break;
 				if (!unsupportedAt(player, shifted)) continue;
 				Fall fall = fall(player, world, shifted);
