@@ -115,7 +115,7 @@ test('contract: placement face preference accepts strict mode and preserves fact
 	const args = { x: 1, y: 64, z: 0, face: 'east', itemId: 'minecraft:obsidian' };
 	const plain = normalizeMinecraftToolCall('act', { actionType: 'place_block', arguments: args });
 	assert.equal(plain.arguments.faceMode, undefined, 'omission reaches the runtime preferred default');
-	for (const faceMode of ['preferred', 'strict']) {
+	for (const faceMode of ['preferred', 'strict', 'here']) {
 		assert.equal(normalizeMinecraftToolCall('act', { actionType: 'place_block', arguments: { ...args, faceMode } }).arguments.faceMode, faceMode);
 	}
 	for (const faceMode of ['any', true, null]) {

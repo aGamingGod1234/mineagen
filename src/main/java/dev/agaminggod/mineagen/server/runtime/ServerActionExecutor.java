@@ -624,8 +624,8 @@ public final class ServerActionExecutor {
 			}
 			return true;
 		}
-		ActiveAction action = active.get(agentId);
-		if (action == null) action = quarantinedActions.get(agentId);
+		ActiveAction running = active.get(agentId);
+		ActiveAction action = running == null ? quarantinedActions.get(agentId) : running;
 		if (hasPendingPublication(agentId)) return true;
 		if (action == null) return false;
 		String cancellationReason = reason == null ? "Action cancelled" : reason;
@@ -636,9 +636,10 @@ public final class ServerActionExecutor {
 		}
 		// A committed menu move or craft reports that work, not a cancel, so the model never repeats it.
 		ServerTransactionAdapter.TickResult committed = action.committedTransactionResult();
-		ServerActionResult result = committed != null
+		// So does a block that stands while the body is still on its way back from the edge (body.placeStep).
+		ServerActionResult result = PlaceStep.kept(action.leanedResult, () -> committed != null
 				? action.result(ServerActionState.SUCCEEDED, committed.reasonCode(), committed.message(), GameClock.nowMs())
-				: action.result(ServerActionState.CANCELLED, "ACTION_CANCELLED", cancellationReason, GameClock.nowMs());
+				: action.result(ServerActionState.CANCELLED, "ACTION_CANCELLED", cancellationReason, GameClock.nowMs()));
 		try {
 			ShiftHold hold = committed == null ? action.detachShiftHold() : null;
 			if (hold != null) shiftHolds.put(agentId, hold);
@@ -1001,8 +1002,13 @@ public final class ServerActionExecutor {
 				);
 				Direction requestedFace = Direction.byName(string(arguments, "face"));
 				boolean strictFace = arguments.has("faceMode") && "strict".equals(arguments.get("faceMode").getAsString());
+				PlaceStep placeStep = placeStep(arguments, position, requestedFace, strictFace, itemId);
 				if (initialBlockId != null && !desiredBlockState.acceptsBlockId(initialBlockId)) {
-					validatePlaceBlock(protection, player, position, requestedFace, itemId, strictFace, desiredBlockState);
+					try {
+						validatePlaceBlock(protection, player, position, requestedFace, itemId, strictFace, desiredBlockState);
+					} catch (AgentDomainException refused) {
+						if (placeStep == null || !PlaceStep.liftable(refused)) throw refused;
+					}
 				}
 				int initialItemCount = inventoryItemCount(player, itemId);
 				String resourceKey = blockResourceKey(player, position);
@@ -1010,7 +1016,7 @@ public final class ServerActionExecutor {
 						resourceKey,
 						request.agentId(),
 						GameClock.nowMs(),
-						PLACE_TIMEOUT_MS
+						PLACE_TIMEOUT_MS + (placeStep == null ? 0L : PlaceStep.MAX_MS)
 				)) {
 					throw new AgentDomainException("RESOURCE_BUSY", "Another agent is already placing at this target");
 				}
@@ -1028,6 +1034,7 @@ public final class ServerActionExecutor {
 							initialItemCount
 					);
 					action.placementStrictFace = strictFace;
+					action.placeStep = placeStep;
 					action.resourceLeaseKey = resourceKey;
 					yield action;
 				} catch (RuntimeException exception) {
@@ -1562,6 +1569,12 @@ public final class ServerActionExecutor {
 			throw new AgentDomainException("TARGET_NOT_VISIBLE", "Placement destination is not currently seen or touched");
 		}
 		return seen.known(position.getX(), position.getY(), position.getZ());
+	}
+
+	/** Null with body.placeStep off, for a helper's own order and for an item that is no block. */
+	private static PlaceStep placeStep(JsonObject arguments, BlockPos position, Direction face, boolean strict, String itemId) {
+		return BuiltInRegistries.ITEM.getValue(Identifier.parse(itemId)) instanceof BlockItem item
+				? PlaceStep.of(arguments, position, face, strict, item.getBlock().defaultBlockState()) : null;
 	}
 
 	private static void validatePlaceBlock(
@@ -3331,6 +3344,23 @@ public final class ServerActionExecutor {
 		private DesiredBlockState desiredBlockState;
 		private Direction placementRequestedFace;
 		private boolean placementStrictFace;
+		/** body.placeStep: where to go so that the block can be placed, and the end held back until the body is off the edge. */
+		private PlaceStep placeStep;
+		private ServerActionResult leanedResult;
+		private AgentDomainException leanedFailure;
+		private final PlaceStep.Keys placeKeys = new PlaceStep.Keys() {
+			@Override
+			public void press(AgentInputState state) {
+				LeasedServerInputController input = AgentInputRuntime.controller(player);
+				if (inputLease == null) inputLease = input.acquire(request.agentId(), InputOwner.INTERACTION, 300);
+				input.apply(inputLease, state);
+			}
+
+			@Override
+			public void let() {
+				releaseInput();
+			}
+		};
 		private BlockHitResult placementAimHit;
 		private String placementItemId;
 		private int initialPlacementItemCount;
@@ -3615,7 +3645,29 @@ public final class ServerActionExecutor {
 			return request;
 		}
 
+		/** Leaned out over an edge (body.placeStep), the body steps back in before the order ends. */
 		ServerActionResult tick(long now) {
+			if (placeStep == null) return tickAction(now);
+			if (leanedResult == null && leanedFailure == null) {
+				try {
+					ServerActionResult result = tickAction(now);
+					if (result == null || !placeStep.crouched()) return result;
+					leanedResult = result;
+				} catch (AgentDomainException failure) {
+					if (!placeStep.crouched()) throw failure;
+					leanedFailure = failure;
+				}
+			}
+			if (player.isAlive() && (startingDimension == null || startingDimension.equals(player.level().dimension()))) {
+				// The edge guard keeps holding the body until it is off the edge.
+				dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.commandedAction(player);
+				if (placeStep.back(player, now, placeKeys)) return null;
+			}
+			if (leanedFailure != null) throw leanedFailure;
+			return leanedResult;
+		}
+
+		private ServerActionResult tickAction(long now) {
 			if (startingDimension != null && !startingDimension.equals(player.level().dimension())) {
 				// A move onto a portal it targeted ends by going through: that crossing is the arrival.
 				if (controller instanceof ServerNavigationController navigation && navigation.targetsPortal()) {
@@ -3892,6 +3944,10 @@ public final class ServerActionExecutor {
 				}
 				lastObservation = breakObservation(now, hit, currentBlockId, lastProgress, breakObservedInCarpet);
 			} else if (mode == Mode.PLACE) {
+				if (placeStep != null) {
+					if (placeStep.steps(player, now, placeKeys, this::placementRefusal)) return null;
+					elapsed -= placeStep.spentMs();
+				}
 				if (initialBlockId == null) {
 					// Turn to the authored cell before acquiring its current occupancy. Hidden state never supplies an outcome.
 					Vec3 entryAim = TargetSightline.block(player.level(), CollisionContext.of(player), player.getEyePosition(),
@@ -3925,7 +3981,8 @@ public final class ServerActionExecutor {
 					return result(ServerActionState.SUCCEEDED, "TARGET_ALREADY_SATISFIED", "Requested block was already present", now);
 				}
 				if (decision == BlockPlacementPostcondition.Decision.SUCCEEDED) {
-					ServerActionResult placed = result(ServerActionState.SUCCEEDED, "BLOCK_PLACED", "Block placement confirmed" + (placementSelection.isEmpty() ? "" : "; " + placementSelection), now);
+					ServerActionResult placed = result(ServerActionState.SUCCEEDED, "BLOCK_PLACED", "Block placement confirmed" + (placementSelection.isEmpty() ? "" : "; " + placementSelection)
+							+ (placeStep == null ? "" : placeStep.note()), now);
 					if (placementLook == null) return placed;
 					// The facing needed a particular look; ease back to the support-face aim, as a player would.
 					placementCompleted = placed;
@@ -4234,6 +4291,7 @@ public final class ServerActionExecutor {
 			ServerTransactionAdapter.runBestEffort(
 					() -> { if (transaction != null) transaction.cancel(reason); },
 					() -> { if (controller != null) controller.cancel(player); },
+					() -> { if (placeStep != null) placeStep.cancel(player); },
 					// Cancelling aborts a held use: a drawn bow must not fire as the lease releases (that is a button-up).
 					this::abortHeldUse,
 					this::releaseInput
@@ -4248,6 +4306,7 @@ public final class ServerActionExecutor {
 			ServerTransactionAdapter.runBestEffort(
 					() -> { if (transaction != null) transaction.cleanup(); },
 					() -> { if (controller != null) controller.cancel(player); },
+					() -> { if (placeStep != null) placeStep.cancel(player); },
 					this::releaseInput
 			);
 		}
@@ -4346,7 +4405,7 @@ public final class ServerActionExecutor {
 		private void applyExactLook(Look look) {
 			LeasedServerInputController input = AgentInputRuntime.controller(player);
 			if (inputLease == null) inputLease = input.acquire(request.agentId(), InputOwner.INTERACTION, 300);
-			input.apply(inputLease, new AgentInputState(0.0F, 0.0F, false, false, false, false, false,
+			input.apply(inputLease, new AgentInputState(0.0F, 0.0F, false, placeStep != null && placeStep.crouched(), false, false, false,
 					look.yaw(), look.pitch(), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 		}
 
@@ -4360,7 +4419,7 @@ public final class ServerActionExecutor {
 					player, target, 0.0F, 0.0F, false, false, false, false, false, InteractionHand.MAIN_HAND);
 			LeasedServerInputController input = AgentInputRuntime.controller(player);
 			if (inputLease == null) inputLease = input.acquire(request.agentId(), InputOwner.INTERACTION, 300);
-			input.apply(inputLease, new AgentInputState(0.0F, 0.0F, false, false, false, false, false,
+			input.apply(inputLease, new AgentInputState(0.0F, 0.0F, false, placeStep != null && placeStep.crouched(), false, false, false,
 					AgentInputStates.turnYaw(player.getYRot(), desired.yaw()),
 					AgentInputStates.turnPitch(player.getXRot(), desired.pitch()),
 					player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
@@ -4393,6 +4452,19 @@ public final class ServerActionExecutor {
 			}
 			// After the last block is placed, finishing the look restoration still needs its placement context.
 			return new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse(placementItemId)));
+		}
+
+		/** Why the block cannot be placed from where the body is now, or null when it can. */
+		private AgentDomainException placementRefusal() {
+			try {
+				ItemStack stack = placementContextStack();
+				BlockHitResult hit = placementHit(player, block, placementRequestedFace, stack, placementStrictFace, desiredBlockState);
+				BlockState placed = stack.getItem() instanceof BlockItem item ? predictedPlacementState(player, item, stack, hit) : null;
+				String body = placed == null ? "" : placementBodyObstruction(player.level(), block, placed, player.getBoundingBox());
+				return body.isEmpty() ? null : placementFailure("PLACEMENT_NOT_CONFIRMED", Cause.BODY_IN_DESTINATION, block, placementRequestedFace, body);
+			} catch (AgentDomainException refused) {
+				return refused;
+			}
 		}
 
 		private Vec3 placementAimTarget() {
@@ -4582,6 +4654,7 @@ public final class ServerActionExecutor {
 			pausedSpanMs = 0L;
 			resumes++;
 			if (controller != null && player != null) controller.resumed(player);
+			if (placeStep != null && player != null) placeStep.resumed(player);
 		}
 
 		/** What paused this action and whether it resumed, for the model (empty when no firing paused it). */

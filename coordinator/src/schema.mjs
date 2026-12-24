@@ -347,7 +347,7 @@ export function validateAction(value) {
 			if (action.timeoutMs !== undefined) requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		case 'place_block':
-			if (action.faceMode !== undefined) requireOneOf(action.faceMode, 'action.faceMode', ['preferred', 'strict']);
+			if (action.faceMode !== undefined) requireOneOf(action.faceMode, 'action.faceMode', ['preferred', 'strict', 'here']);
 			requireCoordinates(action, true, 'action');
 			if (!FACES.has(action.face)) throw invalid('INVALID_FIELD', `action.face must be one of ${BLOCK_FACES.join(', ')}`);
 			requireText(action.itemId, 'action.itemId', MAX_IDENTIFIER_LENGTH);

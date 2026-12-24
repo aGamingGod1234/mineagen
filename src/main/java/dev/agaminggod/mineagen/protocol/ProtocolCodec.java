@@ -468,7 +468,7 @@ public final class ProtocolCodec {
 					"Field '" + FIELD_FACE + "' must be one of " + String.join(", ", BLOCK_FACES)
 			);
 		}
-		if (present(command, FIELD_FACE_MODE)) requireOneOf(command, FIELD_FACE_MODE, List.of("preferred", "strict"));
+		if (present(command, FIELD_FACE_MODE)) requireOneOf(command, FIELD_FACE_MODE, List.of("preferred", "strict", "here"));
 		requireIdentifier(command, FIELD_ITEM_ID);
 		JsonElement desiredState = command.get(FIELD_DESIRED_STATE);
 		if (desiredState != null && !desiredState.isJsonNull()) {
