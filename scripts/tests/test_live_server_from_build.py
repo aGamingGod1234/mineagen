@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -47,6 +48,24 @@ class FromBuild(unittest.TestCase):
         command, directory = live_server.LiveServer('26.2')._server_command()
         self.assertIn(':runServer', command)
         self.assertEqual(directory, str(self.root))
+
+    def test_a_start_from_the_build_that_hangs_ends_before_a_lane_does(self):
+        workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/coordinator.yml').read_text()
+        lane = int(re.search(r'side-by-side\.py --limit (\d+)', workflow)[1])
+        (self.root / 'build/live-server').mkdir(parents=True)
+        for from_build, expected in ((True, 180), (False, 900)):
+            server = live_server.LiveServer('26.2', from_build=from_build)
+            with mock.patch.object(server, 'prepare'), mock.patch.object(server, '_server_command', return_value=(['x'], None)), \
+                    mock.patch.object(live_server.subprocess, 'Popen'), mock.patch.object(live_server, 'LOGS', []), \
+                    mock.patch.object(live_server.time, 'monotonic', side_effect=[0, 10_000]), \
+                    self.assertRaisesRegex(TimeoutError, f'not ready in {expected} s'):
+                os.makedirs(os.path.dirname(server.log_path), exist_ok=True)
+                try:
+                    server.start()
+                finally:
+                    server.log.close()
+        # The start, the script's own limit and the stop all fit.
+        self.assertGreaterEqual(lane, 180 + 120 + 180)
 
 
 if __name__ == '__main__':

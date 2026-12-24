@@ -4,8 +4,8 @@ name: Coordinator
 # skipped by a path filter leaves a required check waiting forever. Drafts publish under Coordinator (Linux, draft) so
 # a cheap draft pass on the same commit can never satisfy the required check when marked ready.
 #
-# The privacy gate runs first, then scripts/ci-changes.mjs selects only the layers affected by the diff (failing open
-# to all checks on empty/unreadable diffs or workflow edits). Ready pull requests and main pushes run the Linux
+# scripts/ci-changes.mjs selects only the layers affected by the diff (failing open to all checks on empty/unreadable
+# diffs or workflow edits). The Minecraft builds start beside the privacy gate, everything else after it. Ready pull requests and main pushes run the Linux
 # Minecraft builds directly (whose check task already runs verifyCore), avoiding a duplicate java-core run.
 on:
   pull_request:
@@ -242,7 +242,7 @@ jobs:
       - name: Build the mod and its test server for ${{ matrix.mc }}
         if: steps.changes.outputs.run_target == 'true'
         run: ./gradlew -Pmc=${{ matrix.mc }} assemble testClasses writeServerLaunch --console=plain -x sourcesJar
-      # Side by side: on one machine this took 46 s where one after the other took 73 s. Every lane runs to its end, and
+      # Side by side, which saves about 10 s where one after the other takes 73 s. Every lane runs to its end, and
       # one failure fails the step. A lane that hangs is stopped and shown before the step's own limit.
       # Gradle's build depends on check, which runs verifyCore. --from-build starts the server writeServerLaunch described.
       # The scripted game plays a fixed script through the real coordinator, bridge and server: no model or account is used.
@@ -343,5 +343,6 @@ jobs:
           [[ "$RUN_TARGETS" =~ ^(true|false)$ ]] || { echo "Mod builds: missing gate output"; status=1; }
           want=$([ "$RUN_TARGETS" = true ] && jq -r 'sort | join(" ")' <<< "$WANT_VERSIONS" || true)
           ran=$(jq -r 'to_entries | map(select(.value == "true") | .key | ltrimstr("ran_") | sub("_"; ".")) | sort | join(" ")' <<< "$RAN")
+          [ "$RUN_TARGETS" != true ] || [ -n "$want" ] || { echo "Mod builds: the gate named no versions"; status=1; }
           [ "$ran" = "$want" ] || { echo "Mod builds: expected '$want' to be built and checked, got '$ran'"; status=1; }
           exit "$status"

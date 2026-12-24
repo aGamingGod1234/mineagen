@@ -173,7 +173,7 @@ class LiveServer:
             with open(path, encoding='utf-8') as handle:
                 launch = json.load(handle)
             # A server that lives for seconds never earns back the JVM's second compiler or a parallel collector. Without
-            # them it is ready about a quarter sooner and leaves the other cores to whatever runs beside it.
+            # them its boot took 14 s instead of 17 s on one machine, and it leaves the other cores to whatever runs beside it.
             quick = ['-XX:TieredStopAtLevel=1', '-XX:+UseSerialGC']
             # The JVM keeps the last value of a repeated -D, so this server's own properties go after the build's.
             return [launch['java'], *launch['jvmArgs'], *quick, *self.jvm_args, '-cp', os.pathsep.join(launch['classpath']),
@@ -230,7 +230,10 @@ class LiveServer:
         with open(os.path.join(self.run_dir, 'server.properties'), 'w') as handle:
             handle.writelines(f'{key}={value}\n' for key, value in server.items())
 
-    def start(self, timeout=900, poll_interval=0.1):
+    def start(self, timeout=None, poll_interval=0.1):
+        # Through Gradle a start may include a whole build. From the build it takes seconds, and a hung one must end, and
+        # show its log, before the caller's own limit.
+        timeout = timeout or (180 if self.from_build else 900)
         if os.name != 'nt' and sys.platform != 'linux':
             raise RuntimeError('Live-server process ownership is supported on Linux and Windows')
         self.prepare()

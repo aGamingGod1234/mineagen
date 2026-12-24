@@ -424,6 +424,7 @@ test('the required check fails unless every job the gate asked for ran', { skip:
 	assert.ok(!passes({ RAN: '{}' }), 'no version said that it ran');
 	assert.ok(!passes({ RAN: '' }) && !passes({ WANT_VERSIONS: '' }), 'missing outputs');
 	assert.ok(!passes({ ...none, RUN_TARGETS: '' }), 'the gate did not say');
+	for (const lost of ['', '[]', '{']) assert.ok(!passes({ WANT_VERSIONS: lost, RAN: none.RAN }), `both sides lost their versions: ${lost}`);
 	assert.ok(!passes({ ...draft, JAVA_CORE: 'failure' }), 'a draft whose Java core failed');
 });
 
