@@ -88,6 +88,12 @@ export class NotebookActionJournal {
 		this.#logs.set(agentId, { bytes: 0, records: 0, poisoned: false });
 		return state;
 	}
+	/** Everything as one checkpoint and an empty log, for an owner whose appends the disk refused: no part of them counts any more. */
+	async startOver(agentId, state) {
+		await this.checkpoint(agentId, state);
+		await this.#truncate(agentId, 0).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+		this.#logs.set(agentId, { bytes: 0, records: 0, poisoned: false });
+	}
 	/** True after an append whose outcome on disk is uncertain; the owner must replay the log before mutating again. */
 	requiresReload(agentId) { return this.#logs.get(agentId)?.poisoned === true; }
 	// Old log records are harmless: replay skips revisions covered by this atomically published file.

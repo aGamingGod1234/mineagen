@@ -3,6 +3,7 @@ import { mkdtemp, unlink, rm, opendir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { AtomicAgentStore } from './observed-memory-store.mjs';
+import { HeldRecords } from './held-records.mjs';
 import { canonicalConversationEntry, conversationWakes } from './conversation-memory.mjs';
 import { MAX_IDENTIFIER_LENGTH } from './constants.mjs';
 
@@ -49,15 +50,17 @@ function validIndex(saved) {
 /**
  * Single-owner paged mailbox. One bounded message per page; no backlog-sized index.
  * Damage costs only the messages whose own page is unreadable: the file is set aside and reported, the rest is delivered.
+ * While the disk refuses, messages are taken, delivered and marked in memory and saved once it works again (HeldRecords).
  * A null directory uses isolated temporary disk pages, deleted on close and written without sync.
  */
 export class PendingConversationInbox {
-	#directory; #temporary; #disk; #index; #onDamaged; #lane = Promise.resolve();
+	#directory; #temporary; #disk; #records; #index; #onDamaged; #onHeld; #lane = Promise.resolve();
 	#epoch = 0; #reservations = new Map(); #scan = 0; #closed = false;
-	constructor({ directory = null, agentId, onDamaged = null, storeFactory = (options) => new AtomicAgentStore(options) }) {
+	constructor({ directory = null, agentId, onDamaged = null, onHeld = null, storeFactory = (options) => new AtomicAgentStore(options) }) {
 		this.#directory = directory === null ? null : join(directory, `pending-${hash(agentId)}`);
 		this.#temporary = directory === null;
 		this.#onDamaged = onDamaged;
+		this.#onHeld = onHeld;
 		this.storeFactory = storeFactory;
 	}
 	#run(operation) {
@@ -78,9 +81,10 @@ export class PendingConversationInbox {
 			// Temporary pages are deleted on close and never outlive this process, so syncing them protects nothing
 			// and only ties delivery latency to disk flushes.
 			this.#disk = this.storeFactory({ directory: this.#directory, namespace: 'pending', sync: !this.#temporary, onDamaged: this.#onDamaged });
+			this.#records = new HeldRecords({ disk: this.#disk, last: 'index', pathOf: (key) => this.#path(key), onHeld: this.#onHeld });
 		}
 		if (this.#index) return;
-		const { value } = await this.#disk.recover('index', usableIndex);
+		const { value } = await this.#records.recover('index', usableIndex);
 		let saved = value?.index ?? null;
 		if (value?.stale && !await this.#pagesFit(saved)) {
 			await this.#disk.setAside('index', failure('INVALID_PENDING_INBOX'));
@@ -96,7 +100,7 @@ export class PendingConversationInbox {
 	}
 	/** Whether head and tail are where the kept pages start and end. */
 	async #pagesFit({ head, tail, generation, staged, garbage }) {
-		const exists = (at) => stat(join(this.#directory, `pending-${hash(this.#key(at, generation))}.json`)).then(() => true, (error) => { if (error.code !== 'ENOENT') throw error; return false; });
+		const exists = (at) => stat(this.#path(this.#key(at, generation))).then(() => true, (error) => { if (error.code !== 'ENOENT') throw error; return false; });
 		if (head < tail && !(await exists(head) && await exists(tail - 1))) return false;
 		if (!staged && await exists(tail)) return false;
 		return head === 0 || garbage?.generation === generation || !await exists(head - 1);
@@ -138,30 +142,30 @@ export class PendingConversationInbox {
 		}
 		const entries = [...pages.values()].sort((a, b) => a.sequence - b.sequence), generation = randomUUID();
 		for (const [at, entry] of entries.entries()) {
-			await this.#disk.write(`${generation}:${at}`, { entry, delivered: false, scope });
-			await this.#disk.write(`${generation}:sequence:${entry.sequence}`, { position: at, digest: hash(JSON.stringify(entry)) });
+			await this.#records.write(`${generation}:${at}`, { entry, delivered: false, scope });
+			await this.#records.write(`${generation}:sequence:${entry.sequence}`, { position: at, digest: hash(JSON.stringify(entry)) });
 		}
 		const index = { version: 1, scope, generation, head: 0, tail: entries.length, last: entries.length === 0 ? null : last, garbage: null, rebuilt: true };
-		await this.#disk.write('index', summed(index));
-		for (const name of records) await unlink(join(this.#directory, name)).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+		await this.#records.write('index', summed(index));
+		// The old files are the only copy on the disk until the new ones are saved.
+		if (!this.#records.holding) for (const name of records) await unlink(join(this.#directory, name)).catch((error) => { if (error.code !== 'ENOENT') throw error; });
 		this.#onDamaged?.({ store: 'pending', file: 'index', reason: `rebuilt with ${entries.length} unread` });
 		return index;
 	}
 	#key(position, generation = this.#index.generation) { return `${generation}:${position}`; }
 	async #save(next) {
-		try { await this.#disk.write('index', summed(next)); this.#index = next; }
+		try { await this.#records.write('index', summed(next)); this.#index = next; }
 		catch (error) { this.#index = null; throw error; }
 	}
-	async #delete(key) {
-		await unlink(join(this.#directory, `pending-${hash(key)}.json`)).catch((error) => { if (error.code !== 'ENOENT') throw error; });
-	}
+	#path(key) { return join(this.#directory, `pending-${hash(key)}.json`); }
+	#delete(key) { return this.#records.remove(key); }
 	async #garbage() {
 		// The durable cursor is advanced only after deletion; repeating a delete is safe.
 		while (this.#index?.garbage) {
 			const garbage = this.#index.garbage;
 			if (garbage.head === garbage.tail) { await this.#save({ ...this.#index, garbage: null }); break; }
 			const key = this.#key(garbage.head, garbage.generation);
-			const { value: page } = await this.#disk.recover(key, usablePage);
+			const { value: page } = await this.#records.recover(key, usablePage);
 			if (page?.entry) await this.#delete(`${garbage.generation}:sequence:${page.entry.sequence}`);
 			await this.#delete(key);
 			await this.#save({ ...this.#index, garbage: { ...garbage, head: garbage.head + 1 } });
@@ -235,8 +239,8 @@ export class PendingConversationInbox {
 			if (!Number.isSafeInteger(this.#index.tail + 1)) throw failure('INBOX_POSITION_EXHAUSTED');
 			// A bounded staging receipt lets recovery remove a partially appended page/index.
 			await this.#save({ ...this.#index, staged: { position: this.#index.tail, sequence: entry.sequence } });
-			await this.#disk.write(this.#key(this.#index.tail), { entry, delivered: false, scope });
-			await this.#disk.write(`${this.#index.generation}:sequence:${entry.sequence}`, { position: this.#index.tail, digest });
+			await this.#records.write(this.#key(this.#index.tail), { entry, delivered: false, scope });
+			await this.#records.write(`${this.#index.generation}:sequence:${entry.sequence}`, { position: this.#index.tail, digest });
 			// A doubted last message that would refuse this one was wrong: this one is the newest known.
 			const newest = late && !doubt?.last ? last : { sequence: entry.sequence, digest };
 			const known = wakeReceipt ?? (this.#index.wake?.sequence > newest.sequence ? null : this.#index.wake);
@@ -258,24 +262,24 @@ export class PendingConversationInbox {
 		});
 	}
 	async #receipt(sequence) {
-		return (await this.#disk.recover(`${this.#index.generation}:sequence:${sequence}`, usableReceipt)).value;
+		return (await this.#records.recover(`${this.#index.generation}:sequence:${sequence}`, usableReceipt)).value;
 	}
 	async #findPage(sequence) {
 		for (let at = this.#index.head; at < this.#index.tail; at++) if ((await this.#page(at)).entry?.sequence === sequence) return { position: at };
 		return null;
 	}
 	async #page(at) {
-		const { value, damaged } = await this.#disk.recover(this.#key(at), usablePage);
+		const { value, damaged } = await this.#records.recover(this.#key(at), usablePage);
 		if (value !== null) return value;
 		// The text is gone. A page that says so lets everything behind it through.
 		if (!damaged) this.#onDamaged?.({ store: 'pending', file: 'page', reason: 'missing' });
-		await this.#disk.write(this.#key(at), LOST);
+		await this.#records.write(this.#key(at), LOST);
 		return LOST;
 	}
 	/** The server sent a lost message again: its page gets its text back and is unread. */
 	async #restoreLost(at, entry) {
 		if (at < this.#index.head || at >= this.#index.tail || (await this.#page(at)).lost !== true) return false;
-		await this.#disk.write(this.#key(at), { entry, delivered: false, scope: this.#index.scope });
+		await this.#records.write(this.#key(at), { entry, delivered: false, scope: this.#index.scope });
 		this.#scan = Math.min(this.#scan, at);
 		return true;
 	}
@@ -336,7 +340,7 @@ export class PendingConversationInbox {
 			try {
 				for (let i = 0; i < token.positions.length; i++) {
 					if (token.epoch !== this.#epoch) return false;
-					await this.#disk.write(this.#key(token.positions[i]), { entry: token.entries[i], delivered: true, scope: this.#index.scope });
+					await this.#records.write(this.#key(token.positions[i]), { entry: token.entries[i], delivered: true, scope: this.#index.scope });
 				}
 				this.#reservations.delete(token.id);
 				await this.#reclaim();
@@ -379,9 +383,11 @@ export class PendingConversationInbox {
 					let previous;
 					do { previous = this.#index.head; await this.#reclaim(); } while (this.#index.head > previous);
 				}
+				await this.#records.flush();
 			}
 		} finally {
 			this.#closed = true;
+			this.#records?.stop();
 			// This path was created exclusively by mkdtemp above, never supplied by a caller.
 			if (this.#temporary && this.#directory) await rm(this.#directory, { recursive: true, force: true });
 		}
