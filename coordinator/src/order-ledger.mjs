@@ -141,6 +141,8 @@ export class OrderLedger {
 		const order = book?.current.get(id);
 		if (order === undefined) return null;
 		book.current.delete(id);
+		// A background order dropped before its first move: not a step begun, as in called().
+		if (result?.state === 'NOT_STARTED') return null;
 		// A hand-back that put the order down names it, even with no code: not the ACTION_CANCELLED its action ended with.
 		const reasonCode = order.byCode !== undefined ? order.byCode : result?.reasonCode ?? error?.code ?? null;
 		// A cancel counts only when the step ended cancelled: one that failed or lost the race to another end left it running.

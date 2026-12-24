@@ -10,7 +10,7 @@ const getItem = (item, after, extra = {}) => ({ verb: 'obtain', target: { item, 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 // One running dig, then an order chained onto it. Every order after the dig is answered at once and only counted.
-async function harness(t, { items = [], environment = {}, first: opening = dig, notebook = undefined } = {}) {
+async function harness(t, { items = [], environment = {}, first: opening = dig, notebook = undefined, works = {} } = {}) {
 	let sequence = 1;
 	const sent = [], traces = [];
 	const record = { agentId, goalRevision, currentGoal: 'Get iron.', provider: 'codex', model: 'test-model', reasoningEffort: 'low' };
@@ -25,9 +25,10 @@ async function harness(t, { items = [], environment = {}, first: opening = dig, 
 		bridge: { send: async (type, _id, payload) => {
 			if (type !== 'action_command') return;
 			sent.push(payload);
-			if (first === null) return;
+			if (first === null || works[payload.actionType] === null) return;
 			if (payload.actionType === 'craft_inventory') world.inventory.items.push({ itemId: 'minecraft:stick', count: 4, slot: 5 });
-			const state = payload.actionType === 'craft_inventory' ? 'SUCCEEDED' : 'FAILED';
+			works[payload.actionType]?.(world);
+			const state = payload.actionType === 'craft_inventory' || works[payload.actionType] ? 'SUCCEEDED' : 'FAILED';
 			queueMicrotask(() => runtime.onActionResult(record, { actionId: payload.actionId, goalRevision, state, reasonCode: state === 'SUCCEEDED' ? 'ACTION_COMPLETED' : 'NO_PATH', eventSequence: ++sequence }));
 		} } });
 	t.after(() => runtime.disposeAll());
@@ -36,8 +37,8 @@ async function harness(t, { items = [], environment = {}, first: opening = dig, 
 	const call = (args, callId, turnId = 'turn-1') => runtime.execute({ agentId, goalRevision, turnId, callId, tool: step(args) }, record);
 	first = await call(opening, 'dig');
 	assert.equal(first.state, 'RUNNING');
-	const end = (state = 'SUCCEEDED', reasonCode = state === 'SUCCEEDED' ? 'DIG_DONE' : 'PATH_BLOCKED') =>
-		runtime.onActionResult(record, { actionId: first.actionId, goalRevision, state, reasonCode, eventSequence: ++sequence });
+	const end = (state = 'SUCCEEDED', reasonCode = state === 'SUCCEEDED' ? 'DIG_DONE' : 'PATH_BLOCKED', actionId = first.actionId) =>
+		runtime.onActionResult(record, { actionId, goalRevision, state, reasonCode, eventSequence: ++sequence });
 	return { runtime, record, first, call, push, end, sent, traces, world };
 }
 
@@ -172,6 +173,22 @@ test('an item already held stays reported; the kit after it starts from a safe b
 		assert.equal(result.reasonCode, 'OBTAINED');
 		assert.deepEqual(sent.map(order => order.actionType).slice(0, 2), moves);
 	}
+});
+
+test('an item already held stays reported when danger comes before a table left behind is picked up', async t => {
+	const { runtime, record, push, end, call, sent } = await harness(t, { items: [['oak_planks', 3], ['stick', 2], ['crafting_table', 1]],
+		works: { dig_to: null, place_block: () => {}, break_block: () => {}, craft_table: world => world.inventory.items.push({ itemId: 'minecraft:wooden_pickaxe', count: 1, slot: 6 }) } });
+	end(); push();
+	const made = await call({ verb: 'obtain', target: { item: 'wooden_pickaxe', timeoutMs: 60_000 }, why: 'a pickaxe' }, 'made', 'turn-2');
+	assert.equal(made.stations.left, 1, JSON.stringify(made));
+	const second = await call(dig, 'dig-2', 'turn-3'), before = sent.length;
+	assert.equal(second.state, 'RUNNING', JSON.stringify(second));
+	const pending = runtime.execute({ agentId, goalRevision, turnId: 'turn-3', callId: 'pick', tool: step(getItem('wooden_pickaxe', second.actionId)), onTurn: () => push({ onGround: false, fallDistance: 0.4 }) }, record);
+	end('SUCCEEDED', 'DIG_DONE', second.actionId); push();
+	const result = await pending;
+	assert.equal(result.held, 1, JSON.stringify(result));
+	assert.notEqual(result.state, 'NOT_STARTED');
+	assert.equal(sent.length, before, 'no move from an unsafe body');
 });
 
 test('a dropped order is not kept as an order that was stopped, and its reply still names the reflexes it set', async t => {

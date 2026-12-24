@@ -1442,10 +1442,10 @@ export class NativeToolRuntime {
 		return false;
 	}
 
-	/** The reply of an obtain or find: its own result, or that it never started when #mayMove stopped it before its first move. */
+	/** The reply of an obtain or find: its own result, or, when #mayMove stopped it before its first move with the item not held, that it never started. */
 	async #orNotStarted(request, blockingRun, work) {
 		const result = await work().catch((error) => { if (!request.plan?.dropped) throw error; });
-		if (!request.plan?.dropped) return result;
+		if (!request.plan?.dropped || result?.held >= result?.asked) return result;
 		return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', ...(blockingRun.interruptedBy === 'danger' ? { interruptedBy: 'danger' } : {}),
 			message: `${toolName(request.tool)} was not started: ${this.#plans.lost(request.plan)}. Send it without after if it is still right.` };
 	}

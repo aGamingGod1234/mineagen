@@ -143,6 +143,9 @@ test('a refused or NOT_STARTED call neither takes a stopped order up nor counts 
 	assert.deepEqual(ledger.entries('a').map(row => [row.verb, row.status, row.laterOrders]), [['travel_to', 'stopped', 0]], 'a queued step danger kept from starting is dropped');
 	moveOn(ledger, GRACE_ORDERS);
 	assert.equal(ledger.stoppedOrder('a', 1).why, 'to the drops');
+	const background = started(ledger, { goalRevision: 1, verb: 'obtain', target: { item: 'stick' }, why: 'a background order admitted, then dropped before its first move' });
+	assert.equal(ledger.end('a', background, { result: { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', interruptedBy: 'danger' } }), null);
+	assert.equal(ledger.entries('a').some(row => row.verb === 'obtain'), false);
 });
 
 test('a hand-back that names no stopper is filed at once, not when its action ends', () => {
