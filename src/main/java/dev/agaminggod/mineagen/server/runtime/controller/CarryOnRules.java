@@ -29,12 +29,16 @@ public final class CarryOnRules {
 	/** An order with less time left than this is handed back instead of carried on. */
 	static final long MIN_LEFT_MS = 3_000L;
 	/** Health a fight inside an order starts with at least. */
-	static final float FIGHT_HEALTH = 10.0F;
+	static final float FIGHT_HEALTH = 12.0F;
+	/** A fight inside an order is broken off at this health, sooner than the model's own fights: the work is worth less than the body. */
+	static final float FLEE_HEALTH = 9.0F;
+	/** A mob is fought near the work: past this many blocks from where the order stopped, the body turns back. */
+	static final double LEASH = 10.0D;
 	/** Mobs counted as in the same fight are within this many blocks. */
 	static final double PACK_RANGE = 12.0D;
 	static final int MAX_PACK = 3;
 
-	/** Mobs a body with a sword or axe beats on foot. Creepers, witches, endermen and flyers are the model's call. */
+	/** Mobs a body with a sword or axe beats on foot. A creeper is let come instead ({@link #waitsForCreeper}); witches, endermen and flyers are the model's call. */
 	static final Set<String> FIGHTABLE = Set.of("minecraft:zombie", "minecraft:husk", "minecraft:zombie_villager", "minecraft:drowned",
 			"minecraft:spider", "minecraft:cave_spider", "minecraft:silverfish", "minecraft:slime",
 			"minecraft:skeleton", "minecraft:stray", "minecraft:bogged");
@@ -59,6 +63,11 @@ public final class CarryOnRules {
 	static boolean fights(java.util.List<String> pack, double hitsTogether, boolean weapon, float health, float minHealth) {
 		return !pack.isEmpty() && pack.size() <= MAX_PACK && weapon && FIGHTABLE.containsAll(pack)
 				&& health >= FIGHT_HEALTH && health > minHealth && health > TravelStops.SAFE_HITS * hitsTogether;
+	}
+
+	/** A lone uncharged creeper is let come: its blast is stepped out of, and it leaves nothing behind to stop the order again. */
+	static boolean waitsForCreeper(java.util.List<String> pack, boolean charged, float health, float minHealth) {
+		return pack.size() == 1 && !charged && health >= FIGHT_HEALTH && health > minHealth;
 	}
 
 	private static final Pattern BLOCK = Pattern.compile("\\b(minecraft:[a-z0-9_]+)");
@@ -103,5 +112,10 @@ public final class CarryOnRules {
 
 	static String note(String what, String code) {
 		return what + " (" + code.toLowerCase(Locale.ROOT) + ")";
+	}
+
+	/** The planks one log makes: minecraft:stripped_oak_wood gives minecraft:oak_planks. */
+	static String planks(String log) {
+		return log.replace(":stripped_", ":").replaceFirst("_(log|wood|stem|hyphae)$", "_planks");
 	}
 }

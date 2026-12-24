@@ -15,6 +15,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
@@ -27,8 +28,10 @@ public final class CarryOnController implements ServerController {
 	public interface Hands {
 		ServerRestController.Environment environment();
 		ServerController fight(Mob mob, float fleeAtHealth, long timeoutMs);
+		boolean mayDrop(ServerPlayer player);
 	}
 
+	private static final String CREEPER = "minecraft:creeper";
 	private static final long FIGHT_MS = 30_000L;
 	private static final long BACK_MS = 30_000L;
 	/** A dig goes on from where it stopped, so a fight that moved the body further than this walks back first. */
@@ -97,7 +100,7 @@ public final class CarryOnController implements ServerController {
 				if (!tools || toolsMade >= CarryOnRules.MAX_TOOLS) yield null;
 				String id = CarryOnRules.block(result.message());
 				BlockState block = id == null ? null : BuiltInRegistries.BLOCK.getValue(Identifier.parse(id)).defaultBlockState();
-				yield block == null ? null : PickaxeKit.forBlock(player, block, hands.environment());
+				yield block == null ? null : PickaxeKit.forBlock(player, block, hands.environment(), hands::mayDrop);
 			}
 			case MOB -> mobs ? fight(player, result, now) : null;
 			case ASK -> null;
@@ -112,6 +115,21 @@ public final class CarryOnController implements ServerController {
 		return false;
 	}
 
+	/** Every hostile near enough to join in, by type, and what they hit for together. */
+	private record Pack(List<String> types, double hits) {
+		static Pack around(ServerPlayer player, Mob mob) {
+			List<String> types = new ArrayList<>();
+			double hits = 0.0D;
+			for (Mob near : player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(CarryOnRules.PACK_RANGE),
+					near -> near.isAlive() && player.distanceTo(near) <= CarryOnRules.PACK_RANGE
+							&& (near == mob || ThreatPerception.isHostileTo(near, player) && ThreatPerception.isSensedThreat(player, near)))) {
+				types.add(BuiltInRegistries.ENTITY_TYPE.getKey(near.getType()).toString());
+				hits += ThreatDamage.expectedHit(near, player).damage();
+			}
+			return new Pack(types, hits);
+		}
+	}
+
 	private ServerController fight(ServerPlayer player, TickResult result, long now) {
 		if (fights >= CarryOnRules.MAX_FIGHTS) return null;
 		UUID named = CarryOnRules.mob(result.message());
@@ -119,19 +137,18 @@ public final class CarryOnController implements ServerController {
 		Mob mob = named != null ? player.level().getEntity(named) instanceof Mob seen ? seen : null
 				: player.getLastHurtByMob() instanceof Mob hitter && player.tickCount - player.getLastHurtByMobTimestamp() < 20 ? hitter : null;
 		if (mob == null || !mob.isAlive() || outOfReach.contains(mob.getUUID())) return null;
-		List<String> pack = new ArrayList<>();
-		double hits = 0.0D;
-		for (Mob near : player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(CarryOnRules.PACK_RANGE),
-				near -> near == mob || near.isAlive() && ThreatPerception.isHostileTo(near, player) && ThreatPerception.isSensedThreat(player, near)
-						&& player.distanceTo(near) <= CarryOnRules.PACK_RANGE)) {
-			pack.add(BuiltInRegistries.ENTITY_TYPE.getKey(near.getType()).toString());
-			hits += ThreatDamage.expectedHit(near, player).damage();
+		// Too far to come: a mob is met where the work is, never chased.
+		if (player.distanceTo(mob) > CarryOnRules.PACK_RANGE) return null;
+		Pack pack = Pack.around(player, mob);
+		if (mob instanceof Creeper creeper) {
+			if (!CarryOnRules.waitsForCreeper(pack.types(), creeper.isPowered(), player.getHealth(), minHealth)) return null;
+			fighting = creeper.getUUID();
+			return new CreeperWait(creeper, player.getHealth(), Math.min(now + CreeperWait.WAIT_MS, deadline));
 		}
-		if (!pack.contains(BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString())) return null;
-		if (!CarryOnRules.fights(pack, hits, armed(player), player.getHealth() + player.getAbsorptionAmount(), minHealth)) return null;
+		if (!CarryOnRules.fights(pack.types(), pack.hits(), armed(player), player.getHealth() + player.getAbsorptionAmount(), minHealth)) return null;
 		fighting = mob.getUUID();
 		try {
-			return hands.fight(mob, minHealth, Math.min(FIGHT_MS, deadline - now));
+			return hands.fight(mob, Math.max(minHealth, CarryOnRules.FLEE_HEALTH), Math.min(FIGHT_MS, deadline - now));
 		} catch (AgentDomainException refused) {
 			return null;
 		}
@@ -145,7 +162,13 @@ public final class CarryOnController implements ServerController {
 		} catch (AgentDomainException refused) {
 			result = TickResult.failed(refused.code(), String.valueOf(refused.getMessage()), 0.0D);
 		}
-		if (result.state() == State.RUNNING) return TickResult.running(stopped.progress());
+		if (result.state() == State.RUNNING) {
+			if (betweenKind == CarryOnRules.Kind.MOB && !walkingBack && player.tickCount % 5 == 0) {
+				if (Pack.around(player, null).types().size() > CarryOnRules.MAX_PACK) return handBack(player, stopped, "more mobs came");
+				if (player.position().distanceTo(stoppedAt) > CarryOnRules.LEASH) result = TickResult.failed("APPROACH_BLOCKED", "it would not come", 0.0D);
+			}
+			if (result.state() == State.RUNNING) return TickResult.running(stopped.progress());
+		}
 		between.cancel(player);
 		between = null;
 		if (!player.isAlive()) return report(result);
@@ -161,7 +184,7 @@ public final class CarryOnController implements ServerController {
 		} else {
 			fights++;
 			String type = CarryOnRules.block(stopped.message());
-			log.add(CarryOnRules.note("fought " + (type == null ? "a mob" : type) + ": " + code, stopped.reasonCode()));
+			log.add(CarryOnRules.note((CREEPER.equals(type) ? "let it come, " : "fought ") + (type == null ? "a mob" : type) + ": " + code, stopped.reasonCode()));
 			if (CarryOnRules.OUT_OF_REACH.contains(code)) outOfReach.add(fighting);
 			else if (result.state() != State.SUCCEEDED && !CarryOnRules.FIGHT_OVER.contains(code)) return report(result);
 		}

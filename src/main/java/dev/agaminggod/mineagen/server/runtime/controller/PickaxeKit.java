@@ -1,9 +1,13 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.server.perception.SeenTerrain;
+import dev.agaminggod.mineagen.server.runtime.ItemDropLedger;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -13,6 +17,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
@@ -23,6 +28,10 @@ import net.minecraft.world.phys.Vec3;
 final class PickaxeKit implements ServerController {
 	private static final long STEP_MS = 15_000L;
 	private static final int MAX_STEPS = 12;
+	/** Deepslate takes 15 seconds by hand. */
+	private static final long NOOK_MS = 20_000L;
+	private static final int MAX_NOOKS = 2;
+	private static final int MAX_THROWN = 3;
 	private static final int PLACE_TICKS = 80;
 	/** A broken table can be picked up after half a second; it lies beside the body. */
 	private static final int PICKUP_TICKS = 25;
@@ -32,6 +41,8 @@ final class PickaxeKit implements ServerController {
 	private final BlockState block;
 	private final ServerRestController.Environment environment;
 	private final String recipe;
+	private final Predicate<ServerPlayer> mayDrop;
+	private final List<String> thrown = new ArrayList<>();
 	private final Set<BlockPos> refused = new HashSet<>();
 	private Phase phase = Phase.NEXT;
 	private ServerController child;
@@ -42,22 +53,24 @@ final class PickaxeKit implements ServerController {
 	private int steps;
 	private int ticks;
 	private int looked;
+	private int nooks;
 	private boolean made;
 	private float health;
 
 	/** Null when the bag cannot make a pickaxe that mines {@code block}, or already holds a sound one. */
-	static PickaxeKit forBlock(ServerPlayer player, BlockState block, ServerRestController.Environment environment) {
+	static PickaxeKit forBlock(ServerPlayer player, BlockState block, ServerRestController.Environment environment, Predicate<ServerPlayer> mayDrop) {
 		if (!block.requiresCorrectToolForDrops() || carries(player, block)) return null;
 		boolean table = ServerRestController.tableInReach(player) != null;
 		for (Item item : List.of(Items.STONE_PICKAXE, Items.WOODEN_PICKAXE, Items.IRON_PICKAXE)) {
 			if (!new ItemStack(item).isCorrectToolForDrops(block)) continue;
 			String recipe = BuiltInRegistries.ITEM.getKey(item).toString();
-			if (CarryOnRules.next(bag(player), recipe, table) != null) return new PickaxeKit(player, block, environment, recipe);
+			if (CarryOnRules.next(bag(player), recipe, table) != null) return new PickaxeKit(player, block, environment, recipe, mayDrop);
 		}
 		return null;
 	}
 
-	private PickaxeKit(ServerPlayer player, BlockState block, ServerRestController.Environment environment, String recipe) {
+	private PickaxeKit(ServerPlayer player, BlockState block, ServerRestController.Environment environment, String recipe, Predicate<ServerPlayer> mayDrop) {
+		this.mayDrop = mayDrop;
 		this.block = block;
 		this.environment = environment;
 		this.recipe = recipe;
@@ -79,14 +92,14 @@ final class PickaxeKit implements ServerController {
 			case PLACE -> place(player);
 			case PICKUP -> {
 				if (++ticks < PICKUP_TICKS && ServerRestController.count(player, stack -> stack.is(Items.CRAFTING_TABLE)) == 0) yield TickResult.running(0.9D);
-				yield TickResult.succeeded("PICKAXE_MADE", "made " + recipe);
+				yield TickResult.succeeded("PICKAXE_MADE", done(""));
 			}
 		};
 	}
 
 	private TickResult next(ServerPlayer player) {
 		if (made) {
-			if (ownTable == null || !player.level().getBlockState(ownTable).is(Blocks.CRAFTING_TABLE)) return TickResult.succeeded("PICKAXE_MADE", "made " + recipe);
+			if (ownTable == null || !player.level().getBlockState(ownTable).is(Blocks.CRAFTING_TABLE)) return TickResult.succeeded("PICKAXE_MADE", done(""));
 			BlockPos table = ownTable;
 			return start("take the table back", () -> environment.clear(player, table, STEP_MS));
 		}
@@ -94,18 +107,39 @@ final class PickaxeKit implements ServerController {
 		BlockPos table = ServerRestController.tableInReach(player);
 		CarryOnRules.Step step = CarryOnRules.next(bag(player), recipe, table != null);
 		if (step == null) return fail(player, "PICKAXE_NOT_MADE", "the bag no longer has the materials");
+		roomFor(player, switch (step) {
+			case PLANKS -> Items.OAK_PLANKS;
+			case STICKS -> Items.STICK;
+			case TABLE -> Items.CRAFTING_TABLE;
+			case PICKAXE -> Items.WOODEN_PICKAXE;
+		});
 		return switch (step) {
-			case PLANKS -> start("planks", () -> environment.craft(player, "minecraft:planks", null, STEP_MS));
+			case PLANKS -> start("planks", () -> environment.craft(player, planks(player), null, STEP_MS));
 			case STICKS -> start("sticks", () -> environment.craft(player, "minecraft:stick", null, STEP_MS));
 			case TABLE -> start("table", () -> environment.craft(player, "minecraft:crafting_table", null, STEP_MS));
 			case PICKAXE -> table != null ? start("pickaxe", () -> environment.craft(player, recipe, table, STEP_MS)) : putDown(player);
 		};
 	}
 
+	/** A full bag throws a junk stack first (body.junkRoom's rule), so what is made has a slot. */
+	private void roomFor(ServerPlayer player, Item made) {
+		if (thrown.size() < MAX_THROWN && player.getInventory().getFreeSlot() < 0 && KillDropCollector.junkRoom() && mayDrop.test(player))
+			thrown.addAll(KillDropCollector.throwJunk(player, new ItemStack(made), 1, KillDropCollector.JUNK, true, ItemDropLedger.Cause.DIG));
+	}
+
+	/** What was made, and what it cost the bag. */
+	private String done(String more) {
+		return "made " + recipe + more + (thrown.isEmpty() ? "" : ", threw away " + String.join(" and ", thrown));
+	}
+
 	private TickResult putDown(ServerPlayer player) {
 		spot = spot(player);
 		if (spot == null) {
-			if (looked >= 4) return fail(player, "PICKAXE_NOT_MADE", "no free cell in reach for the crafting table" + refusal);
+			if (looked >= 4) {
+				BlockPos nook = nooks++ < MAX_NOOKS ? nook(player) : null;
+				if (nook == null) return fail(player, "PICKAXE_NOT_MADE", "no free cell in reach for the crafting table" + refusal);
+				return start("room for the table", () -> environment.clear(player, nook, NOOK_MS));
+			}
 			phase = Phase.LOOK;
 			return TickResult.running(0.3D);
 		}
@@ -170,7 +204,7 @@ final class PickaxeKit implements ServerController {
 	private TickResult childDone(ServerPlayer player, String step, String failure) {
 		// The table left standing costs four planks, never the pickaxe.
 		if (made) {
-			if (failure != null) return TickResult.succeeded("PICKAXE_MADE", "made " + recipe + ", left the table (" + failure + ")");
+			if (failure != null) return TickResult.succeeded("PICKAXE_MADE", done(", left the table (" + failure + ")"));
 			ticks = 0;
 			phase = Phase.PICKUP;
 			return TickResult.running(0.9D);
@@ -213,6 +247,36 @@ final class PickaxeKit implements ServerController {
 			best = at;
 		}
 		return best;
+	}
+
+	/** In a tight tunnel: the softest seen wall block beside the feet or the head, on a seen floor, with nothing wet or loose around it. */
+	private BlockPos nook(ServerPlayer player) {
+		BlockPos best = null;
+		float softest = Float.MAX_VALUE;
+		for (int dy = 1; dy >= 0; dy--) for (Direction side : Direction.Plane.HORIZONTAL) {
+			BlockPos at = player.blockPosition().above(dy).relative(side);
+			if (!ServerRestController.diggable(player, at) || !ServerRestController.solid(player, at.below())) continue;
+			boolean safe = true;
+			for (Direction next : Direction.values()) {
+				BlockState beside = SeenTerrain.of(player).known(at.getX() + next.getStepX(), at.getY() + next.getStepY(), at.getZ() + next.getStepZ());
+				if (beside != null && (!beside.getFluidState().isEmpty() || next == Direction.UP && beside.getBlock() instanceof FallingBlock)) safe = false;
+			}
+			float hardness = player.level().getBlockState(at).getDestroySpeed(player.level(), at);
+			if (!safe || hardness >= softest) continue;
+			softest = hardness;
+			best = at;
+		}
+		return best;
+	}
+
+	/** Planks of the wood the bag holds most of: "any planks" is refused when it holds two kinds. */
+	private static String planks(ServerPlayer player) {
+		java.util.Map<String, Integer> kinds = new java.util.TreeMap<>();
+		for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
+			ItemStack stack = player.getInventory().getItem(slot);
+			if (stack.is(ItemTags.LOGS)) kinds.merge(CarryOnRules.planks(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString()), stack.getCount(), Integer::sum);
+		}
+		return kinds.entrySet().stream().max(java.util.Map.Entry.comparingByValue()).map(java.util.Map.Entry::getKey).orElse("minecraft:planks");
 	}
 
 	static boolean carries(ServerPlayer player, BlockState block) {

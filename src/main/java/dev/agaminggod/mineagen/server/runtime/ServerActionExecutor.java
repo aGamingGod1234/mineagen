@@ -2241,6 +2241,7 @@ public final class ServerActionExecutor {
 						return new ServerFightController(mob, null, fleeAtHealth, false, dev.agaminggod.mineagen.server.runtime.controller.CombatPlanning.TargetPolicy.NAMED, false,
 								true, false, false, limitMs, GameClock.nowMs()).modelFight().answeringHits(protection::mayInteractWithEntity);
 					}
+					public boolean mayDrop(ServerPlayer body) { return protection.mayDropItem(body); }
 				});
 	}
 

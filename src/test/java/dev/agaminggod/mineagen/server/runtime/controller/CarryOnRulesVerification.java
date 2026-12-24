@@ -52,14 +52,22 @@ public final class CarryOnRulesVerification {
 		that(CarryOnRules.next(new Bag(0, 0, 4, 64, 2, true), IRON, false) == null, "iron takes 3 ingots");
 		that(CarryOnRules.next(new Bag(0, 0, 4, 0, 3, true), IRON, false) == Step.PICKAXE, "iron pickaxe");
 
+		that("minecraft:dark_oak_planks".equals(CarryOnRules.planks("minecraft:dark_oak_log")), "planks of a log");
+		that("minecraft:oak_planks".equals(CarryOnRules.planks("minecraft:stripped_oak_wood")), "planks of stripped wood");
+		that("minecraft:crimson_planks".equals(CarryOnRules.planks("minecraft:crimson_stem")), "planks of a stem");
+
 		that(CarryOnRules.fights(List.of("minecraft:zombie"), 3.0D, true, 20.0F, 8.0F), "a lone zombie at full health");
 		that(!CarryOnRules.fights(List.of("minecraft:zombie"), 3.0D, false, 20.0F, 8.0F), "never without a weapon");
-		that(!CarryOnRules.fights(List.of("minecraft:zombie"), 3.0D, true, 9.5F, 8.0F), "not under 10 health");
+		that(!CarryOnRules.fights(List.of("minecraft:zombie"), 3.0D, true, 11.5F, 8.0F), "not under 12 health");
 		that(!CarryOnRules.fights(List.of("minecraft:zombie"), 3.0D, true, 14.0F, 15.0F), "not under the order's own floor");
 		that(!CarryOnRules.fights(List.of("minecraft:zombie", "minecraft:creeper"), 3.0D, true, 20.0F, 8.0F), "a creeper beside it goes to the model");
 		that(!CarryOnRules.fights(List.of("minecraft:zombie", "minecraft:skeleton", "minecraft:spider"), 9.0D, true, 20.0F, 8.0F), "three that hit for 9 together are too much");
 		that(!CarryOnRules.fights(List.of("minecraft:zombie", "minecraft:zombie", "minecraft:zombie", "minecraft:zombie"), 1.0D, true, 20.0F, 8.0F), "four are a crowd");
 		that(!CarryOnRules.fights(List.of(), 0.0D, true, 20.0F, 8.0F), "nobody to fight");
+		that(CarryOnRules.waitsForCreeper(List.of("minecraft:creeper"), false, 20.0F, 8.0F), "a lone creeper is let come");
+		that(!CarryOnRules.waitsForCreeper(List.of("minecraft:creeper", "minecraft:zombie"), false, 20.0F, 8.0F), "not with company");
+		that(!CarryOnRules.waitsForCreeper(List.of("minecraft:creeper"), true, 20.0F, 8.0F), "never a charged one");
+		that(!CarryOnRules.waitsForCreeper(List.of("minecraft:creeper"), false, 9.0F, 8.0F), "not when hurt");
 		return assertions;
 	}
 

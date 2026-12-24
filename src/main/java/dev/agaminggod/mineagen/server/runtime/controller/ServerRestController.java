@@ -892,7 +892,7 @@ public final class ServerRestController implements ServerController {
 	}
 
 	/** A seen full block a player can dig out to stand in: no fluid, no block entity, not bedrock or leaves, nothing that falls. */
-	private static boolean diggable(ServerPlayer player, BlockPos at) {
+	static boolean diggable(ServerPlayer player, BlockPos at) {
 		BlockState state = SeenTerrain.of(player).known(at.getX(), at.getY(), at.getZ());
 		if (state == null || state.hasBlockEntity() || state.is(Blocks.BEDROCK) || state.is(net.minecraft.tags.BlockTags.LEAVES)
 				|| state.getDestroySpeed(player.level(), at) < 0.0F) return false;
