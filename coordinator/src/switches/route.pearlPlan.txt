@@ -1,0 +1,6 @@
+side: coordinator
+default: on
+status: default-on
+reads: off-if:off/trim/any-case
+why: Pearl lines count toward the eye plan (15 pearls) or a larger step count, instead of the step's own count or 12. A check naming the frame's 12 eyes stopped the pearl hunt at 12 while the route asked for 15, and 1 in 5 thrown eyes breaks. off keeps the step count.
+reader: coordinator/src/need-sources.mjs pearlTarget (per call)

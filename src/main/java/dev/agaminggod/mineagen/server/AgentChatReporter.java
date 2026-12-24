@@ -140,14 +140,20 @@ public final class AgentChatReporter {
 
 	/** What a player who cannot control agents reads when an agent cannot think: the reason names the server's tools and folders. */
 	private static final String NOTICE_FOR_OTHERS = "The AI tool this agent uses needs an operator's attention.";
+	/** The coordinator's count of messages the bot will never read, with nothing of the server in it: whoever said them reads it. */
+	private static final String MESSAGES_NOT_TAKEN = "MESSAGES_NOT_TAKEN";
 
 	/**
 	 * Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. Only
 	 * those who can control agents read the reason.
 	 */
 	public static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message) {
-		notice(manager, record, severity, code, message, NOTICE_FOR_OTHERS, record == null ? null
+		notice(manager, record, severity, code, message, noticeForOthers(code, message), record == null ? null
 				: programTrouble(manager.displayName(record), record.profile().provider(), severity, code, message));
+	}
+
+	static String noticeForOthers(String code, String message) {
+		return MESSAGES_NOT_TAKEN.equals(code) ? message : NOTICE_FOR_OTHERS;
 	}
 
 	private static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message, String forOthers, ForPeople people) {
@@ -193,8 +199,12 @@ public final class AgentChatReporter {
 		}
 	}
 
-	/** The AI program behind an agent can't be used. */
+	/** The AI program behind an agent can't be used, or what people said to it was lost: that count is for everyone. */
 	private static ForPeople programTrouble(String displayName, String provider, String severity, String code, String message) {
+		if (MESSAGES_NOT_TAKEN.equals(code)) {
+			Component line = voiceLine(displayName, readableNotice(message), AgentVoice.LANTERN);
+			return new ForPeople(line, line);
+		}
 		int color = severity.equals("error") ? AgentVoice.REDSTONE : AgentVoice.LANTERN;
 		boolean account = code.equals("PROVIDER_ACCOUNT_PROBLEM");
 		return new ForPeople(voiceLine(displayName, account ? AgentVoice.accountTrouble(withoutHomeFolders(readableNotice(message)))
@@ -204,7 +214,7 @@ public final class AgentChatReporter {
 
 	/** One player's line for a notice on joining, the same one {@link #tell} gives those who are online. */
 	public static Component noticeFor(boolean bot, boolean canControl, String displayName, String provider, String severity, String code, String message) {
-		if (bot) return lineFor(canControl, displayName, provider, severity, message, NOTICE_FOR_OTHERS);
+		if (bot) return lineFor(canControl, displayName, provider, severity, message, noticeForOthers(code, message));
 		ForPeople people = programTrouble(displayName, provider, severity, code, message);
 		return canControl ? people.operators() : people.others();
 	}

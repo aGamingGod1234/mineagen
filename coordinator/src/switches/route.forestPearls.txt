@@ -1,0 +1,6 @@
+side: coordinator
+default: on
+status: default-on
+reads: off-if:off
+why: In the Nether, standing in a warped forest with pearls short, the route line names the enderman hunt there before the fortress.
+reader: coordinator/src/skill-fits.mjs routeLine (per call, process.env)

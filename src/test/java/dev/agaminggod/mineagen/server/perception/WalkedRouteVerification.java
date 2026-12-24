@@ -174,7 +174,38 @@ public final class WalkedRouteVerification {
   check(proven.open().contains(p("ow",7,23,0)) && proven.open().contains(p("ow",7,22,0)) && proven.open().contains(p("ow",6,24,0)),"a step down proves the lower column open at the upper step's height");
   check(proven.floors().contains(p("ow",5,22,0)) && proven.floors().contains(p("ow",6,21,0)) && !proven.open().contains(p("ow",6,21,0)),"each footstep proves its floor, never an open cell under it");
   check(!stairs.provenAround(p("ow",40,21,0),8).open().contains(p("ow",7,23,0)),"only footsteps within the radius count");
-  return 45;
+  savedRoutesAreReadAhead(memory.text());
+  return 52;
+ }
+ /** A bot knows its saved ways from its first look; a person's are read beside the game, and nothing is kept for them until then. */
+ private static void savedRoutesAreReadAhead(String text) {
+  java.util.UUID bot=java.util.UUID.randomUUID(),person=java.util.UUID.randomUUID(),stranger=java.util.UUID.randomUUID();
+  java.nio.file.Path folder=null;
+  try {
+   folder=java.nio.file.Files.createTempDirectory("mineagen-routes-");
+   for(java.util.UUID id:java.util.List.of(bot,person)) java.nio.file.Files.writeString(folder.resolve(id+".json"),text);
+   java.nio.file.Files.writeString(folder.resolve("notes.json"),"{}");
+   RouteMemory.readBots(folder,java.util.List.of(bot,stranger));
+   RouteMemory own=RouteMemory.memory(bot);
+   check(own.text().equals(text),"a bot's saved ways are there at its first look");
+   check(RouteMemory.memory(bot)==own,"and stay the same memory");
+   RouteMemory fresh=RouteMemory.memory(stranger);
+   check(!fresh.text().equals(text) && RouteMemory.memory(stranger)==fresh,"a player without a file starts a memory of their own at once");
+   RouteMemory theirs=RouteMemory.memory(person);
+   long until=System.nanoTime()+10_000_000_000L;
+   while(!theirs.text().equals(text) && System.nanoTime()<until) {java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);theirs=RouteMemory.memory(person);}
+   check(theirs.text().equals(text),"a person's saved ways arrive a moment later");
+   check(RouteMemory.memory(person)==theirs,"and are kept from then on");
+   check(theirs.stamp().equals(theirs.savedStamp()),"a memory just read is not written again");
+   RouteMemory.readBots(folder.resolve("none"),java.util.List.of(java.util.UUID.randomUUID()));
+   check(RouteMemory.memory(bot)==own,"a world without saved ways reads nothing");
+  } catch(java.io.IOException failure) {throw new AssertionError("the saved routes could not be prepared",failure);}
+  finally {
+   if(folder!=null) try(var files=java.nio.file.Files.list(folder)) {
+    for(java.nio.file.Path file:files.toList()) java.nio.file.Files.delete(file);
+    java.nio.file.Files.delete(folder);
+   } catch(java.io.IOException left) {throw new AssertionError("the test folder could not be removed",left);}
+  }
  }
  private static WalkedRoute.Point p(String d,int x,int y,int z) {return new WalkedRoute.Point(d,x,y,z);}
  private static void check(boolean condition,String message) {if(!condition) throw new AssertionError(message);}

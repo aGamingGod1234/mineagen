@@ -85,7 +85,7 @@ export async function startBot({ port, directory, report }) {
 	const coordinator = createDynamicCoordinator({
 		bridge: { port, secret: SECRET, handshakeTimeoutMs: 600, heartbeatIntervalMs: 150, heartbeatTimeoutMs: 600, reconnectDelayMs: 20, maxReconnectDelayMs: 100 },
 		codex: { controlProtocol: 'native_tools' },
-	}, { registry, planner, codexService: provider, memoryDirectory: directory, env: { CODEX_HOME: directory }, setStatusInterval: () => null, clearStatusInterval: () => {} });
+	}, { registry, planner, codexService: provider, memoryDirectory: directory, env: { CODEX_HOME: directory, MINEAGEN_MESSAGES_SAVED_TOGETHER: process.env.MINEAGEN_MESSAGES_SAVED_TOGETHER }, setStatusInterval: () => null, clearStatusInterval: () => {} });
 	coordinator.on('runtimeError', (error) => report('error', { code: error.code ?? error.message, message: error.message }));
 	await coordinator.start();
 	return coordinator;

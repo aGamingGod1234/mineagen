@@ -1,0 +1,7 @@
+side: server
+default: off
+status: diagnostic
+env: none
+reads: on-if:true/trim/any-case
+why: Writes the arena-watch progress and danger logs the quality reports read; off on players' servers because it scans the world every few ticks.
+reader: Watcher.java enabled (per call)

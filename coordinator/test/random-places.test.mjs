@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, asCounted, askedAgain, bagCommands, cameOut, causesOf, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, nextPlay, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playPlan, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, sieved, signFlip, stopsOf, switchesNotTaken, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withWholeTimes, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, asCounted, askedAgain, bagCommands, beginsAtGoal, cameOut, causesOf, comparePlaces, drawPlaces, freeFinish, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, nextPlay, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playPlan, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, seenGoals, sideLines, sideOrder, sieved, signFlip, stopsOf, switchesNotTaken, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withWholeTimes, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -332,4 +332,32 @@ test('a free server keeps to the side it is warm on, never far from the world be
 	for (const one of order) assert.equal(new Set(one.map(play => play.side)).size, 1);
 	assert.equal(nextPlay(plays, taken, 'main'), null);
 	assert.equal(nextPlay([{ world: 'a', side: 'new' }, { world: 'b', side: 'new' }, { world: 'c', side: 'main' }], new Set(), 'main'), 0);
+});
+
+test('a moved walk that would end without a step is told by the rule the body arrives by, on both ends', () => {
+	const start = [10.5, 64, 10.5], far = { type: 'travel_to', args: { x: 0, y: 70, z: 0, tolerance: 2 }, start: { at: [0, 60, 0] } };
+	const from = at => ({ ...far, start: { at } });
+	assert.equal(beginsAtGoal({ x: 12.5, y: 64, z: 10.5, tolerance: 2 }, start), true);
+	assert.equal(beginsAtGoal({ x: 12.6, y: 64, z: 10.5, tolerance: 2 }, start), false);
+	assert.equal(beginsAtGoal({ x: 13.5, y: 67, z: 10.5 }, start), true, 'no tolerance is the 3 of the body');
+	assert.equal(beginsAtGoal({ x: 10.5, y: 65, z: 10.5, tolerance: 0.5 }, start), true, 'a cell may be a block higher');
+	assert.equal(beginsAtGoal({ x: 10.5, y: 66.5, z: 10.5, tolerance: 2 }, start), false);
+	assert.equal(beginsAtGoal({ yaw: 90, distance: 2 }, start), false, 'a walk that way names no spot');
+	const here = { x: 11.5, y: 64, z: 10.5, tolerance: 2 };
+	assert.equal(freeFinish(far, here, start), true);
+	assert.equal(freeFinish(from([2.8, 70, 0]), here, start), true, 'nearly there in the game is not there');
+	assert.equal(freeFinish(from([1, 70, 0]), here, start), false, 'the game gave one like it');
+	assert.equal(freeFinish({ ...far, type: 'dig_to' }, here, start), false);
+	const ranked = [{ x: 10, y: 63, z: 11 }, { x: 10, y: 61, z: 10 }, { x: 10, y: 60, z: 10 }, { x: 15, y: 63, z: 10 }];
+	assert.deepEqual(seenGoals(ranked, far, start).map(seen => [seen.x, seen.y]), [[10, 60], [15, 63]], 'the block at y 61 has its top 2 below');
+	assert.deepEqual(seenGoals(ranked, from([1, 70, 0]), start), ranked);
+});
+
+test('the end of a dug way and a goal held above the bottom of the world can be free where the recorded walk was not', () => {
+	const place = { kind: 'tunnel', openWay: true, turn: 0, stairs: 0, from: { type: 'travel_to', args: { x: 2.4, y: 20, z: 0, tolerance: 2 }, start: { at: [0, 20, 0], dim: 'minecraft:overworld' } } }, at = [100.5, 20, 100.5];
+	const [x, y, z] = tunnelCells(place, at).end;
+	assert.equal(freeFinish(place.from, placedOrder(place, at, { x, y, z }), at), true);
+	assert.equal(freeFinish(place.from, placedOrder(place, at), at), false, 'the recorded offset is a real walk');
+	const down = { ...place, from: { ...place.from, args: { x: 0, y: 4, z: 0, tolerance: 2 } } }, deep = [100.5, -60, 100.5];
+	assert.equal(freeFinish(down.from, placedOrder(down, deep), deep), true, '16 down became 1 up');
 });

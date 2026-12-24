@@ -15,3 +15,4 @@ gradlew text eol=lf
 *.yml text eol=lf
 # Hooks run under sh, including Git Bash on Windows; a CRLF checkout breaks their first line.
 scripts/hooks/* text eol=lf
+coordinator/src/switches/*.txt text eol=lf

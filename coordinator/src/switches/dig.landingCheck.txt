@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+property: none
+reads: off-if:off/trim/any-case
+why: Breaking the only block under the feet needs a landing that is seen and survivable, in every dimension; off asks only where water evaporates, as main did before.
+reader: ServerActionExecutor.java LANDING_CHECK (class load)
