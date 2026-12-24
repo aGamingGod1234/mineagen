@@ -48,6 +48,8 @@ const sameAim = (a, b) => {
 };
 /** Three grounds the next order is matched on: the Nether, below y 60, or above it. */
 export const groundOf = ({ dim, at }) => dim !== OVERWORLD ? 'nether' : at[1] < UNDERGROUND_BELOW ? 'under' : 'top';
+/** The pickaxe in a recorded bag: 0 none, 1 wood, stone or gold, 2 iron or better. The next order has to suit it. */
+export const pickaxeOf = ({ bag = [] }) => Math.max(0, ...(bag ?? []).map(([, item]) => /^(iron|diamond|netherite)_pickaxe$/.test(item) ? 2 : /_pickaxe$/.test(item ?? '') ? 1 : 0));
 /** Closer than this to where an order failed, asking again is not a first ask. */
 export const NEAR_FAILURE = 8;
 
@@ -69,7 +71,7 @@ export function recordedRuns(pool) {
 			if (playable(row)) {
 				if (!failed.some(old => old.start.dim === dim && Math.min(apart(old.endAt, at), apart(old.start.at, at)) <= NEAR_FAILURE)) first.push(row);
 				if (last && last.row.start.dim === dim && apart(last.row.endAt ?? last.row.start.at, at) <= 16) links.push({
-					after: { type: last.row.type, code: last.row.code, done: last.outcome === 'done', args: last.row.args, start: { at: last.row.start.at, dim } }, ground: groundOf(row.start),
+					after: { type: last.row.type, code: last.row.code, done: last.outcome === 'done', args: last.row.args, start: { at: last.row.start.at, dim } }, ground: groundOf(row.start), pickaxe: pickaxeOf(row.start),
 					next: { game: row.game, id: row.id, type: row.type, args: row.args, state: row.state, code: row.code, done: outcome === 'done', start: { at, dim } },
 					again: sameAim(last.row, row), pauseS: Math.round(Math.max(0, Math.min(20, (row.min - last.row.min) * 60 - (last.row.ms ?? 0) / 1000)) * 10) / 10
 				});
@@ -91,17 +93,18 @@ export function quarterOf(args, at) {
 
 /**
  * The order that follows: one that a full game gave after an order of the same type that ended with the same code on the
- * same ground, turned so that it lies to the last order as it did there. A side that ends an order the same way draws
- * the same next order. `last` is { type, code, done, order, start }, `body` is { at, dim } now. An order that asked again
- * for the same target in its game (`again`) asks again for ours.
+ * same ground with as good a pickaxe, turned so that it lies to the last order as it did there. A side that ends an order the same way draws
+ * the same next order. `last` is { type, code, done, order, start }, `body` is { at, dim, pickaxe } now. An order that asked
+ * again for the same target in its game (`again`) asks again for ours, unless ours is reached and it was another kind of target.
  */
 export function nextOrder({ links, id, position, last, body }) {
 	const random = randomFrom(`${id}/order/${position}`), pick = random(), spare = Math.floor(random() * 4), ground = groundOf(body);
-	const here = links.filter(link => link.ground === ground && link.after.done === last.done), coded = here.filter(link => link.after.code === last.code);
-	const bucket = [coded.filter(link => link.after.type === last.type), coded, here, links].find(rows => rows.length >= 8) ?? links;
+	const here = links.filter(link => link.ground === ground && link.after.done === last.done), fits = here.filter(link => link.pickaxe === body.pickaxe);
+	const steps = rows => { const coded = rows.filter(link => link.after.code === last.code); return [coded.filter(link => link.after.type === last.type), coded, rows]; };
+	const bucket = [...steps(fits), ...steps(here), links].find(rows => rows.length >= 8) ?? links;
 	const link = bucket[Math.floor(pick * bucket.length)], was = quarterOf(link.after.args, link.after.start.at), is = quarterOf(last.order, last.start);
 	const from = { ...link.next, start: { ...link.next.start, dim: body.dim } }, turn = was === null || is === null ? spare : (is - was + 4) % 4;
-	return { from, turn, again: link.again && link.next.type === last.type && sameShape(link.after.args, last.order), pauseS: link.pauseS };
+	return { from, turn, again: link.again && link.next.type === last.type && (!last.done || sameShape(link.after.args, last.order)), pauseS: link.pauseS };
 }
 
 const AIM_KEYS = ['x', 'y', 'z', 'yaw', 'distance', 'heading', 'pattern'];

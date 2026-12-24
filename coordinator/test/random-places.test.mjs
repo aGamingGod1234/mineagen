@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, groundOf, mcnemar, nextOrder, placedOrder, quarterOf, recordedRuns, sameTarget, signFlip, playable, rankSeen, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, groundOf, mcnemar, nextOrder, pickaxeOf, placedOrder, quarterOf, recordedRuns, sameTarget, signFlip, playable, rankSeen, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -102,10 +102,10 @@ test('a first ask is one given where nothing had failed close by, and each order
 });
 
 test('the next order copies how the games went on, turned to lie the same way to the last order', () => {
-	const link = (code, args, more = {}) => ({ after: { type: 'travel_to', code, done: code === 'ARRIVED', args: { yaw: 0, distance: 20 }, start: { at: [0, 64, 0] } }, ground: 'top', again: false, pauseS: 1,
+	const link = (code, args, more = {}) => ({ after: { type: 'travel_to', code, done: code === 'ARRIVED', args: { yaw: 0, distance: 20 }, start: { at: [0, 64, 0] } }, ground: 'top', pickaxe: 0, again: false, pauseS: 1,
 		next: { game: 'g', id: code, type: 'travel_to', args, start: { at: [0, 64, 0], dim: 'minecraft:overworld' } }, ...more });
 	const links = [...Array(8).fill(link('NO_ROUTE', { yaw: 90, distance: 10 })), ...Array(8).fill(link('ARRIVED', { x: 0, z: 12 }))];
-	const last = { type: 'travel_to', code: 'NO_ROUTE', done: false, order: { yaw: 90, distance: 40 }, start: [100, 64, 100] }, body = { at: [90, 64, 100], dim: 'minecraft:overworld' };
+	const last = { type: 'travel_to', code: 'NO_ROUTE', done: false, order: { yaw: 90, distance: 40 }, start: [100, 64, 100] }, body = { at: [90, 64, 100], dim: 'minecraft:overworld', pickaxe: 0 };
 	const next = nextOrder({ links, id: 'p', position: 2, last, body });
 	assert.equal(next.from.id, 'NO_ROUTE');
 	assert.equal(next.turn, 1);
@@ -114,7 +114,10 @@ test('the next order copies how the games went on, turned to lie the same way to
 	assert.equal(nextOrder({ links, id: 'p', position: 2, last: { ...last, code: 'ARRIVED', done: true }, body }).from.id, 'ARRIVED');
 	const repeat = links.map(one => ({ ...one, again: true }));
 	assert.equal(nextOrder({ links: repeat, id: 'p', position: 2, last, body }).again, true);
-	assert.equal(nextOrder({ links: repeat, id: 'p', position: 2, last: { ...last, order: { x: 1, z: 2 } }, body }).again, false);
+	assert.equal(nextOrder({ links: repeat, id: 'p', position: 2, last: { ...last, code: 'ARRIVED', done: true, order: { x: 1, z: 2 } }, body }).again, false);
+	const mining = Array(8).fill({ ...links[0], pickaxe: 2, next: { ...links[0].next, id: 'mine' } });
+	assert.equal(nextOrder({ links: [...links, ...mining], id: 'p', position: 2, last, body: { ...body, pickaxe: 2 } }).from.id, 'mine');
+	assert.equal(pickaxeOf({ bag: [[0, 'stone_pickaxe', 1, 0], [1, 'dirt', 9, 0]] }), 1);
 	assert.equal(quarterOf({ x: 0, z: 9 }, [0, 0, 0]), 0);
 	assert.equal(quarterOf({ y: 5 }, [0, 0, 0]), null);
 	assert.equal(groundOf({ dim: 'minecraft:overworld', at: [0, 20, 0] }), 'under');

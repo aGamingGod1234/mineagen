@@ -23,7 +23,7 @@ import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counte
 import { finishRun } from './lib/fixture-run.mjs';
 import { regionFiles } from './lib/room-worlds.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, bagCommands, drawPlaces, nextOrder, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, signFlip, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, bagCommands, drawPlaces, nextOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, signFlip, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
@@ -85,7 +85,8 @@ const sleep = ms => new Promise(done => setTimeout(done, ms));
 const round = (value, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;
 const number = text => Number((/(-?\d+(?:\.\d+)?)[fdbs]?\s*$/.exec(String(text).trim()) ?? [])[1]);
 const rows = [];
-const s = await boot(path.join(out, 'run'), { jar: path.resolve(jarArg), template, port, world: null, seed: world.seed, tickRate: fixtureTickRate(), spawnMonsters: true, readyTimeoutMs: 60_000, discardOnStop: true });
+// Minecraft's watchdog counts how far a server is behind its clock, so at the fast clock a busy machine gets a healthy one killed.
+const s = await boot(path.join(out, 'run'), { jar: path.resolve(jarArg), template, port, world: null, seed: world.seed, tickRate: fixtureTickRate(), spawnMonsters: true, readyTimeoutMs: 60_000, discardOnStop: true, extraProperties: 'max-tick-time=-1\n' });
 const stop = signal => { try { s.child?.kill('SIGKILL'); } catch { /* already gone */ } process.exit(signal); };
 process.on('SIGTERM', () => stop(143));
 process.on('SIGINT', () => stop(130));
@@ -315,7 +316,14 @@ async function ask(type, order) {
 	await s.fastRate();
 	const timer = await s.gameTimer({ worldTicks: true }), wall = Date.now(), limit = (order.timeoutMs ?? 120_000) + 60_000;
 	let result, rates = null;
-	try { result = await s.act(type, order, limit * Math.max(1, 20 / s.tickRate)); } finally {
+	try {
+		// Refused unrun when the goal moved on between two orders (a guard handing the body back): sent again, up to 3 times.
+		for (let sent = 1; ; sent++) {
+			result = await s.act(type, order, limit * Math.max(1, 20 / s.tickRate));
+			if (result.reasonCode !== 'STALE_REVISION' || sent === 3) break;
+			await s.idleSleep(500);
+		}
+	} finally {
 		rates = await timer.rates().catch(() => null);
 		await s.normalRate();
 	}
@@ -327,7 +335,7 @@ async function ask(type, order) {
 /** The next order of a place, after the pause its game had there (at most 20 s), from wherever the body now is. */
 async function following(place, nth, last) {
 	const dim = place.from.start.dim;
-	const next = nextOrder({ links: drawn.links, id: place.id, position: nth, last, body: { at: await position(), dim } });
+	const next = nextOrder({ links: drawn.links, id: place.id, position: nth, last, body: { at: await position(), dim, pickaxe: pickaxeOf(place.from.start) } });
 	if (next.pauseS > 0) { await s.fastRate(); await s.idleSleep(next.pauseS * 1000); await s.normalRate(); }
 	const start = (await position()).map(v => round(v)), want = aim(next);
 	if (next.again) return { ...next, start, order: sameTarget(next.from.args, last) };
