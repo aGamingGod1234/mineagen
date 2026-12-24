@@ -387,6 +387,10 @@ public final class AgentRegistry {
 		return apply(AgentLifecycleReducer.steer(require(id), prompt, nowEpochMs));
 	}
 
+	public synchronized AgentTransition correct(AgentId id, String prompt, long nowEpochMs) {
+		return apply(AgentLifecycleReducer.correct(require(id), prompt, nowEpochMs));
+	}
+
 	public synchronized AgentTransition beginPlanning(AgentId id, long nowEpochMs) {
 		return apply(AgentLifecycleReducer.beginPlanning(require(id), nowEpochMs));
 	}

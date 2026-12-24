@@ -21,6 +21,7 @@ import { createHealthSampler } from './coordinator-health.mjs';
 import { ControlLatencyRegistry } from './control-latency-registry.mjs';
 import { buildCoordinatorStatus, providerRecoveryComponents } from './coordinator-status.mjs';
 import { ConversationMemory, conversationWakes } from './conversation-memory.mjs';
+import { givesTask, leftOverLine } from './chat-lines.mjs';
 import { PendingConversationInbox } from './pending-conversation-inbox.mjs';
 import { InspectionClient } from './inspection-client.mjs';
 import { ModelNotebook } from './model-notebook.mjs';
@@ -2378,6 +2379,8 @@ export class DynamicCoordinator extends EventEmitter {
 				if (!isCurrent()) { this.#restoreNativeConversation(deliveryRequest); work.steerQueued = null; return; }
 				await this.#commitNativeConversation(deliveryRequest);
 				work.receivedSteer = true;
+				work.othersSpoke ||= deliveryRequest.othersSpoke === true;
+				this.#taskRequests.leftOverRead(work.agentId, deliveryRequest.leftOver);
 				work.steeredPlayerRequests = [...(work.steeredPlayerRequests ?? []), ...(deliveryRequest.deliveredPlayerRequests ?? [])];
 				if (!isCurrent()) { work.steerQueued = null; return; }
 				// Continue only to reach unread waking messages. A public-only suffix
@@ -2536,6 +2539,7 @@ export class DynamicCoordinator extends EventEmitter {
 		}
 		// A model tool invocation proves this turn input was consumed, even if the provider fails later.
 		this.#settleFailureDelivery(work.request, true);
+		this.#taskRequests.leftOverRead(work.agentId, work.request.leftOver);
 		if (toolRequest.tool.kind === 'take_task') return this.#taskRequests.adopt(work, toolRequest.tool);
 		let deliveredConfirmationAuthority = false;
 		if (sameSupervisionKey(this.#nativeConfirmationWaits.get(work.agentId), work.supervisionKey)) {
@@ -3734,7 +3738,10 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#settleMovementLoopDelivery(request, false);
 		this.#settleFailureDelivery(request, false);
 		delete request.nativeConversationDelivery;
-		request.deliveredPlayerRequests = [];
+		const left = this.#taskRequests.leftOver(record.agentId);
+		request.deliveredPlayerRequests = left;
+		request.leftOver = left;
+		request.othersSpoke = false;
 		const inbox = this.#pendingConversationInbox(record.agentId);
 		await inbox.open(this.#serverInstanceId);
 		if (!isCurrent()) throw Object.assign(new Error('Native input belongs to an obsolete lifecycle'), { code: 'STALE_PLAN' });
@@ -3805,14 +3812,14 @@ export class DynamicCoordinator extends EventEmitter {
 				const delivered = builtPayload.conversation;
 				inbox.trim(reservation.token, delivered.entries.length);
 				// takeTask may only credit a player whose message this turn actually delivered.
-				request.deliveredPlayerRequests = delivered.entries
-					.filter((entry) => ((entry.kind === 'player_message' && entry.scope === 'direct')
-						|| (entry.kind === 'proximity_speech' && entry.scope === 'proximity')) && UUID_TEXT.test(entry.sourceId ?? ''))
-					.map((entry) => ({ sequence: entry.sequence, sourceId: entry.sourceId.toLowerCase(), operator: entry.operator === true, text: entry.text }));
+				request.deliveredPlayerRequests = left.concat(delivered.entries
+					.filter((entry) => givesTask(entry) && UUID_TEXT.test(entry.sourceId ?? ''))
+					.map((entry) => ({ sequence: entry.sequence, sourceId: entry.sourceId.toLowerCase(), operator: entry.operator === true, text: entry.text })));
+				request.othersSpoke = delivered.entries.some((entry) => entry.operator !== true);
 				request.nativeConversationDelivery.omittedEntries = delivered.omittedEntries + (reservation.more ? 1 : 0);
 				request.nativeConversationDelivery.sequences = delivered.entries.map((entry) => entry.sequence).filter(Number.isSafeInteger);
 			}
-			return request.retryInstruction === undefined ? input : `${input}\n${request.retryInstruction}`;
+			return [input, leftOverLine(left), request.retryInstruction].filter((part) => part !== null && part !== undefined).join('\n');
 		} catch (error) { this.#restoreNativeConversation(request); throw error; }
 	}
 
@@ -4161,7 +4168,9 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		kitHabit: kitHabitEnabled(coordinatorEnvironment),
 		paceEmptyTurns,
 		goalStartsBeforePlan: getSwitch('goal.startBeforePlan', coordinatorEnvironment).value,
-		clockFollowsGame: getSwitch('orders.clockFollowsGame', coordinatorEnvironment).value,
+		// An order in its extra time outlasts the turn's clock (its timeoutMs and 5 s), so those switches need this one.
+		clockFollowsGame: getSwitch('orders.clockFollowsGame', coordinatorEnvironment).value || getSwitch('dig.longTime', coordinatorEnvironment).value
+			|| getSwitch('body.timeBack', coordinatorEnvironment).value,
 		environment: coordinatorEnvironment,
 		thinkFreezeFactory: thinkFreezeEnabled(coordinatorEnvironment) ? (options) => createServerThinkFreeze({ ...options, environment: coordinatorEnvironment }) : null,
 		clearWakeHoldTimeout: dependencies.clearWakeHoldTimeout,
