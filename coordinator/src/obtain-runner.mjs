@@ -149,7 +149,7 @@ const eyeDistance = (body, b) => Math.hypot(b.x + 0.5 - body.x, b.y + 0.5 - (bod
 /**
  * maxBlocks and timeoutMs of a dig to an ore `steps` away: `usual`, or as many blocks as the distance takes when that is within
  * ORE_DIG_MOST and the pickaxes in `picks` (inventory rows that can mine the ore) pay for it, for the `after` blocks still to dig
- * once it is done, and for ORE_DIG_KEEP more. An ore too far for that gets the usual dig, never a longer one that stops short.
+ * once it is done, and for ORE_DIG_KEEP more. An ore too far for that gets the usual dig.
  */
 export function oreDigLimit(pattern, steps, picks, usual, after = 0) {
 	const blocks = Number.isFinite(steps) ? digBlocks(pattern, Math.ceil(steps) + SPARE_STEPS) : 0;

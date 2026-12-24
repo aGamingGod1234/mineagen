@@ -397,6 +397,20 @@ test('find pointing again at an ore obtain already failed at: tunnel off to new 
 	assert.ok(body.calls.some(([type, args]) => type === 'dig_to' && args.x === 4 && args.z === 4 && args.stopWhenSeen === 'minecraft:iron_ore'), 'a short dig toward the hidden ore first');
 });
 
+test('the dig to a hidden ore in reach is as long as the way there, with a pickaxe that lasts', async () => {
+	for (const [left, blocks] of [[250, 10], [30, 6]]) {
+		const body = simulatedBody({ start: { furnace: 1, crafting_table: 1, stick: 2, oak_planks: 8 } });
+		const { mine, observe } = body;
+		let veins = 0;
+		body.observe = async () => { const o = await observe(); o.inventory.items.push({ itemId: 'minecraft:iron_pickaxe', count: 1, slot: 20, damage: 250 - left, maxDamage: 250 }); return o; };
+		body.mine = async (args) => (args.vein && veins++ < 1 ? (body.calls.push(['mine', args]), { state: 'FAILED', reasonCode: 'INVALID_VEIN_TARGET' }) : mine(args));
+		await runObtain({ item: 'raw_iron', count: 3 }, body, { now: ticking() });
+		// The walk ends one step beside the ore: that step and four to spare, two blocks each.
+		const dig = body.calls.find(([type, args]) => type === 'dig_to' && args.stopWhenSeen === 'minecraft:iron_ore')?.[1];
+		assert.deepEqual([dig?.maxBlocks, dig?.timeoutMs], [blocks, 30_000], `${left} uses left`);
+	}
+});
+
 test('gate seed 1 scripted: an ore in reach but behind a block is dug to and mined, not left for three more searches', async () => {
 	const body = simulatedBody({ start: { stone_pickaxe: 1, furnace: 1, crafting_table: 1, stick: 2, oak_planks: 8 } });
 	const mine = body.mine;
@@ -1175,6 +1189,7 @@ test('the digs to an ore the walk could not reach are as long as the way there, 
 	assert.deepEqual(await dug({ x: 20, y: 24, z: 0 }, iron), usual, 'stairs that stop above the ore: no longer tunnel over it');
 	// Wooden pickaxes cannot mine iron: their uses do not count toward the way.
 	assert.deepEqual(await dug({ x: 5, y: 46, z: 10 }, [pick('stone', 20, 60, 131), pick('wooden', 21, 59, 59), pick('wooden', 22, 59, 59)]), usual);
+	assert.deepEqual((await dug({ x: 0, y: 46, z: 0 }, [pick('stone', 20, 110, 131)]))[0], ['stairs_down', 48, 120], 'an ore straight below: the stairs lead off it, so a usual tunnel back is paid for too');
 	assert.deepEqual((await dug({ x: 90, y: 63, z: 10 }, iron))[0], ['tunnel', 32, 120], 'too far to dig all the way');
 });
 
