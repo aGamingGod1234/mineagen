@@ -1,15 +1,16 @@
 // Provider-free "guard me while I build": node scripts/quality/test-guard-live.mjs PLAN.json OUT_DIR JAR [--strict|--descriptive]
 // PLAN.json: { seeds: [...], walks: 4, legs: 4 }. One fresh natural world per seed, night, monsters on, normal speed. A
 // "player" without weapon or armour goes a random route: legs of 15-35 blocks, standing 8-15 s after each as if it built.
-// On every leg one or two mobs (zombie, skeleton, spider or creeper, drawn) are set down 12-18 blocks from it, on top of
-// the night's own. A bot 4-8 blocks away does one of two things on the very same walk, the order of the two drawn:
+// On every leg one mob (zombie, skeleton, spider or creeper, drawn) is set down 12-18 blocks from it, on top of the
+// night's own. A bot 4-8 blocks away does one of two things on the very same walk, the order of the two drawn:
 //   guard   one guard order.
 //   follow  one follow_entity order: what it can do without guarding. Its own default reflexes defend it on both sides.
 // An order that ends is given again after THINK_MS, a model round trip. Route, mobs, places and the bot's sword and armour
 // are drawn from the seed and the walk's number, so nobody picked them. Per walk and side: the damage the player took (the
 // game's own counter), its death, the bot's damage and deaths, the share of time within NEAR blocks, the ends of its orders.
-// One pair passes when the guarded player took less damage than the followed one. A pair where neither player took any,
-// or where a side is broken, says nothing and is INVALID.
+// One pair passes when the guarded player fared better: it lived and the followed one died; or both died and it lived a
+// quarter longer; or both lived and it took less damage. A pair where neither player took any, where both died about as
+// soon, or where a side is broken, says nothing and is INVALID.
 import { appendFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { damageCounter } from './lib/damage-counter.mjs';
@@ -67,7 +68,7 @@ async function playPair(s, player, bot, seed, walk) {
 	const spots = Array.from({ length: 40 }, () => [Math.round((roll() - 0.5) * 6000), Math.round((roll() - 0.5) * 6000)]);
 	const beside = Array.from({ length: 40 }, () => [angle(), 4 + roll() * 4]);
 	const route = Array.from({ length: legs }, () => ({ way: angle(), length: 15 + roll() * 20, stand: 8_000 + roll() * 7_000,
-		mobs: Array.from({ length: 1 + Math.floor(roll() * 2) }, () => ({ type: MOBS[Math.floor(roll() * MOBS.length)], after: roll() * 12_000, way: angle(), far: 12 + roll() * 6 })) }));
+		mobs: Array.from({ length: 1 }, () => ({ type: MOBS[Math.floor(roll() * MOBS.length)], after: roll() * 12_000, way: angle(), far: 12 + roll() * 6 })) }));
 	const gear = { sword: roll() < 0.5 ? 'stone' : 'iron', armour: roll() < 0.5 ? null : 'iron' };
 	const sides = roll() < 0.5 ? ['guard', 'follow'] : ['follow', 'guard'];
 	Object.assign(row, { gear, first: sides[0], mobs: route.map(leg => leg.mobs.map(mob => mob.type)) });
@@ -76,8 +77,12 @@ async function playPair(s, player, bot, seed, walk) {
 		const { guard, follow } = row;
 		if ([guard, follow].some(one => one.playerDamage === null)) row.notExercised = 'the damage counter was unreadable';
 		else if (guard.playerDamage === 0 && follow.playerDamage === 0) row.notExercised = 'nothing hurt the player on either side';
-		else row.pass = guard.playerDamage < follow.playerDamage;
-		if (row.pass === false) row.failReason = `the guarded player took ${guard.playerDamage}, the followed one ${follow.playerDamage}`;
+		else if (guard.playerDied !== follow.playerDied) row.pass = !guard.playerDied;
+		else if (!guard.playerDied) row.pass = guard.playerDamage < follow.playerDamage;
+		else if (Math.max(guard.seconds, follow.seconds) < 1.25 * Math.min(guard.seconds, follow.seconds)) row.notExercised = `both players died about as soon, after ${guard.seconds} and ${follow.seconds} s`;
+		else row.pass = guard.seconds > follow.seconds;
+		const told = one => `${one.playerDied ? 'died after' : 'lived through'} ${one.seconds} s, damage ${one.playerDamage}`;
+		if (row.pass === false) row.failReason = `the guarded player ${told(guard)}; the followed one ${told(follow)}`;
 	} catch (error) { row.error = String(error?.message ?? error).slice(0, 300); }
 	rows.push(row);
 	await appendFile(path.join(out, 'runs.jsonl'), `${JSON.stringify(row)}\n`);

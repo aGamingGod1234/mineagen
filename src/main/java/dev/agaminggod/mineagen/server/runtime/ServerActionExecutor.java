@@ -2274,6 +2274,10 @@ public final class ServerActionExecutor {
 				return plainWalk(request, player, x, y, z, tolerance, timeoutMs);
 			}
 
+			@Override public ServerController wayOut(double x, double y, double z, double tolerance, long timeoutMs) {
+				return buildingWalk(request, player, x, y, z, tolerance, timeoutMs);
+			}
+
 			@Override public String drop(ServerPlayer body, int slot, int count) {
 				AdvancedInteractionService.Result thrown = advancedInteractions.drop(body, slot, count);
 				return thrown.succeeded() ? null : thrown.reasonCode() + " " + thrown.message();
@@ -2311,10 +2315,6 @@ public final class ServerActionExecutor {
 					@Override public ServerController fight(net.minecraft.world.entity.Mob mob, float fleeAtHealth, long timeoutMs) {
 						return new ServerFightController(mob, null, fleeAtHealth, false, dev.agaminggod.mineagen.server.runtime.controller.CombatPlanning.TargetPolicy.NAMED, false,
 								true, false, false, timeoutMs, GameClock.nowMs()).modelFight().answeringHits(protection::mayInteractWithEntity);
-					}
-
-					@Override public ServerController wayOut(double x, double y, double z, double tolerance, long timeoutMs) {
-						return buildingWalk(request, player, x, y, z, tolerance, timeoutMs);
 					}
 				});
 	}
