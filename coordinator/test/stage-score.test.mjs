@@ -56,6 +56,32 @@ test('a historical stop without start evidence stays unknown; explicit pre-start
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('an interrupted game retains only a name confirmed by the goal registration and game setup', async t => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'stage-player-'));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	await writeFile(path.join(dir, 'quality-samples.jsonl'), JSON.stringify({ at: 1100, health: 20, inventoryNbt: '[]' }));
+	const register = (agentId, name) => ({ type: 'agent_registered', agentId, payload: { agentId, name } });
+	const start = { type: 'goal_control', agentId: 'a', payload: { operation: 'start' } };
+	const player = register('a', 'Player');
+	async function score(agent, ...registrations) {
+		await writeFile(path.join(dir, 'quality-run.json'), JSON.stringify({ setup: { agent }, measurementStatus: 'INCOMPLETE' }));
+		await writeFile(path.join(dir, 'quality-protocol.jsonl'), [...registrations, start]
+			.map((envelope, i) => JSON.stringify({ observedAtMs: 1000 + i, envelope })).join('\n'));
+		return scoreStageRun(dir);
+	}
+	const result = await score('Player', register('b', 'Other'), player, player);
+	assert.equal(result.identity.agentName, 'Player');
+	assert.equal(result.identity.agentId, 'a');
+	assert.deepEqual(result.integrity, []);
+	assert.equal((await score('Player', register('b', 'Player'))).identity.agentName, null);
+	assert.equal((await score('Player', { ...player, agentId: 'b' })).identity.agentName, null);
+	assert.equal((await score(undefined, player)).identity.agentName, null);
+	assert.equal((await score('Other', player)).measurementStatus, 'INVALID');
+	assert.equal((await score('Player', player, register('a', 'Other'))).measurementStatus, 'INVALID');
+	await writeFile(path.join(dir, 'report.json'), JSON.stringify({ generatedName: 'Other' }));
+	assert.equal((await score('Player', player)).measurementStatus, 'INVALID');
+});
+
 test('the scorer counts in-window receipts once rather than repeated lastResult observations', async () => {
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'stage-counts-'));
 	try {
