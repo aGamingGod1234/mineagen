@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import dev.agaminggod.mineagen.server.voice.SpeechReceiver;
 import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -39,7 +40,17 @@ public final class CoordinatorVoiceEndpointVerification {
 			Files.writeString(config, "{\"voice\":{\"localSpeechTimeoutMs\":600001}}", StandardCharsets.UTF_8);
 			expectIllegalArgument(() -> CoordinatorVoiceEndpoint.requestTimeoutMs(config),
 					"unsupported voice request timeout is rejected before startup");
-			return 5;
+			for (var expected : Map.of(
+					"{}", SpeechReceiver.DEEPGRAM_OR_LOCAL,
+					"{\"voice\":{\"port\":9000}}", SpeechReceiver.DEEPGRAM_OR_LOCAL,
+					"{\"voice\":{\"provider\":\"legacy\"}}", SpeechReceiver.DEEPGRAM_OR_LOCAL,
+					"{\"voice\":{\"provider\":\"openai\"}}", SpeechReceiver.OPENAI,
+					"{\"voice\":{\"provider\":\"other\"}}", SpeechReceiver.UNKNOWN).entrySet()) {
+				Files.writeString(config, expected.getKey(), StandardCharsets.UTF_8);
+				assertEquals(expected.getValue(), CoordinatorVoiceEndpoint.speechReceiver(config),
+						"who gets players' voices with " + expected.getKey());
+			}
+			return 10;
 		} finally {
 			Files.deleteIfExists(config);
 		}

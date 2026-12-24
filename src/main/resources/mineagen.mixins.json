@@ -24,6 +24,7 @@
     "PistonShapeRevisionMixin",
     "MsgCommandMixin",
     "CommandsInterventionAuditMixin",
+    "CommandSourceStackAccessor",
     "FunctionInterventionAuditMixin",
     "CommandBlockInterventionAuditMixin",
     "PlayerDisplayNameMixin",
