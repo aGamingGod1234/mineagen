@@ -119,6 +119,7 @@ public final class RangedShotCheck {
 		// Only the target's own cage or pillar: another cage in the way says nothing about this one.
 		if (Math.abs(blocker.getX() - feet.getX()) > 6 || Math.abs(blocker.getZ() - feet.getZ()) > 6) return "";
 		CrystalCage cage = CrystalCage.of(player.level(), crystal);
+		if (cage != null && CageLob.on()) return CageLob.advice(player, crystal);
 		if (cage != null) return cage.advice(player, ThreatDamage.crystalBlastAt(crystal, player, cage.standSpot(player.position())));
 		return pillarEdge(player, crystal, blocker);
 	}
@@ -160,6 +161,14 @@ public final class RangedShotCheck {
 
 	/** The inspect fact for a crystal: whether a full-draw arrow from here reaches it, and if not what stops it and what would help. */
 	public static String fromHere(ServerPlayer player, Entity target) {
+		String straight = straight(player, target);
+		if (straight.startsWith("clear:") || !CageLob.on() || !(target instanceof EndCrystal crystal) || CrystalCage.of(player.level(), crystal) == null) return straight;
+		String over = CageLob.fromHere(player, crystal);
+		return over == null ? straight : over;
+	}
+
+	/** Whether an arrow on the ordinary low arc reaches it, and what stops one that does not. */
+	static String straight(ServerPlayer player, Entity target) {
 		Vec3 point;
 		try {
 			point = ServerRangedUseController.visibleCentre(player, target, dev.agaminggod.mineagen.server.runtime.TargetSightline.rangedEntity(player, target));
@@ -189,7 +198,7 @@ public final class RangedShotCheck {
 		visible.sort(java.util.Comparator.comparingDouble(player::distanceToSqr));
 		var choices = new java.util.ArrayList<String>();
 		for (Entity candidate : visible) {
-			if (!fromHere(player, candidate).startsWith("clear:")) continue;
+			if (!straight(player, candidate).startsWith("clear:")) continue;
 			choices.add(String.format(Locale.ROOT, "%s uuid=%s distance=%.1f", net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(candidate.getType()),
 					candidate.getUUID(), player.distanceTo(candidate)));
 		}
