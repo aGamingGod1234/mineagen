@@ -1439,6 +1439,9 @@ public final class AgentManager {
 
 	/** Whether the ground {@link #recoverOfflinePlayer} looks at first for this bot is there; asks for it if not. */
 	private boolean recoveryGroundReady(AgentRecord record) {
+		// Its own place had no safe spot, so the world's spawn was asked for: no second long search before that is there.
+		if (recoveryGround().getOrDefault(record.agentId(), Set.of()).contains(spawnGround())
+				&& !spawnGroundReady(record.agentId())) return false;
 		Optional<AgentEntity> legacy = findAgentEntity(record.agentId());
 		if (legacy.isPresent() && legacy.get().level() instanceof ServerLevel level) {
 			AgentRecoverySpawnPolicy.ChunkPosition chunk =
@@ -1452,9 +1455,14 @@ public final class AgentManager {
 	}
 
 	private boolean spawnGroundReady(AgentId agentId) {
+		AgentChunkTicket spawn = spawnGround();
+		return groundReady(agentId, spawn.level(), spawn.position().x(), spawn.position().z());
+	}
+
+	private AgentChunkTicket spawnGround() {
 		ServerLevel overworld = server.overworld();
 		BlockPos spawn = overworld.getRespawnData().pos();
-		return groundReady(agentId, overworld, spawn.getX() >> 4, spawn.getZ() >> 4);
+		return new AgentChunkTicket(overworld, new ChunkPos(spawn.getX() >> 4, spawn.getZ() >> 4));
 	}
 
 	/** The nine chunks a recovery search may look at. While one is missing they are loaded beside the game, and the world goes on. */
