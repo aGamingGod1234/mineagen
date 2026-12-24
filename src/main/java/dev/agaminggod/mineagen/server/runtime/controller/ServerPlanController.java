@@ -53,7 +53,7 @@ public final class ServerPlanController implements ServerController {
 	private static final int LAYERS_AT_ONCE = 2;
 	/** A line for every cell and phase, to read where the time goes: -Dmineagen.build.plan.trace=true. */
 	private static final boolean TRACE = Boolean.getBoolean("mineagen.build.plan.trace");
-	private static final int MAX_PILLAR = 12;
+	private static final int MAX_PILLAR = 12, ROOF_NODES = 80;
 	private static final int CELL_TRIES = 3, SCORE_CHECKS = 8;
 	private static final int CELLS_A_LOOK_TICK = 1_200, CELLS_A_WORK_TICK = 80;
 	private static final int MAX_BARREN_WALKS = 8;
@@ -84,6 +84,8 @@ public final class ServerPlanController implements ServerController {
 		final BuildPlan.Kind kind;
 		/** Leaves beside the plan: cut for room to walk and see, no harm done when they stay. */
 		boolean trim;
+		/** A block of the body's own pillar, left standing when it walked off onto a roof. */
+		boolean own;
 		int tries;
 		String why = "";
 		Work(BlockPos at, BuildPlan.Kind kind) { this.at = at; this.kind = kind; }
@@ -143,6 +145,11 @@ public final class ServerPlanController implements ServerController {
 	private Site site;
 	/** The pillar the body stands on: its foot, or null. */
 	private BlockPos pillarFoot;
+	/** Pillars it walked off, onto a wall or a roof: the way down again, and to be taken away. */
+	private record Tower(BlockPos foot, BlockPos top) { }
+	private final List<Tower> towers = new ArrayList<>();
+	private Tower goingDown;
+	private int leftStanding;
 	private int descendTries;
 	private final Set<BlockPos> clearedPlants = new HashSet<>();
 
@@ -181,6 +188,13 @@ public final class ServerPlanController implements ServerController {
 			walk = null;
 			newSpot();
 			trace(player, "walk ended " + moved.reasonCode());
+			if (goingDown != null) {
+				Tower tower = goingDown;
+				goingDown = null;
+				towers.remove(tower);
+				if (player.blockPosition().equals(tower.top())) { pillarFoot = tower.foot(); phase = Phase.DESCEND; return running(); }
+				takeAway(tower);
+			}
 			if (moved.state() != State.SUCCEEDED) {
 				triedSpots.add(walkTo);
 				unreachable.add(walkTo);
@@ -402,6 +416,7 @@ public final class ServerPlanController implements ServerController {
 				newSpot();
 				return running();
 			}
+			if (!towers.isEmpty()) { search = null; phase = Phase.SEARCH; return running(); }
 			return finish(player);
 		}
 		List<Work> active = active();
@@ -580,6 +595,7 @@ public final class ServerPlanController implements ServerController {
 	private TickResult drop(Work work) {
 		current = null;
 		left.remove(work);
+		if (work.own) leftStanding++;
 		if (!work.trim) failed.add(work);
 		return running();
 	}
@@ -643,7 +659,8 @@ public final class ServerPlanController implements ServerController {
 		double bestScore;
 		int next, pillarNext;
 		boolean pillars;
-		int bestHeight;
+		int bestHeight, roofNext, lowest = Integer.MIN_VALUE;
+		final Map<BlockPos, Double> roofs = new HashMap<>();
 	}
 
 	private TickResult searchTick(ServerPlayer player, long now) {
@@ -654,21 +671,29 @@ public final class ServerPlanController implements ServerController {
 			BlockPos feet = player.blockPosition().immutable();
 			search.open.add(new Node(feet, 0.0D));
 			search.seen.add(feet);
+			// From its pillar the body looks for a wall or roof to step onto; the ground is searched once it is down again.
+			if (pillarFoot != null) search.lowest = feet.getY() - 1;
 		}
 		Search s = search;
-		// The body stands on its pillar: the ground is searched once it is down again.
-		if (pillarFoot != null) { search = null; phase = Phase.DESCEND; return running(); }
 		for (int i = 0; i < NODES_A_TICK && !s.open.isEmpty(); i++) {
 			Node node = s.open.poll();
 			s.spots.add(node);
 			if (s.spots.size() >= WALKABLE_NODES) { s.open.clear(); break; }
 			for (Direction way : Direction.Plane.HORIZONTAL) {
 				BlockPos to = step(player, node.at(), way);
-				if (to != null && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 1.0D + 0.5D * Math.abs(to.getY() - node.at().getY())));
+				if (to != null && to.getY() >= s.lowest && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 1.0D + 0.5D * Math.abs(to.getY() - node.at().getY())));
 			}
 		}
 		if (!s.open.isEmpty()) return running();
-		if (barren >= MAX_BARREN_WALKS) return giveUpNearest(player);
+		if (s.active.isEmpty()) {
+			if (climbDown(player, s, now)) return running();
+			List.copyOf(towers).forEach(this::takeAway);
+			towers.clear();
+			search = null;
+			phase = Phase.WORK;
+			return running();
+		}
+		if (barren >= MAX_BARREN_WALKS && pillarFoot == null) return giveUpNearest(player);
 		if (!s.pillars) {
 			for (int i = 0; i < NODES_A_TICK && s.next < s.spots.size(); i++) {
 				Node node = s.spots.get(s.next++);
@@ -679,12 +704,23 @@ public final class ServerPlanController implements ServerController {
 				if (score > s.bestScore) { s.bestScore = score; s.best = node.at(); }
 			}
 			if (s.next < s.spots.size()) return running();
+			if (pillarFoot != null) {
+				if (s.best == null || barren >= MAX_BARREN_WALKS) { search = null; phase = Phase.DESCEND; return running(); }
+				towers.add(new Tower(pillarFoot, player.blockPosition().immutable()));
+				pillarFoot = null;
+			}
 			if (s.best != null) return walkTo(player, s.best, now);
 			s.pillars = true;
 		}
 		for (int i = 0; i < NODES_A_TICK / 4 && s.pillarNext < s.spots.size(); i++) pillarAt(player, s.spots.get(s.pillarNext++), s);
 		if (s.pillarNext < s.spots.size()) return running();
+		if (s.best == null && s.roofNext < s.spots.size()) {
+			for (int i = 0; i < NODES_A_TICK / 4 && s.roofNext < s.spots.size(); i++) roofAt(player, s.spots.get(s.roofNext++), s);
+			if (s.roofNext < s.spots.size()) return running();
+		}
 		if (s.best != null) return climb(player, s, now);
+		// From a roof the rest may only be reached from the ground.
+		if (climbDown(player, s, now)) return running();
 		// Nothing in reach of any known spot. Sight fades in half a minute: look round again before giving cells up.
 		if (tick - surveyedAt > SURVEY_AGAIN_TICKS) {
 			lookOnly = true;
@@ -761,6 +797,61 @@ public final class ServerPlanController implements ServerController {
 			if (triedSpots.contains(foot.above(height))) continue;
 			double score = reached(player, foot.above(height), eyeAt(player, foot.above(height)), s) / (6.0D + node.walked() + 2.0D * height);
 			if (score > s.bestScore) { s.bestScore = score; s.best = foot; s.bestHeight = height; }
+		}
+	}
+
+	/** The lowest pillar here from which the body steps onto a wall or roof with work in reach. */
+	private void roofAt(ServerPlayer player, Node node, Search s) {
+		BlockPos foot = node.at();
+		if (solidPlan.contains(foot) || unreachable.contains(foot)) return;
+		for (int height = 1; height <= MAX_PILLAR; height++) {
+			BlockPos top = foot.above(height), head = top.above();
+			if (known(player, head) != null && !open(player, head) || solidPlan.contains(foot.above(height - 1))) return;
+			if (triedSpots.contains(top)) continue;
+			for (Direction way : Direction.Plane.HORIZONTAL) for (BlockPos on : List.of(top.relative(way), top.relative(way).above())) {
+				if (s.seen.contains(on) || !standable(player, on)) continue;
+				Double found = s.roofs.get(on);
+				if (found == null) found = roof(player, on, s);
+				double score = found / (6.0D + node.walked() + 2.0D * height);
+				if (score > s.bestScore) { s.bestScore = score; s.best = foot; s.bestHeight = height; }
+			}
+		}
+	}
+
+	/** The most cells any spot of the roof that {@code start} belongs to reaches; every spot of it remembers the answer. */
+	private double roof(ServerPlayer player, BlockPos start, Search s) {
+		ArrayDeque<BlockPos> open = new ArrayDeque<>(List.of(start));
+		Set<BlockPos> roof = new HashSet<>(open);
+		double best = 0.0D;
+		while (!open.isEmpty() && roof.size() < ROOF_NODES) {
+			BlockPos at = open.poll();
+			if (best < 8.0D && !triedSpots.contains(at)) best = Math.max(best, reached(player, at, eyeAt(player, at), s));
+			for (Direction way : Direction.Plane.HORIZONTAL) {
+				BlockPos to = step(player, at, way);
+				if (to != null && to.getY() >= start.getY() - 1 && !s.seen.contains(to) && inBounds(player, to) && roof.add(to)) open.add(to);
+			}
+		}
+		for (BlockPos at : roof) s.roofs.put(at, best);
+		return best;
+	}
+
+	/** Back to the top of a pillar it left standing, to dig it away from there. */
+	private boolean climbDown(ServerPlayer player, Search s, long now) {
+		for (Tower tower : towers) {
+			if (!s.seen.contains(tower.top())) continue;
+			goingDown = tower;
+			walkTo(player, tower.top(), now);
+			return true;
+		}
+		return false;
+	}
+
+	/** The pillar is dug away from beside it. */
+	private void takeAway(Tower tower) {
+		for (BlockPos at = tower.foot(); at.getY() < tower.top().getY(); at = at.above()) {
+			Work work = new Work(at, null);
+			work.trim = work.own = true;
+			left.add(work);
 		}
 	}
 
@@ -895,7 +986,7 @@ public final class ServerPlanController implements ServerController {
 
 	private boolean standable(ServerPlayer player, BlockPos at) {
 		BlockState below = known(player, at.below());
-		if (below == null || !below.getFluidState().isEmpty() || !below.isFaceSturdy(player.level(), at.below(), Direction.UP)) return false;
+		if (below == null || !below.getFluidState().isEmpty() || !below.isFaceSturdy(player.level(), at.below(), Direction.UP) && !(below.getBlock() instanceof net.minecraft.world.level.block.StairBlock)) return false;
 		if (!open(player, at) || !open(player, at.above())) return false;
 		for (Direction side : Direction.Plane.HORIZONTAL) if (TravelBuilder.lava(known(player, at.relative(side)))) return false;
 		return true;
@@ -946,7 +1037,8 @@ public final class ServerPlanController implements ServerController {
 	private String facts() {
 		if (note == null) return "build plan";
 		return "build plan: " + standing + " of " + total + " blocks stand as drawn at " + xyz(origin) + " (the plan's 0,0,0; from " + xyz(origin.offset(plan.low)) + " to "
-				+ xyz(origin.offset(plan.high)) + "); placed " + placed + ", cleared " + opened + " cells";
+				+ xyz(origin.offset(plan.high)) + "); placed " + placed + ", cleared " + opened + " cells"
+				+ (leftStanding > 0 ? "; " + leftStanding + " blocks of its own step-up pillar still stand" : "");
 	}
 
 	private double progress() {
