@@ -855,7 +855,8 @@ public final class ReflexSensors {
 	private static Reading attacked(ServerPlayer player, double withinS) {
 		LivingEntity attacker = player.getLastHurtByMob();
 		if (attacker != null && attacker.isAlive() && attacker.level() == player.level() && player.distanceTo(attacker) <= 32.0D
-				&& player.tickCount - player.getLastHurtByMobTimestamp() <= Math.round(withinS * 20.0D)) return new Reading(true, attacker);
+				&& player.tickCount - player.getLastHurtByMobTimestamp() <= Math.round(withinS * 20.0D)
+				&& !dev.agaminggod.mineagen.server.runtime.input.SpareMates.mishap(player, attacker)) return new Reading(true, attacker);
 		Projectile shot = blockableShot(player, 1.0D);
 		return shot == null ? Reading.FALSE : new Reading(true, shot);
 	}

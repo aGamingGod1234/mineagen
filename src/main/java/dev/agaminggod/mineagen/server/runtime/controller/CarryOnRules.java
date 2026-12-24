@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -30,22 +31,30 @@ public final class CarryOnRules {
 	static final int MAX_PASSES = 8;
 	/** An order with less time left than this is handed back instead of carried on. */
 	static final long MIN_LEFT_MS = 3_000L;
+
+	/**
+	 * Whether a dig may let a lone mob come: only while its owner would still fight it. Past its limit (dig.longTime) the
+	 * owner deals with nothing more, so the dig stops for that mob from afar as it always did.
+	 */
+	static boolean meetsMob(int fights, long leftMs, boolean longTime) {
+		return fights < MAX_FIGHTS && (!longTime || leftMs >= MIN_LEFT_MS);
+	}
 	/** Health a fight inside an order starts with at least. */
-	static final float FIGHT_HEALTH = 12.0F;
+	static final float FIGHT_HEALTH = ThreatPerception.ORDER_FIGHT_HEALTH;
 	/** A fight inside an order is broken off at this health, sooner than the model's own fights: the work is worth less than the body. */
-	static final float FLEE_HEALTH = 9.0F;
+	static final float FLEE_HEALTH = ThreatPerception.ORDER_FLEE_HEALTH;
 	/** A mob is fought near the work: past this many blocks from where the order stopped, the body turns back. */
 	static final double LEASH = 10.0D;
 	/** Ground the body must be able to put between itself and a creeper it lets come. */
-	static final double CREEPER_ROOM = 7.0D;
+	static final double CREEPER_ROOM = ThreatPerception.ORDER_CREEPER_ROOM;
 	/** While a pickaxe is made, a hostile hunting the body, or any this near, comes first. */
-	static final double CRAFT_CLOSE = 5.0D;
+	static final double CRAFT_CLOSE = ThreatPerception.ORDER_CRAFT_CLOSE;
 	/** A mob the body could not get at is fought after all once it stands this near. */
 	static final double IN_REACH = 3.5D;
 	/** Bows reach 15 blocks and tridents 20. */
-	static final double SHOT_RANGE = 20.0D;
+	static final double SHOT_RANGE = ThreatPerception.ORDER_SHOT_RANGE;
 	/** Mobs counted as in the same fight are within this many blocks. */
-	static final double PACK_RANGE = 12.0D;
+	static final double PACK_RANGE = ThreatPerception.ORDER_PACK_RANGE;
 	static final int MAX_PACK = 3;
 
 	/** Mobs a body with a sword or axe beats on foot. A creeper is let come instead ({@link #waitsForCreeper}); witches, endermen and flyers are the model's call. */

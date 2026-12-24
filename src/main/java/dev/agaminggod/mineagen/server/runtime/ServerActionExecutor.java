@@ -34,6 +34,7 @@ import dev.agaminggod.mineagen.server.runtime.input.ControlSequence;
 import dev.agaminggod.mineagen.server.runtime.input.SneakSettling;
 import dev.agaminggod.mineagen.server.runtime.controller.ThrowPreview;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerRangedUseController;
+import dev.agaminggod.mineagen.server.runtime.input.DigPause;
 import dev.agaminggod.mineagen.server.runtime.input.InputLease;
 import dev.agaminggod.mineagen.server.runtime.input.InputOwner;
 import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
@@ -854,7 +855,7 @@ public final class ServerActionExecutor {
 			}
 			case DIG_TO -> {
 				JsonObject dig = arguments.deepCopy();
-				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, DIG_TIMEOUT_MS, order -> digController(request, order)));
+				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, DIG_TIMEOUT_MS, order -> digController(request, order).mayTakeLonger()));
 			}
 			case MINE_VEIN -> {
 				BlockPos at = blockPosition(arguments);
@@ -2299,19 +2300,23 @@ public final class ServerActionExecutor {
 				.fightsBeatable(!arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled())
 				.fightThroughOff(arguments.has("fightThrough") && !bool(arguments, "fightThrough"))
 				.keepsKnockbackMargin()
+				.mayTakeLonger()
+				.mayRow()
 				.descend((y, x, z, digTimeoutMs) -> digController(request, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(
 						arguments, y, x, z, digTimeoutMs, player.blockPosition().getY())));
 	}
 
-	/** The walk or dig itself, or with body.carryOnTool or body.carryOnMob the same one that deals with those stops and goes on. */
+	/** The walk or dig itself, or with body.carryOnTool, body.carryOnMob or body.loneMob the same one that deals with those stops and goes on. */
 	private ServerController carriesOn(ServerActionRequest request, JsonObject order, boolean dig, long defaultTimeoutMs, java.util.function.Function<JsonObject, ServerController> maker) {
 		boolean tools = dev.agaminggod.mineagen.server.Switches.get("body.carryOnTool");
 		// An explicit fightThrough:false keeps every mob stop, as on a plain walk.
-		boolean mobs = dev.agaminggod.mineagen.server.Switches.get("body.carryOnMob") && !(order.has("fightThrough") && !bool(order, "fightThrough"));
-		if (!tools && !mobs) return maker.apply(order);
+		boolean mayFight = !(order.has("fightThrough") && !bool(order, "fightThrough"));
+		boolean mobs = mayFight && dev.agaminggod.mineagen.server.Switches.get("body.carryOnMob");
+		boolean lone = mayFight && dev.agaminggod.mineagen.server.Switches.get("body.loneMob");
+		if (!tools && !mobs && !lone) return maker.apply(order);
 		long timeoutMs = order.has("timeoutMs") ? integer(order, "timeoutMs") : defaultTimeoutMs;
 		float minHealth = order.has("minHealth") ? (float) number(order, "minHealth") : dev.agaminggod.mineagen.server.perception.ThreatPerception.DIG_LOW_HEALTH;
-		return new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController(order, dig, timeoutMs, minHealth, GameClock.nowMs(), tools, mobs, maker,
+		return new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController(order, dig, timeoutMs, minHealth, GameClock.nowMs(), tools, mobs, lone, maker,
 				new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController.Hands() {
 					public dev.agaminggod.mineagen.server.runtime.controller.ServerRestController.Environment environment() {
 						return restEnvironment(request);
@@ -4323,11 +4328,11 @@ public final class ServerActionExecutor {
 		}
 
 		/**
-		 * Carpet's 5-tick blockHitDelay after a break is vanilla's destroyDelay, which only throttles a held attack key; a
-		 * freshly pressed key starts at once, as every break action presses anew.
+		 * Carpet's 5-tick blockHitDelay after a break is vanilla's destroyDelay. Without body.digPauseKept every break
+		 * action drops it; with it only a block that breaks at the first touch does, as on a client.
 		 */
 		private void clearPostBreakDelay() {
-			((EntityPlayerActionPackAccessor) (Object) OfflineAgentPlayers.actions(player)).mineagen$setBlockHitDelay(0);
+			DigPause.press(player, block);
 		}
 
 		/** A changed plant counts only with this action's removal receipt; the next target is revalidated afterward. */
