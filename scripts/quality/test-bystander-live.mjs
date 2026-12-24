@@ -1,17 +1,17 @@
 // Provider-free "a dig hits nobody who stands in the way": node scripts/quality/test-bystander-live.mjs OUT_DIR JAR [ROUNDS] [--descriptive]
 // One server, a stone floor in the sky. The body stands in a one-block hole in solid stone and is told to walk out, so the
 // walk digs, while somebody stands in the same hole for STAND_MS and then is taken away: the scene in which two bots killed
-// each other. (dig_to and mine_vein with somebody in front of the block refuse by themselves, checked 24 Dec.) An iron
-// golem does not fit the hole and stands at the wall of a small room. Read: the bystander's health, the digger's health and
-// whether the digger got out. Bystanders that must be spared: another bot, a villager, an iron golem, a tamed wolf, a tamed
-// cat, a calm zombified piglin. A husk is the control: it must be hit, or the dig never pointed at anybody.
+// each other. (dig_to and mine_vein with somebody in front of the block refuse by themselves, checked 24 Dec.) Golem, wolf
+// and horse stand at the wall of a small room instead. Read: the bystander's health, the digger's and whether it got out.
+// Spared: another bot, a villager, an iron golem, a tamed wolf and horse, a calm zombified piglin. A cow nobody owns is the
+// control: it must be hit, or the dig never pointed at anybody.
 // Then the other half: a bot struck once by a mate must not strike back; struck twice within 5 s it must defend itself.
 // Run it once with MINEAGEN_PLAYERS_SPARE_MATES=on and once with it off; off shows how often the hit happens at all.
 import { appendFile, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { join } from './lib/live-bodies.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
-import { boot } from './watch-replay.mjs';
+import { boot, unshownTickRate } from './watch-replay.mjs';
 
 const USAGE = 'Usage: test-bystander-live.mjs OUT_DIR JAR [ROUNDS] [--strict|--descriptive] with ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, SLOT_PORT_BASE and MINEAGEN_PLAYERS_SPARE_MATES=on|off';
 const cli = process.argv.slice(2);
@@ -27,16 +27,18 @@ if ((await readdir(out)).length) { console.error('Use a fresh output directory')
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const ints = uuid => { const hex = uuid.replaceAll('-', ''); return `[I;${[0, 8, 16, 24].map(i => parseInt(hex.slice(i, i + 8), 16) | 0).join(',')}]`; };
 const MOBS = {
-	villager: () => '', iron_golem: () => '', wolf: owner => `,Owner:${owner},Sitting:1b`, cat: owner => `,Owner:${owner},Sitting:1b`,
-	zombified_piglin: () => '', husk: () => '',
+	villager: () => '', iron_golem: () => '', wolf: owner => `,Owner:${owner},Sitting:1b`, horse: owner => `,Owner:${owner},Tame:1b`,
+	zombified_piglin: () => '', cow: () => '',
 };
+/** These do not fit the hole, or stand below the line of sight in it. */
+const IN_ROOM = new Set(['iron_golem', 'wolf', 'horse']);
 const rows = [];
 let s = null;
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { void (s?.stop() ?? Promise.resolve()).finally(() => process.exit(130)); });
 const note = async (row) => { rows.push(row); await appendFile(path.join(out, 'runs.jsonl'), `${JSON.stringify(row)}\n`); console.log(`${row.name} ${row.pass ? 'PASS' : row.error ? 'ERROR' : 'FAIL'} ${JSON.stringify(row)}`); };
 
 try {
-	s = await boot(out, { jar: path.resolve(jarArg), template, port, world: null, seed: '7', spawnMonsters: false, goalTicks: 2_000_000 });
+	s = await boot(out, { jar: path.resolve(jarArg), template, port, world: null, seed: '7', spawnMonsters: false, goalTicks: 2_000_000, tickRate: unshownTickRate('its waits run on the wall clock') });
 	const digger = await join(s, 'Digger'), mate = await join(s, 'Mate');
 	const uuid = async (name) => { const n = String(await s.command(`data get entity ${name} UUID`)).match(/\[I;\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)\]/).slice(1).map(Number); const h = n.map(v => (v >>> 0).toString(16).padStart(8, '0')).join(''); return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-'); };
 	const owner = ints(await uuid('Digger')), ids = { Digger: await uuid('Digger'), Mate: await uuid('Mate') };
@@ -52,7 +54,7 @@ try {
 			const row = { name: `${round}/walk/${kind}`, kind, round, on };
 			try {
 				await reset();
-				const room = kind === 'iron_golem', x = room ? 2.2 : 0.5;
+				const room = IN_ROOM.has(kind), x = room ? 2.2 : 0.5;
 				await s.command(`fill -3 ${Y} -3 6 ${Y + 4} 3 minecraft:stone`);
 				await s.command(room ? `fill 0 ${Y} -1 2 ${Y + 2} 1 minecraft:air` : `fill 0 ${Y} 0 0 ${Y + 1} 0 minecraft:air`);
 				await s.command(`tp Digger 0.5 ${Y} 0.5 -90 0`);
@@ -67,7 +69,7 @@ try {
 				row.end = await dig.done;
 				row.diggerLost = Math.round((own - await digger.health()) * 10) / 10;
 				row.out = (await digger.pos())?.[0] > 6;
-				row.pass = kind === 'husk' ? row.lost > 0 : row.lost === 0 && row.diggerLost === 0;
+				row.pass = kind === 'cow' ? row.lost > 0 : row.lost === 0 && row.diggerLost === 0;
 				if (!row.pass) row.failReason = `${kind} lost ${row.lost} health, the digger ${row.diggerLost}`;
 			} catch (error) { row.error = String(error?.message ?? error).slice(0, 200); }
 			await note(row);
@@ -76,14 +78,21 @@ try {
 			const row = { name: `${round}/blows/${blows}`, kind: `${blows} blow${blows > 1 ? 's' : ''}`, round, on };
 			try {
 				await reset();
+				// A wall behind each: a blow would throw them out of the other's reach.
+				for (const x of [-1, 3]) await s.command(`fill ${x} ${Y} -1 ${x} ${Y + 2} 1 minecraft:stone`);
 				await s.command(`tp Mate 2.5 ${Y} 0.5 90 0`);
 				await sleep(1_500);
-				const own = await digger.health(), theirs = await mate.health();
+				const own = await digger.health(), theirs = await mate.health(), low = { own, theirs };
+				// A fed body heals within seconds: the lowest reading counts, not the last.
+				let reading = true;
+				const watch = (async () => { while (reading) { low.own = Math.min(low.own, await digger.health()); low.theirs = Math.min(low.theirs, await mate.health()); await sleep(100); } })();
 				row.ends = [];
 				for (let i = 0; i < blows; i++) { if (i) await sleep(900); row.ends.push((await digger.start('attack', { targetId: ids.Mate, timeoutMs: 3_000 }, 3_000).done).code); }
 				await sleep(5_000);
-				row.lost = Math.round((theirs - await mate.health()) * 10) / 10;
-				row.diggerLost = Math.round((own - await digger.health()) * 10) / 10;
+				reading = false;
+				await watch;
+				row.lost = Math.round((theirs - low.theirs) * 10) / 10;
+				row.diggerLost = Math.round((own - low.own) * 10) / 10;
 				row.pass = row.lost > 0 && (blows === 1 ? row.diggerLost === 0 : row.diggerLost > 0);
 				if (!row.pass) row.failReason = `struck ${blows}x for ${row.lost}, struck back for ${row.diggerLost}`;
 			} catch (error) { row.error = String(error?.message ?? error).slice(0, 200); }
