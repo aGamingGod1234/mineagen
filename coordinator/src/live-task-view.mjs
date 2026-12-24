@@ -1,5 +1,6 @@
 import { codePointLength } from './text-length.mjs';
 import { getSwitch } from './switches.mjs';
+import { MAX_HAULS, haulCount, haulTotal, restoreHauls } from './haul-facts.mjs';
 import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -25,6 +26,8 @@ import { routeIronShort } from './kit-habit.mjs';
 import { deathSiteSight, dropLoss, recoveryRoute } from './respawn-recovery.mjs';
 import { lightLine, upLine, toolsLine, picksLine, sleepLine, spawnLine, castingLine, frameLine } from './wake-body-facts.mjs';
 import { noteAttempt, noteIntent, progressFacts, resetProgress, takeProgressWake, trackProgress } from './step-progress.mjs';
+// Pearls and the eyes made of them, as the haul chests hold them.
+const HAUL_PEARLS = ['minecraft:ender_pearl', 'minecraft:ender_eye'];
 
 // The material a tool or armour tier is made of, as a need-sources resource name.
 const TIER_RESOURCE = Object.freeze({ stone: 'cobblestone', iron: 'iron', golden: 'gold', diamond: 'diamond' });
@@ -184,7 +187,7 @@ export class LiveTaskViews {
     const previousKnown = state.known; state.known = restoreKnown(saved.known, state.plan);
     for (const key of ['visitedDimensions', 'advancements', 'kills']) state.known[key] = [...new Set([...state.known[key], ...previousKnown[key]])];
     for (const row of previousKnown.structuresSeen) if (!state.known.structuresSeen.some(v => JSON.stringify(v) === JSON.stringify(row))) state.known.structuresSeen.push(row);
-    for (const key of ['lavaPools', 'frames']) if (!state.known[key].length) state.known[key] = previousKnown[key] ?? [];
+    for (const key of ['lavaPools', 'frames', 'hauls']) if (!state.known[key].length) state.known[key] = previousKnown[key] ?? [];
     state.known.crystals ??= previousKnown.crystals ?? null;
    }
    prunePlacements(state.known, state.plan);
@@ -782,6 +785,20 @@ export class LiveTaskViews {
   const diedSincePortal = Number.isSafeInteger(state.portalDeaths) && state.deaths > state.portalDeaths;
   return routeLine({ environment: this.#environment, observation: state.observation, approach: approachingFortress(state), fortress: state.fortress, known: state.known, memory: this.#memory(record, state, ROUTE_SOURCE_BLOCKS), foodHandedBack, woodHandedBack, kitHandedBack, diedSincePortal, evaluate: evaluatePlanCheck, instincts: this.#instincts });
  }
+ /** The haul chests (haul-chest.mjs), the world and the life they are read in; null for a goal without eyes to gather. */
+ haulView(record) {
+  if (!beatsTheGame(record.currentGoalSpec)) return null;
+  const state = this.#state(record);
+  return { hauls: state.known.hauls ?? [], worldId: state.worldId ?? null, deaths: state.deaths ?? 0 };
+ }
+ /** A haul chest placed, read or gone. An empty one makes room before one that still holds something. */
+ noteHaul(record, row, gone = false) {
+  const state = this.#state(record), rest = (state.known.hauls ?? []).filter(v => v.dimension !== row.dimension || v.x !== row.x || v.y !== row.y || v.z !== row.z);
+  const rows = gone ? rest : [...rest, row];
+  while (rows.length > MAX_HAULS) rows.splice(Math.max(0, rows.findIndex(v => haulTotal(v) === 0)), 1);
+  state.known.hauls = restoreHauls(rows, v => typeof v === 'string');
+  this.#save(state);
+ }
  /**
   * The surface stock the route still asks for at a lit Overworld portal (stock.portalGate), with the lit portals the
   * walk is checked against; null when the route names anything else. The runtime turns a walk into the portal into
@@ -864,7 +881,7 @@ export class LiveTaskViews {
   const kitAccess = kitStep ? openNether() : null;
   if (kitAccess) return kitAccess;
   const ids = step && step.status !== 'complete' ? stepNeeds(step, state).filter(Boolean).map(need => need.id) : [];
-  const pearls = { observation: deadSample(state.observation) ? null : state.observation, pearls: pearlTarget(step?.check) };
+  const pearls = { observation: deadSample(state.observation) ? null : state.observation, pearls: pearlTarget(step?.check) - haulCount(state.known, HAUL_PEARLS) };
   // Obsidian a step asks to carry or craft with needs its sources: only Nether access (above) goes into the remembered frame.
   if (ids.length) return needOptions({ ids, chainKey: requirementChain(step, state, { counted: true })?.key ?? null, position, known, placed, items, frames, ...pearls });
   const access = nether(step) ?? (stage ? openNether() : null);
@@ -958,7 +975,7 @@ export class LiveTaskViews {
   // is in view now (an enderman, or calm piglins with gold held).
   const order = pearls !== null && pearlSourceInView(state.observation) ? [drops, pearls, needs, spawn, route, search] : [drops, needs, spawn, pearls, route, search];
   const options = order.filter(part => part !== null).join(' | ') || null;
-  const hunt = localSearch || deadSample(state.observation) ? null : pearlHuntLine({ observation: state.observation, position: memory.position, open: open || (state.plan ? '' : record.currentGoal ?? '') });
+  const hunt = localSearch || deadSample(state.observation) ? null : pearlHuntLine({ observation: state.observation, position: memory.position, open: open || (state.plan ? '' : record.currentGoal ?? ''), stored: haulCount(state.known, HAUL_PEARLS) });
   let mining = miningYield(state, Number.isFinite(state.observation?.observedAtEpochMs) ? state.observation.observedAtEpochMs : this.#now());
   const picks = mining === null ? null : picksLine(observation);
   if (picks !== null) mining += `; picks now: ${picks}`;
@@ -981,7 +998,7 @@ export class LiveTaskViews {
   const tick = ((Number(o.world?.dayTime) % 24000) + 24000) % 24000;
   const overworld = o.world?.dimension === 'minecraft:overworld' && (tick >= 13000 && tick < 23000 || (o.entities ?? []).some(e => e?.type === 'minecraft:enderman'));
   if (o.world?.dimension !== 'minecraft:the_nether' && !overworld) return null;
-  return pearlOptions({ observation: o, position: memory.position, known: memory.known, items: o.inventory.items, needed: pearlTarget(open) });
+  return pearlOptions({ observation: o, position: memory.position, known: memory.known, items: o.inventory.items, needed: pearlTarget(open) - haulCount(state.known, HAUL_PEARLS) });
  }
  /** The model's authored intent for other references (how-to, orientation) to point at; never a replacement for it. */
  intent(record) {

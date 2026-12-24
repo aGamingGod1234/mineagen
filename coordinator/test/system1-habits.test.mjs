@@ -27,6 +27,7 @@ function harness({ observation = sample(), descentStock = null, actionResult = {
 		executeAction: async (request, _record, tool) => { actions.push(tool); return actionResult; },
 		withBlockingToolRun: (_record, operation) => operation({ interruptedBy: null }),
 		searchBody: () => ({}),
+		chestBody: () => ({}),
 		knownSources: () => null,
 		trace: (event, fields) => traces.push({ event, ...fields }),
 	};

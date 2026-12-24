@@ -691,12 +691,13 @@ export const HUNT_RANGE = 16;
 const HUNT_CLIMB = 3;
 
 /** The nearest enderman in view within HUNT_RANGE and HUNT_CLIMB blocks of the player's height (no path check), while pearls are still an open need. */
-export function pearlHuntLine({ observation = null, position = null, open = '' } = {}) {
+/** stored: pearls and eyes lying in the haul chests (haul-facts.mjs), counted as got. */
+export function pearlHuntLine({ observation = null, position = null, open = '', stored = 0 } = {}) {
 	if (position === null || !/\bender_(pearl|eye)\b|\b(ender )?pearls?\b|\beyes? of ender\b/i.test(open ?? '')) return null;
 	const items = observation?.inventory?.items;
 	if (!Array.isArray(items) || observation.continuity?.rememberedSections?.includes('inventory')) return null;
 	const needed = pearlTarget(open);
-	const held = items.reduce((sum, item) => sum + (/^minecraft:ender_(pearl|eye)$/.test(item?.itemId ?? '') && item.count > 0 ? item.count : 0), 0);
+	const held = items.reduce((sum, item) => sum + (/^minecraft:ender_(pearl|eye)$/.test(item?.itemId ?? '') && item.count > 0 ? item.count : 0), stored);
 	if (held >= needed) return null;
 	const near = (observation.entities ?? []).filter((row) => row?.type === 'minecraft:enderman' && row.alive !== false && Number.isFinite(row.distance)
 		&& row.distance <= HUNT_RANGE && Number.isFinite(row.y ?? row.position?.y)).sort((a, b) => a.distance - b.distance);

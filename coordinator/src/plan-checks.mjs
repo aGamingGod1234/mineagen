@@ -2,6 +2,7 @@ import { codePointLength } from './text-length.mjs';
 export { blockContradictionEvidence, observedBlocks } from './seen-resource-facts.mjs';
 import { deadSample } from './fact-provenance.mjs';
 import { currentLandmark, forgetBrokenSpawners, rememberSpawner, visibleCages } from './spawner-evidence.mjs';
+import { haulCount, restoreHauls } from './haul-facts.mjs';
 import { getSwitch } from './switches.mjs';
 import { boundPlacements, functionalPlacement, placementsForItems, relevantPlacement } from './plan-placement-memory.mjs';
 
@@ -61,7 +62,7 @@ export function parsePlanCheck(check) {
  return { any: operators[0] === '|', terms: parsed };
 }
 
-export function emptyKnown() { return { visitedDimensions: [], advancements: [], structuresSeen: [], kills: [], placements: [], lavaPools: [], frames: [], crystals: null, spawn: null }; }
+export function emptyKnown() { return { visitedDimensions: [], advancements: [], structuresSeen: [], kills: [], placements: [], lavaPools: [], frames: [], hauls: [], crystals: null, spawn: null }; }
 export function restoreKnown(value, plan = null) {
  const known = emptyKnown(), id = v => typeof v === 'string' && new RegExp(`^${ID}$`).test(v);
  for (const key of ['visitedDimensions', 'advancements', 'kills']) known[key] = [...new Set((Array.isArray(value?.[key]) ? value[key] : []).filter(id))];
@@ -86,6 +87,7 @@ export function restoreKnown(value, plan = null) {
    if (cells.length > needed || !cells.every(c => typeof c === 'string' && CELL_KEY.test(c) && frame.has(c)) || new Set(cells).size !== cells.length) return row;
    return { ...row, obsidian: cells.length, interior: [interior[0], interior[1]], cells: [...cells] };
   });
+ known.hauls = restoreHauls(value?.hauls, id);
  const c = value?.crystals;
  known.crystals = c && [c.standing, c.caged, c.broken].every(n => Number.isSafeInteger(n) && n >= 0) ? { standing: c.standing, caged: c.caged, broken: c.broken } : null;
  known.spawn = restoreSpawn(value?.spawn);
@@ -405,7 +407,7 @@ export function evaluatePlanCheck(check, observation, known) {
     const placements = placedItems(known, term.ids, o);
     const held = term.ids[0].startsWith('#') ? tagCount(o, term.ids[0]) : count(items.filter(v => term.ids.includes(v.itemId)));
     const stale = !dead && (o.continuity?.rememberedSections?.includes('inventory') || placementsForItems(known, term.ids).some(v => !Number.isFinite(o.observedAtEpochMs) || o.observedAtEpochMs < v.placedAt));
-    const available = (ready && !stale ? held : 0) + placements.length;
+    const available = (ready && !stale ? held : 0) + placements.length + haulCount(known, term.ids);
     ok = available >= term.count ? true : ready && !stale && held !== null ? false : null;
     reason = `${term.ids.map(short).join('|')} ${ready && !stale && held !== null ? available : placements.length || '?'}/${term.count}`;
     return { ...term, ok, reason, placements: placements.slice(0, term.count), ...(ready && !stale && held !== null ? { metric: available, better: 'higher' } : {}) };

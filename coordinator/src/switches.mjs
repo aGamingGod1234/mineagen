@@ -211,6 +211,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'Once the bag can build a portal (flint and steel, two buckets, a pickaxe) the next step is the portal: food, wood, iron and armour only as quick steps where the body stands, and build nether_portal finds its own lava. In 29 recorded games the bag was ready a median 12 minutes after flint and steel, and the next step named the portal in 42 of the about 630 minutes it stayed ready.',
 		readers: ['coordinator/src/portal-bag.mjs bagReadyStep, portalErrand, errandOrder, skipsIronTrip (per call)', 'coordinator/src/portal-bag.mjs bagReadyInstructions (per workspace)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'One AI decision at each of the 62 recorded ready-bag moments, then staged plays from saved moments, both ways: default on when the portal is lit within 30 minutes clearly more often and no more bots die within 15 minutes of entering the Nether; else delete.' } }),
+	// coordinator/src/haul-facts.mjs haulChestOn(environment): per order, per route line and per plan check.
+	entry({ name: 'plan.haulChest', env: 'MINEAGEN_PLAN_HAUL_CHEST', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'In the Nether, before each hunt for pearls the body puts blaze rods, powder, pearls and eyes in a chest, hunts for four pearls at a time and takes everything out once bag and chest hold the set. Recorded hunts gave 63 pearls and 16 deaths in 421 minutes, and each death lost the rods with the pearls.',
+		readers: ['coordinator/src/system1/habits.mjs #haulFirst (per order)', 'coordinator/src/haul-chest.mjs haulStep (per order)', 'coordinator/src/haul-facts.mjs haulStored (routeLine, per call) and haulCount (plan checks and pearl lines, per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Staged pearl hunts from saved moments with rods in the bag, both ways: default on when clearly more rods and pearls are still owned at the end (bag and chest) and no more bots die per hunt; else delete.' } }),
 	// coordinator/src/skill-fits.mjs doorOn(environment): per call (routeLine, the PORTAL_LIT hint).
 	// coordinator/src/system1/habits.mjs #netherKitGate, #portalStockGate: per call.
 	// coordinator/src/minecraft-agent-workspace.mjs and goal-spec-translator.mjs: per workspace and per goal.
@@ -348,7 +353,7 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'fight.blazeSurvival', env: 'MINEAGEN_BLAZE_SURVIVAL', property: 'mineagen.fight.blazeSurvival', side: 'both', default: true,
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Blaze fights use cover before a low-health hand-back and step away from the spawner after securing the rod quota.',
-		readers: ['ServerFightUntilController.java BLAZE_SURVIVAL (class load)', 'ServerSpawnerHoldController.java tick (per tick)', 'coordinator/src/skill-fits.mjs routeLine (per call)'] }),
+		readers: ['ServerFightUntilController.java BLAZE_SURVIVAL (class load)', 'ServerSpawnerHoldController.java tick (per tick)', 'coordinator/src/eye-plan.mjs eyeTarget (per call)'] }),
 	// WarpedForestHunt.java enabled: static (tests reassign it), class load.
 	entry({ name: 'fight.forestHunt', property: 'mineagen.fight.forestHunt', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
 		reason: 'Forest-walking pearl hunt: ended 22 of 40 forest hunts with a pearl against 13, but died in 9 against 4 (#78).',

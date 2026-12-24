@@ -32,14 +32,13 @@ import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
 import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget, gatherSide, refusedGatherFloor } from './gather-targets.mjs';
 import { SkillJobs, mobSteer } from './skill-jobs.mjs';
 export { gatherStepTimeout } from './gather-targets.mjs';
-// Slots per menu page obtain's loot step asks for: one chest row.
-const MENU_PAGE = 9;
 import { resolveObtainItem } from './obtain-plan.mjs';
 import { IRON_KIT_ITEMS, KIT_CRAFT_TIMEOUT_MS, keepKit, netherKitEnabled, tripOverruleEnabled } from './kit-habit.mjs';
 import { runInventoryRepair } from './inventory-repair.mjs';
 import { portalNextStage } from './skill-fits.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
 import { ReflexBook, STANCE_SETTINGS } from './reflexes.mjs';
+import { blocksNear, openMenu } from './inspect-pages.mjs';
 import { LeftPools, portalErrand, runErrand, skipsIronTrip } from './portal-bag.mjs';
 import { hostileIsDanger, searchFor } from './find-search.mjs';
 import { groundOfView, mergeSurveys, sweepKey, sweepSightings, sweepView, wrapDegrees } from './camera-sweep.mjs';
@@ -263,6 +262,8 @@ export class NativeToolRuntime {
 		portalStock = null,
 		// The surface food stock still asked for before going down (live-task-view.mjs descentStock): {item, count, line, y, worldId, deaths}.
 		descentStock = null,
+		// The haul chests in plan memory (live-task-view.mjs haulView, noteHaul): { view(record), note(record, row, gone) }.
+		haulMemory = null,
 		memoryObservation = null,
 		onRuntimeEvent = () => {},
 		onWorkStarted = () => () => {},
@@ -324,7 +325,7 @@ export class NativeToolRuntime {
 		this.#knownStations = knownStations;
 		if (planNeeds !== null && typeof planNeeds !== 'function') throw new TypeError('planNeeds must be a function');
 		this.#planNeeds = planNeeds;
-		this.#habits = new Habits({ environment, portalStock, descentStock, body: {
+		this.#habits = new Habits({ environment, portalStock, descentStock, haulMemory, body: {
 			latest: (agentId) => this.#observations.get(agentId),
 			acting: (agentId) => this.#actions.has(agentId),
 			blocking: (agentId) => this.#blockingToolRuns.has(agentId),
@@ -337,6 +338,7 @@ export class NativeToolRuntime {
 			executeAction: (...args) => this.#executeAction(...args),
 			withBlockingToolRun: (record, operation) => this.#withBlockingToolRun(record, operation),
 			searchBody: (...args) => this.#searchBody(...args),
+			chestBody: (...args) => this.#chestBody(...args),
 			knownSources: (agentId, observation, pattern) => this.#occupancy.knownSources?.(agentId, observation, pattern),
 			trace: (event, fields) => this.#trace(event, fields),
 		} });
@@ -903,7 +905,9 @@ export class NativeToolRuntime {
 			const gated = typeof gate?.then === 'function' ? await gate : gate;
 			if (gated?.result !== undefined) return gated.result;
 			const before = this.#habits.beforeOrder('order', request, record);
-			const { turned, eyeThrow } = typeof before?.then === 'function' ? await before : before;
+			const { turned, eyeThrow, haul, request: ordered } = typeof before?.then === 'function' ? await before : before;
+			// The haul chest cuts a pearl hunt to a few pearls.
+			if (turned === null) request = ordered;
 			// A habit's own obtain stays a blocking call: the habit reads its result.
 			if (turned !== null) request = { ...turned.request, habitTurned: true };
 			let result = turned?.result ?? await this.#executeTool(request, record, lifecycleGeneration);
@@ -911,6 +915,7 @@ export class NativeToolRuntime {
 			turned?.onResult?.(result);
 			if (eyeThrow !== null) result = await this.#habits.afterOrder(request, record, result, eyeThrow);
 			if (turned !== null && result !== null && typeof result === 'object' && !Array.isArray(result)) result = { ...result, stockedFirst: turned.note };
+			if (haul !== undefined && result !== null && typeof result === 'object' && !Array.isArray(result)) result = { ...result, haulChest: haul };
 			if (idleSince !== undefined && result !== null && typeof result === 'object' && !Array.isArray(result)) result = { ...result, stoodStillMs: Math.max(0, arrivedAt - idleSince) };
 			// Not shown to the model, and set last so no copy drops it: the food hand-back reads the obtain that ran, not the walk.
 			if (turned !== null && result !== null && typeof result === 'object' && !Array.isArray(result)) Object.defineProperty(result, 'stockedTool', { value: turned.request.tool, enumerable: false });
@@ -2205,38 +2210,8 @@ export class NativeToolRuntime {
 				finally { blockingRun.searching = false; }
 			},
 			// Every visible block in the 13x7x13 cube round the body (a sample lists at most 8 of a kind): where a station fits.
-			blocksNear: async () => {
-				const rows = [];
-				try {
-					for (let offset = 0; offset < 160; offset += 32) {
-						const page = await this.#inspect({ kind: 'inspect', section: 'blocks', offset, limit: 32 }, record, { withSearch: false });
-						const entries = Array.isArray(page?.entries) ? page.entries : page?.entries?.$rows ? page.entries.$rows.rows.map((row) => Object.fromEntries(page.entries.$rows.columns.map((column, index) => [column, row[index]]))) : [];
-						rows.push(...entries);
-						if (page?.coverage?.hasMore !== true) break;
-					}
-				} catch { /* the sample's own rows still serve */ }
-				return rows;
-			},
-			// The open menu (a chest obtain opened to loot): its identity and slots, one page.
-			// The open menu's identity and the container's own slots (all before the player's 36), page by page.
-			menu: async () => {
-				const rows = (page) => Array.isArray(page?.entries) ? page.entries : page?.entries?.$rows ? page.entries.$rows.rows.map((row) => Object.fromEntries(page.entries.$rows.columns.map((column, index) => [column, row[index]]))) : [];
-				const first = await this.#inspect({ kind: 'inspect', section: 'menu', offset: 0, limit: MENU_PAGE }, record, { withSearch: false });
-				const size = first?.menu?.slotCount;
-				const container = Number.isSafeInteger(size) ? Math.max(0, size - 36) : 0;
-				const entries = rows(first);
-				// The server also caps a page's bytes: follow its nextOffset, never a fixed stride, so no slot is skipped.
-				let offset = Number.isSafeInteger(first?.coverage?.nextOffset) ? first.coverage.nextOffset : entries.length;
-				for (let pages = 0; offset < container && pages < 12; pages++) {
-					const page = await this.#inspect({ kind: 'inspect', section: 'menu', offset, limit: Math.min(MENU_PAGE, container - offset) }, record, { withSearch: false });
-					if (page?.menu?.stateId !== first?.menu?.stateId) break;
-					const more = rows(page);
-					if (more.length === 0) break;
-					entries.push(...more);
-					offset = Number.isSafeInteger(page?.coverage?.nextOffset) ? page.coverage.nextOffset : offset + more.length;
-				}
-				return { ...first, entries };
-			},
+			blocksNear: () => blocksNear(this.#pages(record)),
+			menu: () => openMenu(this.#pages(record)),
 			stopped: () => !current(), ownStop: blockingRun.ownStop,
 			interrupted,
 			// The fork that stopped this run ({reasonCode, message}), or null for danger: obtain ends with its code.
@@ -2535,6 +2510,21 @@ export class NativeToolRuntime {
 				interrupted: () => blockingRun.interruptedBy !== null, pools, extendLease: ms => request.extendLease?.(ms) });
 		}
 		finally { blockingRun.searching = false; }
+	}
+
+	#pages(record) { return page => this.#inspect({ kind: 'inspect', ...page }, record, { withSearch: false }); }
+
+	/** The search body with a chest's needs: the blocks round the body, the open menu, and a close that goes out after a danger too. */
+	#chestBody(request, record, executionEpoch, blockingRun, label) {
+		const body = this.#searchBody(request, record, executionEpoch, blockingRun, label), move = body.act;
+		return Object.assign(body, {
+			// A danger seen between two moves ends the visit, as it ends an obtain.
+			act: async (actionType, args) => blockingRun.interruptedBy !== null ? { state: 'INTERRUPTED', reasonCode: 'DANGER' } : move(actionType, args),
+			closeMenu: args => move('menu_close', args),
+			menu: options => openMenu(this.#pages(record), options),
+			blocksNear: () => blocksNear(this.#pages(record)),
+			interrupted: () => blockingRun.interruptedBy !== null,
+		});
 	}
 
 	/** The body a search drives: fresh samples, a look around, single body actions with a sighting watch, and memory. */

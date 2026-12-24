@@ -4,7 +4,8 @@ import { PORTAL_KIT, bagReadyOn, bagReadyStep } from './portal-bag.mjs';
 import { MEAL_POINTS, anyMeatOn, foodForTrip } from './meal-rule.mjs';
 import { approachAdvice, fortressDanger } from './fortress-focus.mjs';
 import { blazeCages } from './spawner-evidence.mjs';
-import { EYE_PLAN } from './eye-plan.mjs';
+import { EYE_PLAN, eyeTarget } from './eye-plan.mjs';
+import { NETHER, NOTHING, fullestNear, haulHeld, haulShort, haulStored, haulText, haulTotal } from './haul-facts.mjs';
 import { getSwitch } from './switches.mjs';
 import { endKit } from './end-readiness.mjs';
 import { foodAdviceNeeded, portalBedSource } from './survival-advice.mjs';
@@ -492,14 +493,16 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 	const rodsNeeded = Math.ceil(powderNeeded / 2) + (eyesHeld + filled + count(/^minecraft:blaze_powder$/) === 0 && eyesNeeded > 0 ? 1 : 0);
 	const rods = count(/^minecraft:blaze_rod$/), pearls = count(/^minecraft:ender_pearl$/);
 	const rodsMissing = Math.max(0, rodsNeeded - rods), pearlsMissing = Math.max(0, eyesNeeded - pearls);
-	const eyeFacts = `rods ${rods}/${rodsNeeded}, pearls ${pearls}/${eyesNeeded}, eyes ${eyesHeld} held + ${filled} set of ${EYES}`;
+	const stored = haulStored(known, NETHER, environment), inNether = dimension === NETHER ? stored : NOTHING;
+	const eyeFacts = `rods ${rods}/${rodsNeeded}, pearls ${pearls}/${eyesNeeded}, eyes ${eyesHeld} held + ${filled} set of ${EYES}${haulTotal(stored) > 0 ? `; a chest in the Nether holds ${haulText(stored)}` : ''}`;
 	// The Nether gathers to the eye plan (eye-plan.mjs): throws and lost drops cost eyes before the frame.
 	// Eyes already made to fill the frame are enough: the margin is for raw rods and pearls, never a trip back.
-	const eyeTarget = getSwitch('fight.blazeSurvival', environment).value ? 14 : EYE_PLAN;
-	const eyesPlanned = portalOpen || eyesHeld + filled >= EYES ? 0 : Math.max(0, eyeTarget - eyesHeld - filled);
-	const rodsPlanned = Math.ceil(Math.max(0, eyesPlanned - count(/^minecraft:blaze_powder$/)) / 2);
-	const rodsShort = Math.max(0, rodsPlanned - rods), pearlsShort = Math.max(0, eyesPlanned - pearls);
-	const planFacts = `rods ${rods}/${rodsPlanned}, pearls ${pearls}/${eyesPlanned}, eyes ${eyesHeld} held + ${filled} set; plan ${eyeTarget} eyes, ${EYES} fill the frame`;
+	// plan.haulChest: in the Nether what its chests hold counts as got; the asks below are for the rest.
+	const eyeAim = eyeTarget(environment);
+	const eyesPlanned = portalOpen || eyesHeld + filled + inNether.eyes >= EYES ? 0 : Math.max(0, eyeAim - eyesHeld - filled - inNether.eyes);
+	const rodsPlanned = Math.ceil(Math.max(0, eyesPlanned - count(/^minecraft:blaze_powder$/) - inNether.powder) / 2);
+	const rodsShort = Math.max(0, rodsPlanned - rods - inNether.rods), pearlsShort = Math.max(0, eyesPlanned - pearls - inNether.pearls);
+	let planFacts = `rods ${rods}/${rodsPlanned}, pearls ${pearls}/${eyesPlanned}, eyes ${eyesHeld} held + ${filled} set; plan ${eyeAim} eyes, ${EYES} fill the frame`;
 	const facts = { count, foodNeeded: foodAdviceNeeded(o), foodHandedBack: foodHandedBack === true, food: count(EDIBLE), cookedMeat: count(COOKED_MEAT), rawMeat: count(RAW_FOOD), nearbyMeat: nearbyMeat(o), blocks: count(MOULD), wood: count(/^minecraft:([a-z_]+_(log|planks|stem))$/), iron: count(/^minecraft:(iron_ingot|raw_iron)$/),
 		buckets: count(/^minecraft:(bucket|water_bucket|lava_bucket)$/), pools: (known.lavaPools ?? []).filter(p => p?.dimension === dimension).length,
 		below: belowGround(o), woodHandedBack: woodHandedBack === true, logs: count(/^minecraft:[a-z_]+_log$/), ingots: count(/^minecraft:iron_ingot$/),
@@ -607,25 +610,33 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 			return line('fight the dragon from open ground near the exit fountain', 'no remembered standing crystals; if it heals, look for others');
 		return line('kill the ender_dragon: break the end crystals first', 'in the End');
 	}
-	if (dimension === 'minecraft:the_nether') {
+	if (dimension === NETHER) {
+		// A bag that holds the whole set goes home past whatever a chest still holds.
+		const bagShort = haulShort(haulHeld(o), NOTHING, eyeAim);
+		const chest = haulTotal(inNether) > 0 && bagShort.rods + bagShort.pearls > 0 ? fullestNear(known.hauls, o) : null;
+		if (chest !== null) {
+			planFacts = `in bag and chest: rods ${rods + inNether.rods}/${rodsPlanned}, pearls ${pearls + inNether.pearls}/${eyesPlanned}; chest at ${chest.x},${chest.y},${chest.z}`;
+			// The body empties the chest itself before the next order given beside it (haul-chest.mjs).
+			if (rodsShort === 0 && pearlsShort === 0) return line(`travel_to the haul chest at ${chest.x},${chest.y},${chest.z}, then order the way home: the body takes everything out first`, planFacts);
+		}
 		// A recently seen fortress is a local opportunity even while its spawner is still hidden.
 		if (rodsShort > 0 && approach) return line(approachAdvice(approach, o), planFacts);
 		// Away from a fortress, a warped forest can make pearls the next local opportunity.
 		// Only when fit to fight (forestFit).
 		if (rodsShort > 0 && blazeSpawnerDistance(o, [...(memory?.known?.sightings ?? []), ...(known.structuresSeen ?? [])], fortress) !== null) {
 			if (fortressDanger(o, true)) return line('take cover, retreat or heal first. Return to the blaze spawner once safe', planFacts);
-			return line(`hold the spawner with fight_until for ${rodsPlanned} blaze_rods before switching to pearls`, planFacts);
+			return line(`hold the spawner with fight_until for ${rodsPlanned - inNether.rods} blaze_rods before switching to pearls`, planFacts);
 		}
 		if (pearlsShort > 0 && o.world?.biome === 'minecraft:warped_forest' && o.world?.reducedDebugInfo !== true && getSwitch('route.forestPearls').value && forestFit(o, items, count))
-			return line(`hunt here first: fight_until minecraft:enderman untilItem minecraft:ender_pearl untilCount ${eyesPlanned}; call it again after a hand-back${rodsShort > 0 ? `; then find a fortress for ${rodsPlanned} blaze_rods` : ''}`, planFacts);
+			return line(`hunt here first: fight_until minecraft:enderman untilItem minecraft:ender_pearl untilCount ${eyesPlanned - inNether.pearls}; call it again after a hand-back${rodsShort > 0 ? `; then find a fortress for ${rodsPlanned - inNether.rods} blaze_rods` : ''}`, planFacts);
 		if (rodsShort > 0) {
-			const fortress = `find a fortress and fight_until ${rodsPlanned} blaze_rods`;
+			const fortress = `find a fortress and fight_until ${rodsPlanned - inNether.rods} blaze_rods`;
 			if (items.some(i => WORN.has(i.slot) && GOLD_ARMOUR.test(i.itemId))) return line(fortress, planFacts);
 			const gold = items.find(i => GOLD_ARMOUR.test(i.itemId));
 			const prep = gold ? `consider equip_item ${gold.itemId.slice(10)} before searching` : 'consider gold armour if safely nearby; skip a gold hunt';
 			return line(`${prep}; ${fortress}`, `no gold worn; ${planFacts}`);
 		}
-		if (pearlsShort > 0) return line(`get ${eyesPlanned} ender_pearls: warped-forest endermen, or barter_until with gold`, planFacts);
+		if (pearlsShort > 0) return line(`get ${eyesPlanned - inNether.pearls} ender_pearls: warped-forest endermen, or barter_until with gold`, planFacts);
 		// The remembered Nether portal, by its coordinates: after the spawner the walk home is the next leg.
 		const here = o.position ?? o.player?.position ?? {};
 		const home = knownPortal(o, memory, 'minecraft:the_nether') ?? (known?.frames ?? [])

@@ -11,6 +11,9 @@ import { crossingEnabled, leavingPortal } from '../portal-readiness.mjs';
 import { completeInventory } from '../order-evidence.mjs';
 import { crossingPlan, doorOn, foodPoints, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
 import { anyMeatOn, huntFirst } from '../meal-rule.mjs';
+import { eyeTarget } from '../eye-plan.mjs';
+import { haulChestOn } from '../haul-facts.mjs';
+import { HAUL_MS, haulNote, haulStep, runHaul, shortHunt } from '../haul-chest.mjs';
 
 /**
  * Habits: the steps System 1 adds before the model's order runs, as a player checks the kit before a portal or rests
@@ -18,7 +21,7 @@ import { anyMeatOn, huntFirst } from '../meal-rule.mjs';
  * points and maps what it returns onto the result fields the model already sees (stockedFirst, restedFirst, eyePickup).
  *
  * beforeOrder(stage, request, record):
- * - 'order': the model's call as it arrives. End bucket move, then the Nether kit check, then the portal or descent
+ * - 'order': the model's call as it arrives. End bucket move, or in the Nether the haul chest, then the Nether kit check, then the portal or descent
  *   stock turn, then the eye-throw watch. Returns { request, turned, eyeThrow } synchronously when no habit has
  *   to move the body (no extra tick: one once let a disposed lifecycle's successor slip past its fence), else a promise of it.
  * - 'after': a call whose `after` predecessor succeeded. Kit check and stock turns only.
@@ -59,8 +62,12 @@ const REST_FIRST_MS = 600_000;
 const END_BUCKET_KINDS = new Set(['gather', 'find', 'obtain', 'lookAround']);
 const INVENTORY_ACTIONS = new Set(['select_tool', 'select_item', 'equip_item', 'drop_item', 'menu_click', 'chat', 'craft', 'furnace_transaction', 'use_item']);
 const END_BUCKET_TRIES = 3;
+// plan.haulChest: chest visits in a row that got nowhere, and orders turned into making a chest, per life in a world.
+const HAUL_TRIES = 3;
+const HAUL_CHEST_TURNS = 2;
+const HAUL_CHEST_MS = 120_000;
 const TRAVEL_ACTIONS = new Set(['navigate_to', 'move_to', 'travel_to']);
-const BODY_PORTS = ['latest', 'acting', 'blocking', 'reflexFiring', 'epoch', 'observe', 'inspect', 'executeAction', 'withBlockingToolRun', 'searchBody', 'knownSources', 'trace'];
+const BODY_PORTS = ['latest', 'acting', 'blocking', 'reflexFiring', 'epoch', 'observe', 'inspect', 'executeAction', 'withBlockingToolRun', 'searchBody', 'chestBody', 'knownSources', 'trace'];
 
 function nearPortal(p, target) {
 	return [target.x, target.z].every(Number.isFinite) && Math.abs(p.x - target.x) <= 3 && Math.abs(p.z - target.z) <= 3
@@ -99,6 +106,8 @@ export class Habits {
 	#environment;
 	#portalStock;
 	#descentStock;
+	#haulMemory;
+	#haulTries = new Map();
 	#portalStockTurns = new Map();
 	#netherKitAttempts = new Map();
 	#endBucketTries = new Map();
@@ -107,12 +116,13 @@ export class Habits {
 	#nightRespawns = new Set();
 	#retreats = new Map();
 
-	constructor({ body, environment = process.env, portalStock = null, descentStock = null }) {
+	constructor({ body, environment = process.env, portalStock = null, descentStock = null, haulMemory = null }) {
 		for (const port of BODY_PORTS) if (typeof body?.[port] !== 'function') throw new TypeError(`habits body.${port} must be a function`);
 		this.#body = body;
 		this.#environment = environment;
 		this.#portalStock = typeof portalStock === 'function' ? portalStock : null;
 		this.#descentStock = typeof descentStock === 'function' ? descentStock : null;
+		this.#haulMemory = typeof haulMemory?.view === 'function' && typeof haulMemory.note === 'function' ? haulMemory : null;
 	}
 
 	beforeOrder(stage, request, record) {
@@ -123,6 +133,8 @@ export class Habits {
 		if (stage !== 'order' && stage !== 'after') throw new TypeError(`unknown habit stage ${stage}`);
 		const bucketFirst = stage === 'order' ? this.#endBucketFirst(request, record) : null;
 		if (bucketFirst !== null) return this.#orderAfterMove(stage, request, record, bucketFirst);
+		const haul = stage === 'order' ? this.#haulFirst(request, record) : null;
+		if (haul !== null) return haul;
 		const checkingKit = this.#netherKitGate(record, request);
 		if (checkingKit !== null) return checkingKit.then(netherKit => this.#settleOrder(stage, request, record, netherKit));
 		return this.#settleOrder(stage, request, record, null);
@@ -271,6 +283,59 @@ export class Habits {
 		this.#endBucketTries.set(record.agentId, { goalRevision: record.goalRevision, count: ok ? 0 : used + 1 });
 		this.#body.trace('native_end_bucket_hotbar', { agentId: record.agentId, goalRevision: record.goalRevision, sourceSlot: move.sourceSlot,
 			hotbarSlot: move.hotbarSlot, state: result?.state ?? null, reasonCode: result?.reasonCode ?? null });
+	}
+
+	/**
+	 * plan.haulChest: before a pearl hunt the body puts rods, powder, pearls and eyes in a chest and hunts for a few pearls;
+	 * once bag and chest hold the set, the next order given beside the chest takes them out first. A hunt with no chest near
+	 * or held becomes the making of one where the wood is at hand. Null synchronously when nothing is to be done.
+	 */
+	#haulFirst(request, record) {
+		if (this.#haulMemory === null || !haulChestOn(this.#environment)) return null;
+		if (this.#body.acting(record.agentId) || this.#body.blocking(record.agentId) || this.#body.reflexFiring(record.agentId)) return null;
+		const latest = this.#body.latest(record.agentId);
+		const o = latest?.goalRevision === record.goalRevision ? latest.observation : null;
+		const view = o ? this.#haulMemory.view(record) : null;
+		if (!view) return null;
+		const plan = haulStep(request.tool, o, { hauls: view.hauls, target: eyeTarget(this.#environment) }, this.#environment);
+		if (plan === null) return null;
+		const life = `${record.agentId}|${view.worldId}|${view.deaths}`;
+		const tries = this.#haulTries.get(life) ?? { failed: 0, chests: 0 };
+		this.#haulTries.set(life, tries);
+		const goOn = (tool, haul = null) => ({ request: tool === request.tool ? request : { ...request, tool }, turned: null, eyeThrow: null, ...(haul === null ? {} : { haul }) });
+		if (plan.step === 'chest') {
+			if (tries.chests >= HAUL_CHEST_TURNS) return null;
+			tries.chests += 1;
+			const obtain = normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item: 'chest', count: 1 }, why: 'a chest for the rods before the pearl hunt' });
+			this.#body.trace('native_haul_chest_turned', { agentId: record.agentId, goalRevision: record.goalRevision, turn: tries.chests });
+			try { request.extendLease?.(HAUL_CHEST_MS); } catch { /* the lease is the planner's */ }
+			return Promise.resolve({ request, eyeThrow: null, turned: { request: { ...request, tool: { ...obtain, arguments: { ...obtain.arguments, timeoutMs: HAUL_CHEST_MS } } },
+				note: 'A chest first: the rods and pearls held go into it, so a death in the hunt does not lose them. Order the hunt again when this ends.' } });
+		}
+		if (plan.step === 'store' && !plan.put) return Promise.resolve(goOn(shortHunt(request.tool, o, plan.most)));
+		if (tries.failed >= HAUL_TRIES) return null;
+		return this.#haulRun(request, record, plan, tries, goOn);
+	}
+
+	async #haulRun(request, record, plan, tries, goOn) {
+		const epoch = this.#body.epoch(record.agentId);
+		let done;
+		try {
+			try { request.extendLease?.(HAUL_MS); } catch { /* the lease is the planner's */ }
+			done = await this.#body.withBlockingToolRun(record, run => runHaul(plan, this.#body.chestBody(request, record, epoch, run, 'haul'), (row, gone) => this.#haulMemory.note(record, row, gone)));
+		} catch (error) {
+			if (this.#body.epoch(record.agentId) !== epoch) throw error;
+			done = { ok: false, row: null, moved: null, why: error?.code ?? 'error' };
+		}
+		if (this.#body.epoch(record.agentId) !== epoch) throw codedError('STALE_NATIVE_TOOL', 'Haul chest visit outlived its lifecycle');
+		tries.failed = done.ok ? 0 : tries.failed + 1;
+		const { row, moved, why } = done;
+		this.#body.trace('native_haul_chest', { agentId: record.agentId, goalRevision: record.goalRevision, step: plan.step, why, moved,
+			chest: row === null ? null : { x: row.x, y: row.y, z: row.z, rods: row.rods, powder: row.powder, pearls: row.pearls, eyes: row.eyes } });
+		const note = moved === null ? null : haulNote(plan.step, done);
+		// Untouched pearls in the bag would count towards a short hunt, so the order is cut from what the bag holds now.
+		const held = this.#body.latest(record.agentId)?.observation;
+		return goOn(plan.step === 'store' && row !== null ? shortHunt(request.tool, held, plan.most) : request.tool, note);
 	}
 
 	#netherKitGate(record, request) {

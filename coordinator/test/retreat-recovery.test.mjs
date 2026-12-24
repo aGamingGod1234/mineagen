@@ -16,7 +16,7 @@ function scene() {
 	const habits = new Habits({ body: {
 		latest: () => latest, now: () => now, instincts: id => book.stance(id) != null && book.isDefault(id, 'default-retreat'),
 		acting: noop, blocking: noop, reflexFiring: noop, epoch: noop, observe: noop, inspect: noop,
-		executeAction: noop, withBlockingToolRun: noop, searchBody: noop, knownSources: noop, trace: noop,
+		executeAction: noop, withBlockingToolRun: noop, searchBody: noop, chestBody: noop, knownSources: noop, trace: noop,
 	} });
 	function sample(ms, health, threats = [zombie], extra = {}) {
 		now = ms;
