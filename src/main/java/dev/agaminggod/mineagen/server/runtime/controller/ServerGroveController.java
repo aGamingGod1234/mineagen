@@ -69,7 +69,9 @@ public final class ServerGroveController extends ServerChoreController {
 	private Boolean top;
 	private final TrunkLadder ladder = new TrunkLadder();
 	private int climbsFailed;
-	private boolean fetched;
+	/** Cells over the foot in which the trunk can go on: the first one seen before the cut as neither log nor leaf ends it. */
+	private int trunkTop = UP;
+	private boolean fetched, steppedOff;
 	/** Leaves cut to get at one tree. */
 	private int opened;
 	private BlockPos openedFor;
@@ -253,6 +255,19 @@ public final class ServerGroveController extends ServerChoreController {
 		// Low branches: a place to stand beside the trunk is cut free of leaves first.
 		BlockPos branch = branchBeside(player, tree);
 		if (branch != null) return cutAway(player, branch, now);
+		// The last word on whose tree it is, with the trunk in view.
+		if (!ServerLookController.turnToward(player, Vec3.atCenterOf(tree))) return running();
+		if (VeinPlan.component(List.of(tree), VeinPlan.family(blockId(logs.get(tree))), at -> logs.containsKey(at) ? blockId(logs.get(at)) : null, VeinPlan.MAX_BLOCKS)
+				.stream().anyMatch(log -> built(player, log))) {
+			skip(tree, "it stands against something built");
+			return running();
+		}
+		trunkTop = 0;
+		while (trunkTop < UP) {
+			BlockState seen = known(player, tree.above(trunkTop + 1));
+			if (seen != null && !seen.is(BlockTags.LOGS) && !seen.is(BlockTags.LEAVES)) break;
+			trunkTop++;
+		}
 		base = tree;
 		stood = null;
 		kind = speciesOf(logs.get(tree));
@@ -365,6 +380,7 @@ public final class ServerGroveController extends ServerChoreController {
 		top = null;
 		climbsFailed = 0;
 		fetched = false;
+		steppedOff = false;
 		ladder.rungs.clear();
 		opened = 0;
 		backWalks = 0;
@@ -403,7 +419,9 @@ public final class ServerGroveController extends ServerChoreController {
 		boolean inPlace = player.position().subtract(under).horizontalDistance() <= 0.35D;
 		if (!up && !inPlace && backWalks < 2) {
 			backWalks++;
-			return walkTo(player, "under " + cell(cut) + " " + backWalks, under, 0.3D, now);
+			// Its own logs may still stand there, left by a pause.
+			Vec3 beside = ladder.rungs.isEmpty() ? null : beside(player, cut, 0);
+			return walkTo(player, "under " + cell(cut) + " " + backWalks, beside == null ? under : beside, beside == null ? 0.3D : 0.6D, now);
 		}
 		// Once nothing more was found from the highest stand it only goes down.
 		if (top == null && inPlace && player.onGround() && climbsFailed < 2 && ladder.rungs.size() < TrunkLadder.MOST_RUNGS
@@ -435,6 +453,13 @@ public final class ServerGroveController extends ServerChoreController {
 			BlockPos rung = ladder.rungs.getLast();
 			Vec3 aim = skipped.containsKey(rung) ? null : sight(player, rung, null);
 			if (aim != null) return ServerLookController.turnToward(player, aim) ? startBreak(player, rung, now) : running();
+			// Not from above: a low step is left and cut from beside.
+			Vec3 off = ladder.rungs.size() <= 3 && !steppedOff ? beside(player, cut, 0) : null;
+			if (off != null) {
+				steppedOff = true;
+				ladder.rungs.forEach(skipped::remove);
+				return walkTo(player, "off " + cell(cut), off, 0.6D, now);
+			}
 		}
 		boolean clear = top && ladder.rungs.isEmpty();
 		int left = hanging.size() + ladder.rungs.size();
@@ -453,7 +478,7 @@ public final class ServerGroveController extends ServerChoreController {
 
 	/** Whether the trunk's place is seen open from here up to its crown or the sky. */
 	private boolean topSeen(ServerPlayer player, BlockPos from) {
-		for (int up = 0; up <= UP; up++) {
+		for (int up = 0; from.getY() + up <= cut.getY() + trunkTop; up++) {
 			BlockState state = known(player, from.above(up));
 			if (state == null || state.is(BlockTags.LOGS)) return false;
 			if (!state.canBeReplaced()) return true;
@@ -464,15 +489,16 @@ public final class ServerGroveController extends ServerChoreController {
 	/** Seen logs that belonged to the cut trunk, lowest first; a tree beside it on its own foot is not one, nor is a beam off to the side no leaf hangs on. */
 	private List<BlockPos> hanging(ServerPlayer player) {
 		List<BlockPos> trunk = new ArrayList<>();
-		for (int up = 0; up <= UP; up++) trunk.add(cut.above(up));
+		for (int up = 0; up <= trunkTop; up++) trunk.add(cut.above(up));
 		return joined(trunk).stream().filter(log -> !ladder.rungs.contains(log)).filter(log -> {
-			if (log.getX() == cut.getX() && log.getZ() == cut.getZ()) return true;
+			if (log.getY() > cut.getY() + trunkTop + 1 || built(player, log)) return false;
+			if (log.getX() == cut.getX() && log.getZ() == cut.getZ()) return log.getY() <= cut.getY() + trunkTop;
 			BlockPos foot = log;
 			while (logs.containsKey(foot.below())) foot = foot.below();
 			BlockState soil = known(player, foot.below());
 			if (foot.getY() <= cut.getY() + 1 || soil != null && SOIL.contains(blockId(soil))) return false;
 			List<BlockPos> part = joined(List.of(log));
-			return part.stream().anyMatch(at -> at.getX() == cut.getX() && at.getZ() == cut.getZ() && !ladder.rungs.contains(at)) || leafy(part, kind);
+			return part.stream().anyMatch(at -> at.getX() == cut.getX() && at.getZ() == cut.getZ() && at.getY() <= cut.getY() + trunkTop && !ladder.rungs.contains(at)) || leafy(part, kind);
 		}).sorted(Comparator.comparingInt(BlockPos::getY)).toList();
 	}
 
@@ -635,6 +661,8 @@ public final class ServerGroveController extends ServerChoreController {
 	String facts(ServerPlayer player) {
 		List<String> rows = new ArrayList<>();
 		if (!felled.isEmpty()) rows.add("felled " + felled.size() + " tree(s) at " + felled.stream().map(ServerChoreController::cell).collect(Collectors.joining(" and ")));
+		if (cut != null || felling != null && !player.level().getBlockState(base).is(BlockTags.LOGS)) rows.add("the tree at " + cell(base) + " is cut only in part"
+				+ (ladder.rungs.isEmpty() ? "" : ", " + ladder.rungs.size() + " log(s) set to stand on still there"));
 		if (planted > 0) rows.add("planted " + planted + " sapling(s)");
 		return String.join(", ", rows);
 	}

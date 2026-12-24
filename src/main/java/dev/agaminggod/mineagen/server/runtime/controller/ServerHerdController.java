@@ -136,6 +136,10 @@ public final class ServerHerdController extends ServerChoreController {
 				}
 			}
 			if (first == null) {
+				if (free.size() >= 2 && find(player, free.getFirst()) instanceof Animal hungry && carried(player, food(hungry)) < 2) {
+					shortOf("NO_FOOD", "fewer than two of what " + name() + " eat (" + FarmPlan.BREED_FOOD.getOrDefault(type, "their food") + ")");
+					return awaitBirth(player, now);
+				}
 				TickResult led = lead(player, free, now);
 				if (led != null) return led;
 				shortOf("NO_ANIMALS", grown.isEmpty() ? "no grown " + name() + " seen within " + radius + " blocks"
@@ -151,6 +155,7 @@ public final class ServerHerdController extends ServerChoreController {
 				shortOf("NO_FOOD", "fewer than two of what " + name() + " eat (" + FarmPlan.BREED_FOOD.getOrDefault(type, "their food") + ")");
 				return awaitBirth(player, now);
 			}
+			leadTo = null;
 			target = first;
 			partner = second;
 		}
@@ -246,14 +251,17 @@ public final class ServerHerdController extends ServerChoreController {
 	private TickResult click(ServerPlayer player, Animal animal, Predicate<ItemStack> with, long now, java.util.function.BooleanSupplier took, Runnable then) {
 		UUID id = animal.getUUID();
 		Vec3 last = grown.get(id).at();
-		Vec3 aim = clearAim(player, animal);
+		boolean seen = ObservationVisibility.canSeeEntity(player, animal);
+		if (!seen && player.position().distanceTo(last) <= CLICK_FROM + 0.8D && !ServerLookController.turnToward(player, last.add(0.0D, 0.7D, 0.0D))) return running();
+		seen = ObservationVisibility.canSeeEntity(player, animal);
+		Vec3 aim = seen ? clearAim(player, animal) : null;
 		if (aim == null) {
 			// No way to it, twice: the next one.
 			if (skipped.containsKey(id)) return lost();
 			int tries = walksFor(id);
 			if (tries >= MOST_WALKS) return give(id, "could not get to it");
 			if (player.position().distanceTo(last) > CLICK_FROM + 0.8D) return walkTo(player, id, last, tries % 2 == 0 ? CLICK_FROM : CLICK_FROM + 0.8D, now);
-			if (!ObservationVisibility.canSeeEntity(player, animal)) {
+			if (!seen) {
 				// It walked off unseen: a look round finds it, else it is only an animal seen earlier.
 				if (looks.merge(id, 1, Integer::sum) > MOST_LOOKS) return lost();
 				lookRound(player);
@@ -322,8 +330,14 @@ public final class ServerHerdController extends ServerChoreController {
 	 */
 	private TickResult lead(ServerPlayer player, List<UUID> free, long now) {
 		if (leadTo != null) {
+			// From the first animal the ground to the other is in view: a fence on it ends the leading.
 			Vec3 to = leadTo;
+			if (!ServerLookController.turnToward(player, to.add(0.0D, 0.7D, 0.0D))) return running();
 			leadTo = null;
+			if (fenced(player, player.position(), to)) {
+				leads = MOST_LEADS;
+				return null;
+			}
 			leadLook = true;
 			return walkTo(player, "lead " + leads + " on", to, CLICK_FROM, now);
 		}

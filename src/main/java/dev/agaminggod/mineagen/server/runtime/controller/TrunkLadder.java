@@ -45,10 +45,14 @@ final class TrunkLadder {
 		Vec3 floor = Vec3.atBottomCenterOf(cell);
 		if (player.onGround() && player.getY() < cell.getY() + 0.5D) {
 			boolean down = ServerLookController.turnToward(player, floor);
-			keys(player, down);
+			// In the middle first: off it, the head meets the leaves beside the shaft.
+			double dx = floor.x - player.getX(), dz = floor.z - player.getZ();
+			boolean centred = Math.max(Math.abs(dx), Math.abs(dz)) <= 0.15D;
+			float[] to = centred ? new float[2] : BrinkGuard.keysToward(player.getYRot(), dx, dz);
+			keys(player, to[0], to[1], down && centred);
 			return Step.GOING;
 		}
-		keys(player, false);
+		keys(player, 0.0F, 0.0F, false);
 		if (player.getY() < cell.getY() + 1.001D) return Step.GOING;
 		try {
 			hands.useBlock(player, cell.below(), Direction.UP);
@@ -71,8 +75,8 @@ final class TrunkLadder {
 		return how;
 	}
 
-	private void keys(ServerPlayer player, boolean jump) {
-		input.apply(player, new AgentInputState(0.0F, 0.0F, jump, false, false, false, false,
+	private void keys(ServerPlayer player, float forward, float strafe, boolean jump) {
+		input.apply(player, new AgentInputState(forward, strafe, jump, false, false, false, false,
 				player.getYRot(), player.getXRot(), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 	}
 }
