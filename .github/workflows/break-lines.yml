@@ -2,11 +2,11 @@
 name: Break lines
 on:
   push:
-    branches: [work/empty-tests-runs]
+    branches: [work/empty-tests-screens-runs]
 permissions:
   contents: read
 concurrency:
-  group: break-lines
+  group: break-lines-screens
   cancel-in-progress: true
 jobs:
   break:

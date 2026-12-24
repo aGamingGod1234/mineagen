@@ -10,6 +10,7 @@ if [[ $JAVA_MINUTES -gt 0 ]]; then
 	./gradlew -I $here/classpath.gradle printTestClasspath --no-daemon --console=plain -x sourcesJar -q || exit 1
 	cp=$(cat build/break-classpath.txt)
 	mkdir -p build/break && javac -nowarn -cp "$cp" -d build/break $here/Hits.java $here/BreakLines.java || exit 1
+	javac -nowarn -cp "$cp" -d build/break $here/ClockProbe.java && java -Xmx1500m --enable-native-access=ALL-UNNAMED -cp "build/break:$cp" ClockProbe 2>&1 | tee "$out/clock-probe.txt" | grep -E "PROBE|Error loading|INVALID|Exception" | head -40
 	java_run() { java -Xmx2500m -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED -cp "build/break:$cp" BreakLines "$@"; }
 	java_run plan "$out/java" "$SEED" "$JAVA_PER_CLASS" "$JAVA_CLASSES" 2>&1 | tail -60 || exit 1
 	share() { # mode deadline
