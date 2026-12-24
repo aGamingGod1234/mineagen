@@ -36,6 +36,16 @@ public final class AgentVoiceVerification {
 		says("That didn't work, so I've stopped mining.", failed(ActionType.BREAK_BLOCK, "SOME_NEW_CODE", "raw evidence"));
 		says("That didn't work.", failed(ActionType.EQUIP_ITEM, "SOME_NEW_CODE", ""));
 		says("That was taking too long, so I've stopped walking.", AgentVoice.problem(result(ServerActionState.TIMED_OUT, ActionType.TRAVEL_TO, "", "")));
+		// One code, more than one situation: the message decides.
+		says("I don't have that item.", failed(ActionType.PLACE_BLOCK, "ITEM_NOT_FOUND", "Agent does not have minecraft:dirt"));
+		says("I can't see that item on the ground.", failed(ActionType.PICK_UP_ITEM, "ITEM_NOT_FOUND", "No dropped item is currently visible"));
+		says("I don't have enough blocks to build that.", failed(ActionType.BUILD, "BUILD_SHORT", "Short of material: 12 more blocks"));
+		says("I can't reach enough lava from here to finish that.", failed(ActionType.BUILD, "BUILD_SHORT", "Short of material: no lava source in reach after 4 of 10 cells"));
+		says("My tunnel is flooding, so I've backed out.", failed(ActionType.TRAVEL_TO, "TUNNEL_FLOODED", "Fluid flowed into the opened tunnel at 1,2,3; not entered"));
+		says("My tunnel is flooding, so I've stopped walking.", failed(ActionType.TRAVEL_TO, "TUNNEL_FLOODED", "Fluid flowed in above the head at 1,2,3"));
+		says("There's lava above my tunnel, so I've backed out.", failed(ActionType.TRAVEL_TO, "TUNNEL_FLOODED", "Lava above the mined headroom at 1,2,3; backed out from under it"));
+		says("There's a cave or a big drop in my way, so I've stopped digging this way.", failed(ActionType.DIG_TO, "CAVE_OPENING", "Cannot cross the cave at 1,2,3: no block to place"));
+		says("I don't think my air will last, so I've stopped walking.", failed(ActionType.TRAVEL_TO, "BREATH_NOT_COVERED", ""));
 		// Every job with every kind of reason: a plain sentence, never a code or a tool name.
 		for (ActionType type : ActionType.values()) {
 			for (String code : List.of("NO_ROUTE", "HOSTILE_NEAR", "TRAVEL_TIMEOUT", "NO_TOOL", "SOME_NEW_CODE", "")) {

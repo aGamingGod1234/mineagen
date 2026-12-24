@@ -87,6 +87,7 @@ final class CommandVoice {
 		if (message.contains("Node.js")) {
 			return "Your agents can't think without Node.js 22 or newer, and Mineagen can't find it on the computer running this world.";
 		}
+		if (message.contains("set not to start")) return "Your agents can't think right now, because Minecraft is set not to start their AI.";
 		return "Your agents can't think right now. Restart Minecraft to wake them up; if that doesn't help, the reason is in"
 				+ " logs/mineagen-coordinator-error.log.";
 	}
@@ -95,6 +96,9 @@ final class CommandVoice {
 
 	static String transition(String operation, Who who, boolean changed, int waiting) {
 		String name = who.name();
+		if (who.state() == AgentLifecycleState.DEAD && (operation.equals("stop") || operation.equals("steer"))) {
+			return name + " is dead. Type /mineagen respawn " + who.typed() + " to bring it back.";
+		}
 		return switch (operation) {
 			case "start" -> name + " has your task and is working out where to start.";
 			case "queue" -> "That's on " + name + "'s list now, with " + tasks(waiting) + " waiting.";

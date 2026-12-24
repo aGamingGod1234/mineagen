@@ -68,12 +68,14 @@ final class AgentVoice {
 			case "WATER_AHEAD" -> (detail.startsWith("The body's eyes are under water") ? "I'm under water" : "There's water ahead") + stopped;
 			case "LAVA_AHEAD", "LAVA_FLOW", "LAVA_INCOMING", "LAVA_OPENED", "LAVA_STEP" -> "There's lava close by" + stopped;
 			case "LAVA_BEHIND" -> "There's lava right by that block, so I'm leaving it alone.";
-			case "CAVE_OPENING" -> "There's a big drop under me" + stopped;
+			case "CAVE_OPENING" -> "There's a cave or a big drop in my way" + stopped;
 			case "UNSEEN_BELOW" -> "I can't see what's under that block, so I'm not breaking it.";
 			case "FALLING_BLOCKS" -> "Loose blocks are falling on me" + stopped;
-			case "TUNNEL_FLOODED" -> "My tunnel got flooded, so I've backed out.";
+			case "TUNNEL_FLOODED" -> detail.startsWith("Lava above") ? "There's lava above my tunnel, so I've backed out."
+					: "My tunnel is flooding" + (detail.contains("not entered") ? ", so I've backed out." : stopped);
 			case "TUNNEL_LAVA_PLUGGED" -> "There was lava above my tunnel, so I've plugged it.";
-			case "AIR_RESERVE_REACHED", "BREATH_NOT_COVERED" -> "I'm running out of air" + stopped;
+			case "AIR_RESERVE_REACHED" -> "I'm running out of air" + stopped;
+			case "BREATH_NOT_COVERED" -> "I don't think my air will last" + stopped;
 			case "NO_TOOL" -> "I don't have the right tool for that.";
 			case "TOOL_WORN" -> "My tools for that are nearly worn out.";
 			case "ORE_TOOL_REQUIRED" -> "I need a better pickaxe for that ore.";
@@ -88,7 +90,8 @@ final class AgentVoice {
 			case "MISSED_LANDING" -> "I landed lower than I meant to" + stopped;
 			case "DISPLACED" -> "I got knocked off my way" + stopped;
 			case "BUILD_FAILED" -> "I couldn't build my way there.";
-			case "OUT_OF_BLOCKS", "BUILD_SHORT", "ROOF_BLOCKS_MISSING" -> "I don't have enough blocks to build that.";
+			case "OUT_OF_BLOCKS", "BUILD_SHORT", "ROOF_BLOCKS_MISSING" -> detail.contains("no lava source in reach")
+					? "I can't reach enough lava from here to finish that." : "I don't have enough blocks to build that.";
 			case "BUILD_NO_SITE" -> "I can't find a good place to build that.";
 			case "BUILD_BLOCKED", "SHELTER_BLOCKED" -> "Something's in the way of what I'm building.";
 			case "INVALID_VEIN_TARGET" -> detail.contains("is not in view") ? "I can't see that ore or tree from here."
@@ -114,7 +117,7 @@ final class AgentVoice {
 			case "DESTINATION_FULL" -> "There's no room for these items.";
 			case "DESTINATION_REJECTED" -> "That item won't go there.";
 			case "ITEM_UNAVAILABLE", "SELECTION_NOT_CONFIRMED" -> "I can't use that item right now.";
-			case "ITEM_NOT_FOUND" -> "I don't have that item.";
+			case "ITEM_NOT_FOUND" -> result.actionType() == ActionType.PICK_UP_ITEM ? "I can't see that item on the ground." : "I don't have that item.";
 			case "EMPTY_SLOT" -> "There's nothing in that slot.";
 			case "SOURCE_MISMATCH" -> "My items weren't where I expected them.";
 			case "USE_NOT_ACCEPTED" -> "I tried to use that, but nothing happened.";
