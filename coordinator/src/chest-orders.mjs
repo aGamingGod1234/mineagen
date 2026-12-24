@@ -32,7 +32,7 @@ const FAMILY = /^(log|planks|wool|sapling|ore|dye|seeds|leaves|slab|stairs|carpe
 // "My pickaxe" is any pickaxe, and one of them: these words serve a take only, so a put never gives away the bot's own by kind.
 const TOOL = /^(pickaxe|axe|shovel|hoe|sword|spear|helmet|chestplate|leggings|boots|bed|boat|bucket|potion|bundle|shulker_box)$/;
 // What a player keeps on it when it puts "its things" away and nothing is named.
-const KEPT = /(_pickaxe|_axe|_sword|_shovel|_hoe|_helmet|_chestplate|_leggings|_boots|_bed|_boat|_raft|bucket|_arrow|potion|shulker_box)$|^(cooked_.*|shield|bow|crossbow|trident|mace|.*_?spear|arrow|torch|bread|apple|golden_apple|enchanted_golden_apple|carrot|golden_carrot|baked_potato|potato|beetroot|flint_and_steel|shears|fishing_rod|compass|recovery_compass|clock|spyglass|filled_map|map|totem_of_undying|elytra|firework_rocket|ender_pearl|ender_eye|blaze_rod|blaze_powder|crafting_table)$/;
+const KEPT = /(_pickaxe|_axe|_sword|_shovel|_hoe|_helmet|_chestplate|_leggings|_boots|_bed|_boat|_raft|bucket|_arrow|potion|shulker_box)$|^(cooked_.*|beef|porkchop|mutton|chicken|rabbit|cod|salmon|tropical_fish|.*_stew|beetroot_soup|pumpkin_pie|cookie|melon_slice|sweet_berries|glow_berries|dried_kelp|honey_bottle|chorus_fruit|shield|bow|crossbow|trident|mace|.*_?spear|arrow|torch|bread|apple|golden_apple|enchanted_golden_apple|carrot|golden_carrot|baked_potato|potato|beetroot|flint_and_steel|shears|fishing_rod|compass|recovery_compass|clock|spyglass|filled_map|map|totem_of_undying|elytra|firework_rocket|ender_pearl|ender_eye|blaze_rod|blaze_powder|crafting_table)$/;
 // Of these one stack stays too: what a player bridges, pillars and walls itself in with.
 const BUILDING = new Set(['cobblestone', 'cobbled_deepslate', 'dirt', 'netherrack', 'stone']);
 
@@ -220,10 +220,11 @@ export async function runChest({ chest: { job, items = [], at = null, named = nu
 		return null;
 	};
 	const close = async (menu) => {
-		for (let tries = 0; tries < 2; tries++) {
+		for (let tries = 0; tries < (menu === null ? 4 : 2); tries++) {
 			let latest = menu;
 			// A read that fails still leaves the screen to close: the last known numbers are tried.
-			try { const page = await body.menu(); if (page?.menu) { latest = { menuId: page.menu.menuId ?? page.menu.type, containerId: page.menu.containerId, stateId: page.menu.stateId }; if (!SCREEN.test(String(latest.menuId))) return; } } catch { /* tried below */ }
+			try { const page = await body.menu(); if (page?.menu) { latest = { menuId: page.menu.menuId ?? page.menu.type, containerId: page.menu.containerId, stateId: page.menu.stateId }; if (!SCREEN.test(String(latest.menuId))) return; } } catch { if (menu === null) continue; }
+			if (latest === null) return;
 			const shut = await (body.closeMenu ?? ((args) => body.act('menu_close', args)))(latest);
 			if (shut?.state === 'SUCCEEDED') return;
 		}
@@ -240,25 +241,28 @@ export async function runChest({ chest: { job, items = [], at = null, named = nu
 		{ menuId: open.menu.menuId, sourceSlot: from, destinationSlot: to, count, expectedItemId: itemId, timeoutMs: 5_000 }))?.state === 'SUCCEEDED';
 	const menuSlot = (size, slot) => (slot < 9 ? size + 27 + slot : size + slot - 9);
 
-	/** Moves what is wanted between the bag and the open chest, and says what the chest gained or lost by reading it before and after. */
+	/**
+	 * Moves what is wanted between the bag and the open chest. What moved is counted in the bot's own bag: a hopper or another
+	 * player may take from the chest or fill it meanwhile, and that is neither put in nor taken by this order.
+	 */
 	const moveStacks = async (open) => {
-		const before = countsOf(open.rows);
 		// "My pickaxe" with two kinds in the chest: none is taken, the person says which.
 		if (job === 'take') for (const want of wants) {
 			if (!TOOL.test(want.id) || want.got > 0) continue;
-			const kinds = [...before.keys()].filter((id) => oneOfKind(want.id, id));
+			const kinds = [...countsOf(open.rows).keys()].filter((id) => oneOfKind(want.id, id));
 			if (kinds.length > 1) { which = { want: want.id, kinds }; return { open, noRoom: false }; }
 			if (kinds.length === 1) want.count ??= 1;
 		}
-		const printed = (rows) => { const counts = new Map(); for (const row of rows) { const key = `${row.itemId}|${row.fingerprint ?? ''}`; counts.set(key, (counts.get(key) ?? 0) + row.count); } return counts; };
-		const prints = printed(open.rows);		const putting = job === 'put';
+		const printed = (bag) => { const counts = new Map(); for (const row of bag.values()) { const key = `${row.itemId}|${row.fingerprint ?? ''}`; counts.set(key, (counts.get(key) ?? 0) + row.count); } return counts; };
+		const putting = job === 'put';
+		const first = bagSlots(await body.observe()), before = countsOf(first.values()), prints = printed(first);
 		const base = new Map(wants.map((want) => [want, want.got]));
-		const settle = (rows) => {
-			const after = countsOf(rows);
+		const settle = (bag) => {
+			const after = countsOf(bag.values());
 			const delta = new Map();
 			for (const id of new Set([...before.keys(), ...after.keys()])) {
-				const n = ((after.get(id) ?? 0) - (before.get(id) ?? 0)) * (putting ? 1 : -1);
-				if (n > 0) delta.set(id, n);
+				const n = ((after.get(id) ?? 0) - (before.get(id) ?? 0)) * (putting ? -1 : 1);
+				if (n > 0 && (wants.length === 0 || wants.some((want) => matches(want.id, id)))) delta.set(id, n);
 			}
 			for (const want of wants) want.got = base.get(want);
 			for (const [id, n] of delta) {
@@ -267,10 +271,11 @@ export async function runChest({ chest: { job, items = [], at = null, named = nu
 			}
 			return delta;
 		};
-		let current = open, delta = new Map(), noRoom = false, settled = true;
-		const spare = putting && wants.length === 0 ? new Set(spareStacks(bagSlots(await body.observe())).map((row) => row.slot)) : null;
+		let current = open, noRoom = false, fresh = true;
+		const spare = putting && wants.length === 0 ? new Set(spareStacks(first).map((row) => row.slot)) : null;
 		rounds: for (let idle = 0; idle < MAX_REREADS && !over() && left() > 0;) {
 			const bag = bagSlots(await body.observe());
+			settle(bag);
 			const from = putting ? [...bag.values()] : current.rows;
 			const slotOf = (row) => (putting ? menuSlot(current.size, row.slot) : row.slot);
 			// The largest stacks first, so a count is met with the fewest clicks.
@@ -279,7 +284,7 @@ export async function runChest({ chest: { job, items = [], at = null, named = nu
 			let clicks = 0, changed = false, part = null;
 			noRoom = false;
 			const blocked = new Set();
-			settled = false;
+			fresh = false;
 			for (const row of stacks) {
 				const want = wantOf(row.id);
 				if (wants.length > 0 && want === null) continue;
@@ -308,18 +313,17 @@ export async function runChest({ chest: { job, items = [], at = null, named = nu
 			const next = await read();
 			if (next === null || next.rows === null) break;
 			current = next;
-			delta = settle(next.rows);
-			settled = true;
+			fresh = true;
 			if (clicks === 0 && !changed) break;
 			idle = clicks > 0 ? 0 : idle + 1;
 		}
-		// A stop cut the round short: what had moved by then is read once more before the chest is closed.
-		const last = settled ? null : await read();
-		if (last?.rows) { current = last; delta = settle(last.rows); } else if (!settled) { unsure = true; for (const want of wants) want.got = base.get(want); }
+		// A stop cut the round short: the bag says what had moved by then, and the chest is read once more before it is closed.
+		const last = bagSlots(await body.observe()), delta = settle(last);
+		if (!fresh) { const page = await read(); if (page?.rows) current = page; else unsure = true; }
 		for (const [id, n] of delta) moved.set(id, (moved.get(id) ?? 0) + n);
-		if (to !== null && !unsure) {
-			const after = printed(current.rows);
-			for (const [key, n] of prints) { const gone = n - (after.get(key) ?? 0); if (gone > 0) gifts.set(key, (gifts.get(key) ?? 0) + gone); }
+		if (to !== null) for (const [key, n] of printed(last)) {
+			const came = n - (prints.get(key) ?? 0);
+			if (came > 0 && delta.has(bare(key.split('|')[0]))) gifts.set(key, (gifts.get(key) ?? 0) + came);
 		}
 		return { open: current, noRoom };
 	};
@@ -337,29 +341,31 @@ export async function runChest({ chest: { job, items = [], at = null, named = nu
 		if (!nameOnly) tried.add(cellText(cell));
 		step(`${nameOnly ? 'read' : job}: go to the ${cell.id ?? 'chest'} at ${cellText(cell)}`);
 		if (!(await goTo(cell))) return;
-		let open = null;
-		for (const close of [false, true]) {
-			if (close && !(await goTo(cell, true))) return;
-			const o = await body.observe();
-			const here = [...(o.blocks ?? []), ...(o.nearbyContainers ?? [])].find((row) => cellText(row) === cellText(cell));
-			// A use on another block could be anything (a bed, TNT): only a chest seen there now is clicked.
-			if (!here || !CONTAINER.test(bare(here.blockId))) { lastWhy = `no chest seen at ${cellText(cell)}${here ? ` (${bare(here.blockId)})` : ''}`; continue; }
-			const risk = hostileOn(o) ?? piglinNear(o);
-			if (risk !== null) { stop = { code: 'HOSTILE_NEAR', why: `Stopped before opening the chest: ${risk}` }; return; }
-			cell.id = bare(here.blockId);
-			let opened = null;
-			for (const face of facesToward(cell, bodyAt(o))) {
-				opened = await body.act('interact_block', { x: cell.x, y: cell.y, z: cell.z, face, hand: 'main', expectedItemId: o.inventory?.selectedItem ?? 'minecraft:air' });
-				if (opened?.reasonCode !== 'TARGET_OBSTRUCTED') break;
-			}
-			if (over()) return;
-			if (opened?.state !== 'SUCCEEDED') { lastWhy = `the chest at ${cellText(cell)} did not open: ${opened?.reasonCode ?? 'failed'}`; if (opened?.reasonCode === 'TARGET_OBSTRUCTED') continue; return; }
-			open = await read();
-			if (open === null) lastWhy = `the chest at ${cellText(cell)} did not open: something may stand on its lid`;
-			break;
-		}
-		if (open === null) return;
+		let open = null, clicked = false;
+		// Whatever comes back from the click, danger too, no screen is left open.
 		try {
+			for (const nearer of [false, true]) {
+				if (nearer && !(await goTo(cell, true))) return;
+				const o = await body.observe();
+				const here = [...(o.blocks ?? []), ...(o.nearbyContainers ?? [])].find((row) => cellText(row) === cellText(cell));
+				// A use on another block could be anything (a bed, TNT): only a chest seen there now is clicked.
+				if (!here || !CONTAINER.test(bare(here.blockId))) { lastWhy = `no chest seen at ${cellText(cell)}${here ? ` (${bare(here.blockId)})` : ''}`; continue; }
+				const risk = hostileOn(o) ?? piglinNear(o);
+				if (risk !== null) { stop = { code: 'HOSTILE_NEAR', why: `Stopped before opening the chest: ${risk}` }; return; }
+				cell.id = bare(here.blockId);
+				let opened = null;
+				for (const face of facesToward(cell, bodyAt(o))) {
+					clicked = true;
+					opened = await body.act('interact_block', { x: cell.x, y: cell.y, z: cell.z, face, hand: 'main', expectedItemId: o.inventory?.selectedItem ?? 'minecraft:air' });
+					if (opened?.reasonCode !== 'TARGET_OBSTRUCTED') break;
+				}
+				if (over()) return;
+				if (opened?.state !== 'SUCCEEDED') { lastWhy = `the chest at ${cellText(cell)} did not open: ${opened?.reasonCode ?? 'failed'}`; if (opened?.reasonCode === 'TARGET_OBSTRUCTED') continue; return; }
+				open = await read();
+				if (open === null) lastWhy = `the chest at ${cellText(cell)} did not open: something may stand on its lid`;
+				break;
+			}
+			if (open === null) return;
 			if (open.rows === null) { lastWhy = `the chest at ${cellText(cell)} could not be read whole`; return; }
 			if (nameOnly) { /* read above */ } else if (job === 'put' || job === 'take') {
 				const result = await moveStacks(open);
@@ -373,7 +379,7 @@ export async function runChest({ chest: { job, items = [], at = null, named = nu
 				if (nameOnly) return open.title;
 				used.push(entry);
 			}
-		} finally { await close(open.menu); }
+		} finally { if (clicked) await close(open?.menu ?? null); }
 	};
 
 	/** The next chest to go to, or null. One the order names is the only one. */
@@ -460,7 +466,7 @@ export async function runChest({ chest: { job, items = [], at = null, named = nu
 	const now1 = used.length === 0 ? '' : ` Now in the chest at ${used.map(told).join('; ')}.`;
 	const others = known().filter((row) => !used.some((one) => cellText(one) === cellText(row) && one.dimension === row.dimension)).slice(0, 4);
 	const rest = others.length === 0 ? '' : ` Other chests as last seen: ${others.map(told).join('; ')}.`;
-	if (unsure) return end('FAILED', 'CHEST_UNREAD', `The chest could not be read after the moves: some may have been made. Look into it before relying on it.${now1}`);
+	if (unsure) return end('FAILED', 'CHEST_UNREAD', `The chest could not be read again after the moves; by your bag you ${done()}.${now1}`);
 	if (used.length === 0 && found !== null && tried.size === 0 && left() > 0) {
 		const names = found.choices.slice(0, 8).map((row) => `${nameOf(row)}${cellText(row)}`).join('; ');
 		if (found.several) return end('FAILED', 'WHICH_ONE', `More than one chest fits "${named}": ${names}. Nothing opened for it; ask which, or name its place with at.`);

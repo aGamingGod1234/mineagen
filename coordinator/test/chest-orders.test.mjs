@@ -153,6 +153,32 @@ test('danger in the middle stops the moving, closes the chest and counts what ha
 	assert.equal(types(h).at(-1), 'menu_close');
 });
 
+test('danger that comes with the opening click, or a screen that never reads, still leaves no chest open', async () => {
+	const h = home({ bag: [null, ['dirt', 64]], chests: [{ x: 2, y: 64, z: 0 }],
+		onAct: (type, args, state, boxes) => { if (type !== 'interact_block') return null; state.open = boxes[0]; state.stop = true; return { state: 'SUCCEEDED', reasonCode: 'ACTION_COMPLETED' }; } });
+	const result = await run(h, { job: 'put', items: items('dirt') });
+	assert.deepEqual([result.reasonCode, h.state.open, types(h).at(-1)], ['DANGER', null, 'menu_close'], JSON.stringify(result));
+	const blind = home({ bag: [null, ['dirt', 64]], chests: [{ x: 2, y: 64, z: 0 }] });
+	const menu = blind.body.menu;
+	let reads = 0;
+	blind.body.menu = async () => { if (blind.state.open !== null && ++reads <= 2) throw new Error('no page'); return menu(); };
+	const unread = await run(blind, { job: 'put', items: items('dirt') });
+	assert.deepEqual([unread.state, blind.state.open], ['FAILED', null], JSON.stringify(unread));
+});
+
+test('what moved is counted in the bag: a hopper under the chest or another hand in it changes nothing', async () => {
+	// The hopper empties the chest after every move.
+	const hopper = (type, _args, state) => { if (/^menu_(click|transfer)$/.test(type)) state.open.slots.fill(null); return null; };
+	const h = home({ bag: [null, ['oak_log', 64], ['oak_log', 64]], chests: [{ x: 2, y: 64, z: 0 }], onAct: hopper });
+	const put = await run(h, { job: 'put', items: items('log*20') });
+	assert.deepEqual([put.reasonCode, put.moved, sum(h.slots, 'oak_log')], ['PUT_IN_CHEST', { oak_log: 20 }, 108], JSON.stringify(put));
+	// Another player takes the bread while the bot takes the logs: the bot did not take it.
+	const other = home({ bag: [], chests: [{ x: 2, y: 64, z: 0, holds: [['oak_log', 64], ['bread', 10]] }], onAct: (type, _args, state) => { if (type === 'menu_click') state.open.slots[1] = null; return null; } });
+	const took = await run(other, { job: 'take', items: items('oak_log', 'bread') });
+	assert.deepEqual(took.moved, { oak_log: 64 }, JSON.stringify(took));
+	assert.equal(sum(other.slots, 'bread'), 0);
+});
+
 test('no chest is opened with a calm piglin in sight, which would attack for it', async () => {
 	const piglin = (distance) => ({ uuid: '00000000-0000-4000-8000-000000000008', type: 'minecraft:piglin', name: 'Piglin', distance, position: { x: distance, y: 64, z: 0 }, alive: true, hostile: false });
 	const go = async (distance) => { const h = home({ bag: [null, ['dirt', 64]], chests: [{ x: 2, y: 64, z: 0 }], entities: [piglin(distance)] }); return [h, await run(h, { job: 'put', items: items('dirt') })]; };
