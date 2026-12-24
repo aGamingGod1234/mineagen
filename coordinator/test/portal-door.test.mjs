@@ -256,6 +256,23 @@ test('the nearby portal exception needs real protection, tools, cover, prepared 
 		assert.equal(crossingPlan(atPortal(items), READY).ready, false);
 });
 
+test('a failed food hunt with no animal left in view does not keep the bot at the portal', () => {
+	const short = [...full.slice(0, -1), item('cooked_beef', 3)];
+	assert.match(route(atPortal(short), { environment: READY }), /obtain cooked_beef count 9/);
+	assert.ok(enters(route(atPortal(short), { environment: READY, foodHandedBack: true })));
+	assert.match(route({ ...atPortal(short), entities: [cow(1)] }, { environment: READY, foodHandedBack: true }), /obtain cooked_beef/);
+});
+
+test('a worn tool is replaced by asking for one more than obtain still counts', () => {
+	const worn = (id, slot, maxDamage) => ({ ...item(id, 1, slot), damage: maxDamage - 10, maxDamage });
+	for (const [slot, row, next] of [[0, worn('stone_pickaxe', 0, 131), 'obtain stone_pickaxe count 2'],
+		[1, worn('stone_sword', 1, 131), 'obtain stone_sword count 2'], ['offhand', worn('shield', 'offhand', 336), 'obtain shield count 2']]) {
+		const items = full.map(i => i.slot === slot ? row : i);
+		assert.equal(crossingPlan(atPortal(items), READY).next, next);
+	}
+	assert.equal(crossingPlan(atPortal(full.filter(i => i.slot !== 0)), READY).next, 'obtain stone_pickaxe');
+});
+
 test('old, distant and other-world portals do not relax preparation', () => {
 	for (const section of ['world', 'sighted', 'inventory', 'position', 'player'])
 		assert.equal(crossingPlan({ ...atPortal(full), continuity: { rememberedSections: [section] } }, READY), null);
