@@ -173,9 +173,10 @@ test('sprint tick rate switches cleanly, reports askedTps, and works in planBenc
 	assert.match(plan.commands, /@r-normal\.c1 FIXTURE_TICK_RATE=20 node/);
 });
 
-test('fixtureClock high-rate sleep syncs promptly without a 100 ms wall stall', async () => {
+test('fixtureClock high-rate sleep syncs promptly without a 100 ms wall stall', async (t) => {
+	t.mock.timers.enable({ apis: ['Date'] });
 	let ticks = 1000, syncs = 0;
-	const clock = fixtureClock('sprint', () => 400, (ms) => new Promise((r) => setTimeout(r, ms)), async () => {
+	const clock = fixtureClock('sprint', () => 400, async (ms) => t.mock.timers.tick(Math.ceil(ms)), async () => {
 		syncs++;
 		ticks += 10;
 		clock.observe(ticks);
@@ -188,24 +189,26 @@ test('fixtureClock high-rate sleep syncs promptly without a 100 ms wall stall', 
 	assert.ok(elapsed < 80, `high-rate sleep should not stall 100 ms (took ${elapsed} ms)`);
 });
 
-test('waitChildExit resolves immediately on exit and does not wait for timeout', async () => {
+test('waitChildExit resolves immediately on exit and does not wait for timeout', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
 	const child = new EventEmitter();
 	child.exitCode = null;
 	child.signalCode = null;
-	const t0 = Date.now();
-	setTimeout(() => { child.exitCode = 0; child.emit('exit', 0, null); }, 15);
-	await waitChildExit(child, 10_000);
-	assert.ok(Date.now() - t0 < 500, 'resolved right after exit event');
+	const exited = waitChildExit(child, 10_000).then(() => true);
+	child.exitCode = 0;
+	child.emit('exit', 0, null);
+	assert.equal(await Promise.race([exited, new Promise((resolve) => setImmediate(resolve, false))]), true, 'resolved right after exit event');
 });
 
-test('gameClockFromObservations supports sprint rate with tight timer polling', async () => {
+test('gameClockFromObservations supports sprint rate with tight timer polling', (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
 	const clock = gameClockFromObservations({ tickRate: 'sprint' });
 	clock.observe({ world: { gameTime: 100 } });
-	const t0 = Date.now();
-	const fired = new Promise((resolve) => clock.setTimeout(() => resolve(Date.now() - t0), 200));
+	let fired = false, elapsed = 0;
+	clock.setTimeout(() => { fired = true; }, 200);
 	setTimeout(() => clock.observe({ world: { gameTime: 105 } }), 10);
-	const elapsed = await fired;
-	assert.ok(elapsed < 120, `sprint game clock timer fired promptly (${elapsed} ms)`);
+	while (!fired && elapsed < 120) { t.mock.timers.tick(1); elapsed++; }
+	assert.ok(fired, `sprint game clock timer had not fired after ${elapsed} ms`);
 });
 
 test('hostFingerprint invalidates when server template contents change in place', async (t) => {
