@@ -803,8 +803,10 @@ public final class AgentCommands {
 			case "resume" -> "Resuming " + name + "...";
 			default -> "Updated " + name + ".";
 		};
-		succeed(context, message, CommandVoice.transition(operation, who(context, transition.after()),
-				transition.before() != transition.after(), transition.after().queuedGoals().size()));
+		CommandVoice.Who who = who(context, transition.after());
+		String answer = CommandVoice.transition(operation, who, transition.before() != transition.after(), transition.after().queuedGoals().size());
+		tell(context, message, operation.equals("stop") ? answer + CommandVoice.howToGoOn(who) : answer);
+		AgentControlSync.recordResult(context.getSource(), true, answer);
 	}
 
 	private static String status(CommandContext<CommandSourceStack> context, AgentRecord record) {
