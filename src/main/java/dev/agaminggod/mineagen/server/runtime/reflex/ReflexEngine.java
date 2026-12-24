@@ -310,6 +310,11 @@ public final class ReflexEngine {
 		return held;
 	}
 
+	/** The coordinator's own swim to air, not a rule the model wrote under its name. */
+	private static boolean ownAir(ReflexSpec.Rule rule) {
+		return rule.coordinatorDefault() && "default-air".equals(rule.id());
+	}
+
 	/** An End-only coordinator default: it neither fires nor keeps running outside the End. */
 	static boolean endOnly(ReflexSpec.Rule rule) {
 		return rule != null && rule.coordinatorDefault() && END_DEFAULTS.contains(rule.id());
@@ -663,7 +668,8 @@ public final class ReflexEngine {
 		// flows onto the body.
 		boolean escapingShooter = activeType == ActionType.ESCAPE && !EscapeMoves.shooters(player).isEmpty()
 				|| activeType == ActionType.BUILD && dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.castCellOpen(player);
-		AirFirst.Call water = AirFirst.call(player, activeType, agent.memory);
+		AirFirst.Call water = AirFirst.call(player, activeType, agent.memory,
+				agent.scheduler.activeRules().stream().anyMatch(ReflexEngine::ownAir));
 		Map<String, ReflexScheduler.Sense> senses = new HashMap<>();
 		Map<String, Entity> focus = new HashMap<>();
 		Map<String, Vec3> points = new HashMap<>();
@@ -699,7 +705,7 @@ public final class ReflexEngine {
 				if (!until) break;
 				until = ReflexSensors.sense(player, condition, frame, agent.memory, now).truth();
 			}
-			truth = water.up() && "default-air".equals(rule.id()) || gatedTruth(rule, truth, activeType, escapingShooter || water.aside());
+			truth = water.up() && ownAir(rule) || gatedTruth(rule, truth, activeType, escapingShooter || water.aside());
 			ReflexScheduler.Firing headRun = agent.scheduler.current();
 			if (!truth && (activeType == null || STRIKE_TAKES_FROM.contains(activeType)) && strikeHoldsThroughTakeoff(rule,
 					headRun != null && headRun.ruleId().equals(rule.id()), agent.behaviour instanceof ReflexActions.StrikeHead run && run.retreating())) truth = true;

@@ -137,7 +137,7 @@ public final class TravelStops {
 		String type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
 		float health = player.getHealth() + player.getAbsorptionAmount();
 		if (health < CarryOnRules.FIGHT_HEALTH || ThreatPerception.isRanged(mob) || player.isInWater()
-				|| !beatable(type, 0, CarryOnController.weaponSlot(player) >= 0, health, minHealth, dev.agaminggod.mineagen.server.perception.ThreatDamage.expectedHit(mob, player).damage())) return false;
+				|| !beatable(type, 0, CarryOnController.canDraw(player), health, minHealth, dev.agaminggod.mineagen.server.perception.ThreatDamage.expectedHit(mob, player).damage())) return false;
 		return CarryOnController.pack(player, mob).size() == 1;
 	}
 

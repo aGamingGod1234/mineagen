@@ -922,7 +922,8 @@ final class ReflexActions {
 			}
 			boolean shield = player.getOffhandItem().is(Items.SHIELD) || player.getMainHandItem().is(Items.SHIELD);
 			Entity shot = ReflexSensors.incomingShot(player, SHIELD_SHOT_SECONDS);
-			int weapon = dev.agaminggod.mineagen.server.runtime.controller.HotbarWeapons.bestSlotOrNone(player);
+			HotbarWeapons.takeFromBag(player);
+			int weapon = HotbarWeapons.bestSlotOrNone(player);
 			if (startSlot < 0) startSlot = player.getInventory().getSelectedSlot();
 			int slot = weapon >= 0 && !player.getMainHandItem().is(Items.SHIELD) ? weapon : player.getInventory().getSelectedSlot();
 			Swing swing = shot != null && shield ? null : inReach(player, context.focus(), player.getInventory().getItem(slot));

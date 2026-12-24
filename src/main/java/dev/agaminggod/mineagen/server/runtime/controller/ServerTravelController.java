@@ -666,6 +666,9 @@ public final class ServerTravelController implements ServerController {
 			lastHealth = health;
 			return null;
 		}
+		// reflex.airFirst: the defence left the swim running, so the hit is taken as a firing of it would take it. Low health still stops the walk.
+		if (health < lastHealth - 1.0E-3F && health > minHealth && player.getLastDamageSource() != null && player.getLastDamageSource().getEntity() instanceof Mob
+				&& dev.agaminggod.mineagen.server.runtime.reflex.AirFirst.swimsOn(player)) lastHealth = health;
 		if (health < lastHealth - 1.0E-3F) {
 			var source = player.getLastDamageSource();
 			String cause = source == null ? "unknown" : source.getMsgId()

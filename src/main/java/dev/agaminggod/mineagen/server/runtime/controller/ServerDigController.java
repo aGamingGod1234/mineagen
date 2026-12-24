@@ -328,6 +328,8 @@ public final class ServerDigController implements ServerController {
 	private String afterPlaceCode;
 	private int startY;
 	private float lastHealth = Float.NaN;
+	/** body.loneMob: whether the order's owner fights one weak mob that comes here ({@link #meetsLoneMobs}). */
+	private java.util.function.BooleanSupplier meetsLone = () -> false;
 	/** Each sensed hostile's distance when first sensed and at the last check, for {@link #stopsDig}. */
 	private final java.util.Map<java.util.UUID, double[]> hostileDistances = new java.util.HashMap<>();
 	private float startHealth = Float.NaN;
@@ -791,6 +793,11 @@ public final class ServerDigController implements ServerController {
 
 	@Override
 	public void resumed(ServerPlayer player) {
+		// The defence met the mob first: what that fight cost was its own, as on a walk. Low health still stops the dig.
+		if (meetsLone.getAsBoolean()) {
+			lastHealth = player.getHealth();
+			heldHealth = player.getHealth() + player.getAbsorptionAmount();
+		}
 		if (waterExit != null) waterExit.resumed(player);
 		if (backWalk != null) backWalk.resumed(player);
 	}
@@ -851,6 +858,11 @@ public final class ServerDigController implements ServerController {
 	}
 
 
+	/** One weak mob on its way here does not stop the dig while this holds: the owner fights it once it stands in reach. */
+	void meetsLoneMobs(java.util.function.BooleanSupplier owner) {
+		meetsLone = owner;
+	}
+
 	private TickResult danger(ServerPlayer player) {
 		float health = player.getHealth();
 		boolean gettingOut = gettingOut();
@@ -893,7 +905,7 @@ public final class ServerDigController implements ServerController {
 		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(HOSTILE_RANGE),
 				mob -> player.distanceTo(mob) <= HOSTILE_RANGE && ThreatPerception.isSensedThreat(player, mob)
 						&& stopsDig(player, mob, hostileDistances, false, climbing) && !TravelStops.passes(player, mob, false, active == Pattern.STAIRS_DOWN || active == Pattern.STEEP_DOWN || active == Pattern.SHAFT)
-						&& !(player.distanceTo(mob) > TravelStops.LONE_FIGHT && TravelStops.lone(player, mob, ThreatPerception.DIG_LOW_HEALTH)))
+						&& !(meetsLone.getAsBoolean() && player.distanceTo(mob) > TravelStops.LONE_FIGHT && TravelStops.lone(player, mob, ThreatPerception.DIG_LOW_HEALTH)))
 				.stream().min((a, b) -> Double.compare(player.distanceTo(a), player.distanceTo(b))).orElse(null);
 	}
 

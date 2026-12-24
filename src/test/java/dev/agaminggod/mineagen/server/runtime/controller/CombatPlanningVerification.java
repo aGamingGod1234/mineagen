@@ -439,6 +439,12 @@ public final class CombatPlanningVerification {
 		check(HotbarWeapons.needsReselection(2, HotbarWeapons.rank(net.minecraft.world.item.ItemStack.EMPTY)),
 				"a fight re-chooses its weapon once the chosen one breaks and leaves the slot empty");
 		check(HotbarWeapons.needsReselection(-1, 0), "an unchosen weapon is chosen");
+		var keep = HotbarWeapons.Room.KEEP;
+		var blocks = HotbarWeapons.Room.BLOCKS;
+		check(HotbarWeapons.room(java.util.List.of(keep, HotbarWeapons.Room.EMPTY, blocks, HotbarWeapons.Room.MATERIAL)) == 1, "a sword from the bag takes an empty slot first");
+		check(HotbarWeapons.room(java.util.List.of(blocks, HotbarWeapons.Room.MATERIAL, blocks)) == 1, "then plain material, before blocks");
+		check(HotbarWeapons.room(java.util.List.of(keep, blocks, blocks, keep)) == 2, "then the last stack of blocks");
+		check(HotbarWeapons.room(java.util.List.of(keep, keep)) == -1, "food, tools and buckets stay");
 	}
 
 	private static void check(boolean condition, String message) {
