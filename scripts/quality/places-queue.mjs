@@ -192,8 +192,9 @@ async function playedAlone(request) {
 		await save(at('out', other.name, 'base-more.json'), base); await save(at('out', other.name, 'result-more.json'), result); await save(at('out', other.name, 'result-more.txt'), text);
 		again.push(other.name);
 	}
+	await save(at('out', request.name, 'with.json'), Object.fromEntries(await Promise.all(request.places.flatMap(place => Array.from({ length: request.plays }, async (_, i) => [`${place}#${i + 1}`, { ...await json(rowFile(request, 'with', place, i + 1)), name: `${place}#${i + 1}` }])))));
 	await save(at('out', request.name, 'request.json'), request.raw);
-	await save(at('out', request.name, 'result.txt'), `${request.name}: one side played alone, ${request.places.length} places ${request.plays} times, to steady the answers given against it. No comparison.\nWritten anew in result-more.txt: ${again.join(', ') || 'none'}\n`);
+	await save(at('out', request.name, 'result.txt'), `${request.name}: one side played alone, ${request.places.length} places ${request.plays} times, to steady the answers given against it. No comparison. Its plays: with.json.\nWritten anew in result-more.txt: ${again.join(', ') || 'none'}\n`);
 	requests.delete(request.name);
 	await tell(`${request.name} DONE: the base played ${request.plays} times in ${request.places.length} places; ${again.length} answers written anew in their result-more.txt: ${again.join(', ')}`);
 }
