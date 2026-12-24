@@ -122,6 +122,12 @@ final class GameThreadWaitSamples {
 		same.run();
 		both(() -> { try { Files.createLink(Path.of("sample"), Path.of("other")); } catch (IOException ignored) { } });
 		first(null);
+		Runnable there;
+		if (unrelated == null) there = () -> Files.isReadable(Path.of("sample"));
+		else there = () -> Files.isWritable(Path.of("sample"));
+		worker.execute(there);
+		Runnable maybe = unrelated == null ? () -> Files.isExecutable(Path.of("sample")) : null;
+		if (maybe != null) worker.execute(maybe);
 		// Work for another thread may wait, also when a method of the mod passes it on.
 		worker.execute(this::slowly);
 		worker.execute(disk::hold);

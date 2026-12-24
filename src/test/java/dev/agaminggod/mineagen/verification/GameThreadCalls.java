@@ -68,7 +68,10 @@ final class GameThreadCalls {
 	/** A value made by the instruction {@code at} and not used yet; nothing is known of one without {@code values}. */
 	private record Made(List<Value> values, String shape, int at) { }
 	/** A local variable, from its first to its last instruction. */
-	private record Variable(int slot, int from, int to, String name, String type) { }
+	private record Variable(int slot, int from, int to, String name, String type) {
+		/** One set on both sides of an "if" is written down twice, with a range for each side. */
+		String key() { return slot + " " + name + " " + type; }
+	}
 
 	private final Map<String, ClassModel> classes = new HashMap<>();
 	private final Map<String, Body> bodies = new LinkedHashMap<>();
@@ -124,20 +127,20 @@ final class GameThreadCalls {
 		boolean isStatic = method.flags().has(AccessFlag.STATIC);
 		List<CodeElement> code = method.code().get().elementList();
 		Map<Integer, Variable> parameters = new HashMap<>();
-		Map<Variable, List<Value>> values = new HashMap<>();
+		Map<String, List<Value>> values = new HashMap<>();
 		List<Variable> variables = variables(code);
 		for (int index = 0, slot = isStatic ? 0 : 1; index < type.parameterCount(); index++) {
 			String shape = type.parameterType(index).descriptorString();
 			parameters.put(slot, new Variable(slot, 0, code.size(), "parameter " + index, shape));
-			if (shape.startsWith("L")) values.computeIfAbsent(variable(variables, parameters, slot, 0), ignored -> new ArrayList<>()).add(new Value(null, index));
+			if (shape.startsWith("L")) values.computeIfAbsent(variable(variables, parameters, slot, 0).key(), ignored -> new ArrayList<>()).add(new Value(null, index));
 			slot += shape.equals("J") || shape.equals("D") ? 2 : 1;
 		}
-		Map<Variable, String> copies = new HashMap<>(); // the field a variable was filled from
+		Map<String, String> copies = new HashMap<>(); // the field a variable was filled from
 		CodeElement previous = null;
 		for (int at = 0; at < code.size(); at++) {
 			if (!(code.get(at) instanceof Instruction)) continue;
 			if (code.get(at) instanceof StoreInstruction store) {
-				Variable variable = variable(variables, parameters, store.slot(), at);
+				String variable = variable(variables, parameters, store.slot(), at).key();
 				Lambda lambda = previous instanceof InvokeDynamicInstruction dynamic ? lambda(dynamic) : null;
 				if (lambda != null) values.computeIfAbsent(variable, ignored -> new ArrayList<>()).add(new Value(lambda, -1));
 				if (previous instanceof FieldInstruction field) copies.put(variable, field.owner().asInternalName() + '.' + field.name().stringValue());
@@ -152,7 +155,7 @@ final class GameThreadCalls {
 		String object = null;
 		List<Made> waiting = new ArrayList<>();
 		Map<Label, List<Made>> either = new HashMap<>();
-		Set<Variable> loaded = new HashSet<>();
+		Set<String> loaded = new HashSet<>();
 		Map<Integer, Integer> releases = releases(code);
 		String pushed = ""; // the type of the value made last, where the code tells it
 		int before = -1; // the instruction that made it
@@ -179,7 +182,7 @@ final class GameThreadCalls {
 				}
 				case StoreInstruction store -> {
 					if (waiting.isEmpty() || waiting.getLast().at != before) break;
-					List<Value> holds = values.computeIfAbsent(variable(variables, parameters, store.slot(), at), ignored -> new ArrayList<>());
+					List<Value> holds = values.computeIfAbsent(variable(variables, parameters, store.slot(), at).key(), ignored -> new ArrayList<>());
 					for (Value value : waiting.removeLast().values) if (!holds.contains(value)) holds.add(value);
 				}
 				// Only asked whether it is there.
@@ -192,20 +195,15 @@ final class GameThreadCalls {
 				}
 				case LabelTarget target when either.containsKey(target.label()) -> {
 					List<Made> choices = either.remove(target.label());
-					if (waiting.isEmpty() || waiting.getLast().at != before) waiting.addAll(choices);
-					else {
-						Made last = waiting.removeLast();
-						List<Value> all = new ArrayList<>(last.values);
-						for (Made choice : choices) all.addAll(choice.values);
-						waiting.add(new Made(all, last.shape, last.at));
-					}
+					if (!waiting.isEmpty() && waiting.getLast().at == before) choices.add(waiting.removeLast());
+					waiting.add(new Made(choices.stream().flatMap(choice -> choice.values.stream()).toList(), choices.getFirst().shape, before));
 				}
 				case LoadInstruction load -> {
 					Variable variable = variable(variables, parameters, load.slot(), at);
-					List<Value> holds = values.getOrDefault(variable, List.of());
-					loaded.add(variable);
+					List<Value> holds = values.getOrDefault(variable.key(), List.of());
+					loaded.add(variable.key());
 					String shape = !variable.type.isEmpty() ? variable.type : holds.stream().filter(one -> one.lambda != null).map(one -> one.lambda.shape).findFirst().orElse("");
-					object = load.slot() == 0 && !isStatic ? owner : lock(shape, copies.getOrDefault(variable, owner + '.' + variable.name));
+					object = load.slot() == 0 && !isStatic ? owner : lock(shape, copies.getOrDefault(variable.key(), owner + '.' + variable.name));
 					if (shape.startsWith("L")) waiting.add(new Made(holds, shape, at));
 				}
 				case InvokeInstruction invoke -> {
