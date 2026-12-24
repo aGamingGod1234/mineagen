@@ -46,6 +46,8 @@ public final class ServerGroveController extends ServerChoreController {
 	/** Kinds with branches, whose own leaves hide a second top from below. */
 	private static final Set<String> BRANCHING = Set.of("oak", "acacia", "cherry");
 	private static final int CROWN_LOOKS = 2;
+	/** Of the 75 cells round a crown's top, so many seen make it a look at that crown. */
+	private static final int CROWN_CELLS_SEEN = 25;
 	private static final int MOST_PARTED = 8;
 	private static final Set<String> SOIL = Set.of("minecraft:grass_block", "minecraft:dirt", "minecraft:podzol", "minecraft:coarse_dirt", "minecraft:rooted_dirt", "minecraft:moss_block");
 
@@ -72,7 +74,8 @@ public final class ServerGroveController extends ServerChoreController {
 	private final Set<BlockPos> own = new HashSet<>();
 	/** Where the body steps back to for a look at the crown; null between looks. */
 	private Vec3 crownFrom;
-	private int crownLooks, crownTicks;
+	private int crownLooks, crownTicks, crownsUnseen;
+	private boolean crownSeen;
 	/** Leaves cut to see what they wrap beside the cut logs; -1 once that is done. */
 	private int parted;
 	private BlockPos partNext;
@@ -432,6 +435,7 @@ public final class ServerGroveController extends ServerChoreController {
 		cut = base;
 		crownFrom = null;
 		crownLooks = 0;
+		crownSeen = false;
 		parted = 0;
 		partNext = null;
 		lookUps = 0;
@@ -587,6 +591,9 @@ public final class ServerGroveController extends ServerChoreController {
 		int height = own.stream().mapToInt(BlockPos::getY).max().orElse(cut.getY()) - cut.getY();
 		if (ServerLookController.turnToward(player, Vec3.atCenterOf(cut.above(height))) && ++crownTicks % 6 == 0) scan(player);
 		if (crownTicks < LOOK_UP_TICKS) return running();
+		// A hill or another tree may stand before it: then nothing was seen that says it is clear.
+		BlockPos crown = cut.above(height);
+		crownSeen |= BlockPos.betweenClosedStream(crown.offset(-2, -1, -2), crown.offset(2, 1, 2)).filter(at -> known(player, at) != null).count() >= CROWN_CELLS_SEEN;
 		crownFrom = null;
 		crownLooks++;
 		if (hanging(player).isEmpty()) {
@@ -656,6 +663,7 @@ public final class ServerGroveController extends ServerChoreController {
 	private TickResult felledOne(ServerPlayer player) {
 		witnessFelled(player);
 		felled.add(base);
+		if (BRANCHING.contains(kind) && !crownSeen) crownsUnseen++;
 		leavesCut = 0;
 		stump = base;
 		clicked(player, true);
@@ -798,7 +806,8 @@ public final class ServerGroveController extends ServerChoreController {
 	@Override
 	String facts(ServerPlayer player) {
 		List<String> rows = new ArrayList<>();
-		if (!felled.isEmpty()) rows.add("felled " + felled.size() + " tree(s) at " + felled.stream().map(ServerChoreController::cell).collect(Collectors.joining(" and ")));
+		if (!felled.isEmpty()) rows.add("felled " + felled.size() + " tree(s) at " + felled.stream().map(ServerChoreController::cell).collect(Collectors.joining(" and "))
+				+ (crownsUnseen == 0 ? "" : " (" + crownsUnseen + " of them not looked at up to the crown: a branch may still hang there)"));
 		if (cut != null || felling != null && !player.level().getBlockState(base).is(BlockTags.LOGS)) rows.add("the tree at " + cell(base) + " is cut only in part"
 				+ (ladder.rungs.isEmpty() ? "" : ", " + ladder.rungs.size() + " log(s) set to stand on still there"));
 		if (cut == null && leftUp && ladder.carries(player)) rows.add("the body still stands on " + ladder.rungs.size() + " log(s) it set at " + cell(ladder.rungs.getFirst()));

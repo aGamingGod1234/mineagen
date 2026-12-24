@@ -13,13 +13,20 @@
 // Exit: 0 every order did its work, 1 one did not, 2 something could not be measured.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 
+const args = process.argv.slice(2);
+if (args.includes('--help')) { console.log('Usage: test-farm-live.mjs OUT_DIR [--rooms] [--room NAME] [--rounds N] [--places N] [--picks N] [--seed S] [--no-fields]\n' + EDIT_LOOP_HELP + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
+if (!args[0] || !process.env.ARENA_JAR || !process.env.ARENA_HEADLESS_SERVER_TEMPLATE || !process.env.SLOT_PORT_BASE) {
+	console.error('needs OUT_DIR, ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE and SLOT_PORT_BASE: nothing can be measured');
+	process.exit(2);
+}
 process.env.MINEAGEN_WORK_FARM ??= 'on';
 process.env.MINEAGEN_WORK_FARM_PICK ??= 'on';
 const { boot, fixtureTickRate } = await import('./watch-replay.mjs');
 const { damageCounter, deathCounter } = await import('./lib/damage-counter.mjs');
 
-const args = process.argv.slice(2), option = (name, fallback) => args.includes(name) ? Number(args[args.indexOf(name) + 1]) : fallback;
+const option = (name, fallback) => args.includes(name) ? Number(args[args.indexOf(name) + 1]) : fallback;
 const out = resolve(args[0]), places = option('--places', 10), seed = option('--seed', 24122026);
 const jar = resolve(process.env.ARENA_JAR), template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE;
 await mkdir(out, { recursive: true });
@@ -189,6 +196,12 @@ try {
 			await push(row, done && row.world.gateShut);
 		});
 		await room('raised', async () => { await run(`fill ${at(-5, 0, -5)} ${at(5, 0, 5)} minecraft:dirt`); await field(1); }, async row => push(row, await tended(row, 1, 80)));
+		// "Make a wheat farm here, 9x9 with water in the middle."
+		await room('nine-by-nine', async () => { await kit(['stone_hoe 1', 'wheat_seeds 64', 'wheat_seeds 16', 'water_bucket 1']); }, async row => {
+			await order(row, { job: 'crops', what: 'wheat', count: 80 });
+			row.world = { wheat: await changed(`fill ${at(-12, 0, -12)} ${at(12, 0, 12)} minecraft:wheat[age=7] replace minecraft:wheat`), water: await changed(`fill ${at(-12, -1, -12)} ${at(12, -1, 12)} minecraft:stone replace minecraft:water`) };
+			await push(row, row.state === 'SUCCEEDED' && row.world.wheat === 80 && row.world.water === 1);
+		});
 		const grown = async (kind, spots) => {
 			for (const [dx, dz] of spots) {
 				for (let i = 0; i < 20 && !await holds(at(dx, 0, dz), `${kind}_log`); i++) await run(`place feature minecraft:${kind} ${at(dx, 0, dz)}`);
@@ -239,10 +252,13 @@ try {
 			row.world = { bag: await held('pumpkin'), decoration: await changed(`fill ${at(-1, 1, 5)} ${at(1, 1, 5)} minecraft:stone replace minecraft:pumpkin`) };
 			await push(row, row.state === 'SUCCEEDED' && row.world.bag === 3 && row.world.decoration === 3);
 		});
-		await room('bamboo', async () => { for (const [dx, dz] of [[-3, 0], [0, 1], [3, 0], [1, 4]]) await run(`fill ${at(dx, 0, dz)} ${at(dx, 7, dz)} minecraft:bamboo`); await kit([]); }, async row => {
+		const STALKS = [[-3, 0], [0, 1], [3, 0], [1, 4]];
+		await room('bamboo', async () => { for (const [dx, dz] of STALKS) await run(`fill ${at(dx, 0, dz)} ${at(dx, 7, dz)} minecraft:bamboo`); await kit([]); }, async row => {
 			await order(row, { job: 'pick', what: 'bamboo', count: 16 });
-			row.world = { bag: await held('bamboo') };
-			await push(row, row.state === 'SUCCEEDED' && row.world.bag >= 16);
+			let roots = 0;
+			for (const [dx, dz] of STALKS) if (await holds(at(dx, 0, dz), 'bamboo')) roots++;
+			row.world = { bag: await held('bamboo'), roots };
+			await push(row, row.state === 'SUCCEEDED' && row.world.bag >= 16 && roots === STALKS.length);
 		});
 		await run('gamerule minecraft:random_tick_speed 3');
 		await run('forceload remove all');
@@ -257,8 +273,12 @@ try {
 	const cells = async ([ax, ay, az, bx, by, bz], kind) => {
 		const n = await cloned(`${ax} ${ay} ${az} ${bx} ${by} ${bz}`, ax, az, kind);
 		if (n === 0) return [];
+		if (n === (bx - ax + 1) * (by - ay + 1) * (bz - az + 1)) {
+			const all = [];
+			for (let x = ax; x <= bx; x++) for (let y = ay; y <= by; y++) for (let z = az; z <= bz; z++) all.push([x, y, z]);
+			return all;
+		}
 		const size = [bx - ax, by - ay, bz - az], long = size.indexOf(Math.max(...size));
-		if (size[long] === 0) return [[ax, ay, az]];
 		const mid = [ax, ay, az][long] + Math.floor(size[long] / 2), left = [ax, ay, az, bx, by, bz], right = [...left];
 		left[3 + long] = mid; right[long] = mid + 1;
 		return [...await cells(left, kind), ...await cells(right, kind)];
@@ -274,7 +294,7 @@ try {
 				await run('forceload remove all');
 				const [x, z] = near.slice(1).map(Number);
 				await load(x, z);
-				const found = await cells([x - 15, 60, z - 15, x + 16, 90, z + 16], wild.patch ? 'minecraft:water' : kind).catch(() => []);
+				const found = await cells([x - 15, 60, z - 15, x + 16, 88, z + 16], wild.patch ? 'minecraft:water' : kind).catch(() => []);
 				const at = wild.patch ? found.find(cell => cell[1] === 62) : found[Math.floor(random() * found.length)];
 				// The body starts on dry ground a short walk off, never in the water or in a tree.
 				for (let step = 0; at && !spot && step < 24; step++) {
@@ -296,14 +316,23 @@ try {
 			if (wild.patch) {
 				await kit(['sugar_cane 8']);
 				const before = await cells(box, kind);
-				// A bank: soil level with water beside it, open above.
+				// A bank: soil level with water beside it, open above. Read before the order; too few, or cane there already, is no place for a new patch.
+				const water = new Set((await cells([x - 12, feet - 5, z - 12, x + 12, feet, z + 12], 'minecraft:water')).map(cell => cell.join())), beside = new Set();
+				for (const cell of water) {
+					const [wx, wy, wz] = cell.split(',').map(Number);
+					for (const [cx, cz] of [[wx + 1, wz], [wx - 1, wz], [wx, wz + 1], [wx, wz - 1]])
+						if (!water.has([cx, wy, cz].join()) && Math.abs(cx - x) <= 12 && Math.abs(cz - z) <= 12) beside.add([cx, wy, cz].join());
+				}
 				let banks = 0;
-				for (const [wx, wy, wz] of await cells([x - 8, feet - 3, z - 8, x + 8, feet - 1, z + 8], 'minecraft:water'))
-					for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const soil of ['grass_block', 'dirt', 'sand']) if (/time is/i.test(await run(`execute if block ${wx + dx} ${wy} ${wz + dz} minecraft:${soil} if block ${wx + dx} ${wy + 1} ${wz + dz} #minecraft:air run time query gametime`))) banks++;
+				for (const cell of beside) {
+					const [cx, cy, cz] = cell.split(',').map(Number);
+					if (!await passed(`block ${cx} ${cy + 1} ${cz} #minecraft:air`)) continue;
+					for (const soil of ['grass_block', 'dirt', 'sand', 'mud', 'podzol', 'coarse_dirt']) if (await passed(`block ${cx} ${cy} ${cz} minecraft:${soil}`)) { banks++; break; }
+				}
+				if (banks < 8 || before.length) { results.thrownAgain++; index--; console.log(`${id} ${banks} bank cells, ${before.length} cane here, drawn again`); continue; }
 				await order(row, { job: 'crops', what: 'sugar_cane', count: 8, radius: 12 });
 				const roots = list => list.filter(([cx, cy, cz]) => !list.some(cell => cell[0] === cx && cell[1] === cy - 1 && cell[2] === cz)).length;
 				row.world = { rootsBefore: roots(before), banks, roots: roots(await cells(box, kind)) };
-				if (banks < 8) throw new Error(`only ${banks} bank cells here`);
 				await push(row, row.state === 'SUCCEEDED' && row.world.roots >= 8 && row.world.roots >= row.world.rootsBefore);
 			} else {
 				await kit([]);
@@ -315,7 +344,7 @@ try {
 					else if (wild.what === 'pumpkin') able += 1;
 					else if (has(cx, cy - 1, cz)) able += 1;
 				}
-				const count = Math.min(12, able);
+				const count = Math.min(12, Math.ceil(able * 2 / 3));
 				Object.assign(row, { able, count });
 				if (count === 0) { results.thrownAgain++; index--; console.log(`${id} nothing grown here, drawn again`); continue; }
 				await order(row, { job: 'pick', what: wild.what, count, radius: 12 });
@@ -410,4 +439,6 @@ try {
 const tally = {};
 for (const row of results.rows) { const t = tally[row.order] ??= { orders: 0, done: 0, invalid: 0 }; t.orders++; if (row.error) t.invalid++; else if (row.pass) t.done++; }
 console.log(JSON.stringify({ deaths: results.deaths, thrownAgain: results.thrownAgain, tally }));
-process.exitCode = !results.finished || results.rows.some(row => row.error) ? 2 : results.deaths === 0 && results.rows.every(row => row.pass) ? 0 : 1;
+if (results.deaths !== 0) results.rows.push({ name: 'deaths', pass: results.deaths === null ? null : false, failReason: `${results.deaths} deaths` });
+if (!results.finished) results.rows.push({ name: 'run', error: 'the run stopped before its last place' });
+await finishRun(results.rows.map((row, index) => ({ name: `${row.place ?? ''}-${row.order ?? row.name}`, failReason: row.message, startedAt: index, finishedAt: index, ...row })), { file: join(out, 'result.json') });

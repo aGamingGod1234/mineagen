@@ -35,7 +35,8 @@ public final class ServerFarmController extends ServerChoreController {
 	private static final int UP = 4, DOWN = 4;
 	/** A field begun from nothing with no number asked for. */
 	private static final int STARTER_PLOTS = 8;
-	private static final int MOST_PLOTS = 64;
+	/** The 9 by 9 field one water block wets. */
+	private static final int MOST_PLOTS = 81;
 	/** Grass cut at most for seeds; one in eight drops some. */
 	private static final int MOST_GRASS = 96;
 	private static final int LIGHT_TO_GROW = 9;

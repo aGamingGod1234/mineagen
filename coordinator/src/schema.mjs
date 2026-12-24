@@ -189,7 +189,8 @@ export function validateAction(value) {
 		case 'farm':
 			requireOneOf(action.job, 'action.job', FARM_JOBS);
 			if (action.what !== undefined) requireText(action.what, 'action.what', 64);
-			if (action.count !== undefined) requireIntRange(action.count, 'action.count', 1, 64);
+			// 81: the 9 by 9 field one water block wets.
+			if (action.count !== undefined) requireIntRange(action.count, 'action.count', 1, 81);
 			if (action.x !== undefined || action.y !== undefined || action.z !== undefined) requireCoordinates(action, true, 'action');
 			if (action.radius !== undefined) requireIntRange(action.radius, 'action.radius', 4, 16);
 			requireDuration(action.timeoutMs, 'action.timeoutMs');

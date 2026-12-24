@@ -67,7 +67,7 @@ test('work.farmPick adds one job; off nothing names it and it is refused', () =>
 
 test('farm arguments keep the bounds the body checks, and a running farm order is a step', () => {
 	const farm = (rest) => validateAction({ type: 'farm', job: 'crops', timeoutMs: 600_000, ...rest });
-	farm({}); farm({ x: 1, y: 64, z: -3, radius: 16, count: 64, what: 'minecraft:wheat' });
-	for (const bad of [{ job: 'fish' }, { count: 0 }, { count: 65 }, { radius: 3 }, { radius: 17 }, { x: 1 }, { what: 'w'.repeat(65) }, { itemId: 'minecraft:wheat' }]) assert.throws(() => farm(bad), JSON.stringify(bad));
+	farm({}); farm({ x: 1, y: 64, z: -3, radius: 16, count: 81, what: 'minecraft:wheat' });
+	for (const bad of [{ job: 'fish' }, { count: 0 }, { count: 82 }, { radius: 3 }, { radius: 17 }, { x: 1 }, { what: 'w'.repeat(65) }, { itemId: 'minecraft:wheat' }]) assert.throws(() => farm(bad), JSON.stringify(bad));
 	assert.ok(STEP_ACTIONS.has('farm'));
 });
