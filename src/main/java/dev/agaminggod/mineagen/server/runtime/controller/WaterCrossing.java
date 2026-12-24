@@ -61,7 +61,7 @@ final class WaterCrossing {
 	private static final int CELLS_PER_TICK = 400;
 	private static final int LOOK_REACH = 4, RECALL_REACH = 9;
 	/** From the top of the water the shore shows further off than a dig looks. */
-	private static final int SHORE_REACH = 24;
+	private static final int SHORE_REACH = 14, TOP_REACH = 24;
 	private static final int MAX_FLOATS = 6, FLOATS_APART = 8;
 	private static final int PLUG_TICKS = 40;
 	private static final double FLOATS_LOW = 0.5D;
@@ -147,7 +147,7 @@ final class WaterCrossing {
 			@Override public int rest(int x, int y, int z) { return toward.rest(x, y, z); }
 			@Override public boolean mayEnd(int x, int y, int z) { return toward.mayEnd(x, y, z) && !ends.contains(new BlockPos(x, y, z)); }
 			@Override public boolean mayFloat(int x, int y, int z) {
-				if (floated.size() >= MAX_FLOATS || planned.distManhattan(new BlockPos(x, y, z)) < 3) return false;
+				if (floated.size() >= MAX_FLOATS || y - planned.getY() < 3 && Math.abs(x - planned.getX()) + Math.abs(z - planned.getZ()) < FLOATS_APART) return false;
 				for (BlockPos before : floated) if (before.distManhattan(new BlockPos(x, y, z)) < FLOATS_APART) return false;
 				return true;
 			}
@@ -576,11 +576,13 @@ final class WaterCrossing {
 
 	/** Up through the water to its top, and from the top to its shores. */
 	private void lookFromWater(ServerPlayer player) {
-		BlockPos body = player.blockPosition();
-		int reach = player.isUnderWater() ? 0 : SHORE_REACH;
-		for (int dy = reach == 0 ? 1 : -2; dy <= (reach == 0 ? SHORE_REACH : 3); dy++) for (int dx = -reach; dx <= reach; dx++) for (int dz = -reach; dz <= reach; dz++) {
+		SeenTerrain.Reader<BlockState> sight = SeenTerrain.of(player);
+		BlockPos body = BlockPos.containing(player.getX(), player.getY() + FLOATS_LOW, player.getZ());
+		boolean under = player.isUnderWater();
+		int reach = under ? 0 : SHORE_REACH;
+		for (int dy = 0; dy <= (under ? TOP_REACH : 1); dy++) for (int dx = -reach; dx <= reach; dx++) for (int dz = -reach; dz <= reach; dz++) {
 			BlockPos cell = body.offset(dx, dy, dz);
-			BlockState state = SeenTerrain.remembered(player, cell.getX(), cell.getY(), cell.getZ());
+			BlockState state = sight.known(cell.getX(), cell.getY(), cell.getZ());
 			if (state != null) note(player, cell, state);
 		}
 	}

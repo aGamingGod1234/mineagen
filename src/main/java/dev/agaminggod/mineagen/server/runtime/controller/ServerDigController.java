@@ -371,6 +371,8 @@ public final class ServerDigController implements ServerController {
 	private boolean walksOver;
 	/** A crossing that found no way ends the dig: it never begins again. */
 	private boolean noCrossing;
+	/** The crossing took the place of another turn away from water; when it finds no way, the dig turns after all. */
+	private boolean crossesEarly, noEarlyCrossing;
 
 	/** A dig begun again: where the one before it stopped and at which of the body's ticks, and the height of its tunnel. */
 	private BlockPos wentOnFrom;
@@ -499,6 +501,13 @@ public final class ServerDigController implements ServerController {
 		}
 		feet = null;
 		if (state == WaterCrossing.State.FAILED) {
+			if (crossesEarly) {
+				crossesEarly = false;
+				noEarlyCrossing = true;
+				feet = here;
+				restartHere();
+				return TickResult.running(progress(player));
+			}
 			String tried = "; no way through it from " + cell(crossing.began()) + ": " + crossing.why();
 			noCrossing = true;
 			return stop(player, "WATER_AHEAD", (afterPlace == null ? "Water in the way" : afterPlace) + tried);
@@ -510,6 +519,7 @@ public final class ServerDigController implements ServerController {
 		heading = ways.stream().filter(way -> !wetStep(player, here, way)).findFirst().orElse(ways.getFirst());
 		offCourse = true;
 		detourSteps = heading == order ? 0 : DETOUR_STEPS;
+		crossesEarly = false;
 		if (round != null) round.elsewhere();
 		feet = here;
 		restartHere();
@@ -2687,6 +2697,14 @@ public final class ServerDigController implements ServerController {
 
 	/** After walling off a cell that let water in: dig on along another heading (never back up the cut), else stop. */
 	private TickResult turnFromWater(ServerPlayer player) {
+		// One turn is quicker than going through; turning again and again uses up the blocks the order may mine.
+		if (turns > 0 && !noEarlyCrossing) {
+			TickResult past = crossWater(player, "WATER_AHEAD");
+			if (past != null) {
+				crossesEarly = true;
+				return past;
+			}
+		}
 		if (round != null && !round.another(left(feet == null ? player.blockPosition() : feet), player.level().getGameTime()))
 			return stop(player, "WATER_AHEAD", afterPlace + "; met water " + round.meets() + " times and found no way round it");
 		TickResult turned = turnFrom(player, null);

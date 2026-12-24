@@ -211,7 +211,8 @@ final class WaterPlan {
 		}
 		switch (kind(floor)) {
 			case ROCK, SHUT -> { }
-			case UNKNOWN -> { price += LOOK; unseen = true; }
+			// Beside the water the body swims in there is more of it, until ground shows.
+			case UNKNOWN -> { if (at.afloat) return; price += LOOK; unseen = true; }
 			case OPEN, FLOW, WATER -> {
 				// The block goes against the ground the body stands on, or whatever holds it from beside or below.
 				if ((move != Move.LEVEL || at.afloat) && hold(floor, cut, cut.size()) < 2) return;
