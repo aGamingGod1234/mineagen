@@ -57,6 +57,7 @@ import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Quaternionf;
 import org.slf4j.Logger;
@@ -112,6 +113,11 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 
 	public static GpuTextureView light() {
 		return light;
+	}
+
+	/** The window's flat projection, with near and far the way round this version's depth wants them. */
+	public static Matrix4f flat(float left, float right, float bottom, float top, float before, float behind) {
+		return new Matrix4f().setOrtho(left, right, bottom, top, behind, -before, RenderSystem.getDevice().getDeviceInfo().isZZeroToOne());
 	}
 
 	/** The game's own maker of block pictures, with the player's own settings. Client thread. */

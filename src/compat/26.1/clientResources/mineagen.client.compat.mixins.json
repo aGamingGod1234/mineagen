@@ -13,6 +13,7 @@
     "ItemInHandRendererPovMixin",
     "LevelRendererPovMixin",
     "LevelRendererProgressAccessor",
-    "ScreenEffectRendererPovMixin"
+    "ScreenEffectRendererPovMixin",
+    "WindowLightMixin"
   ]
 }

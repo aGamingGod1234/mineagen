@@ -1,8 +1,7 @@
 package dev.agaminggod.mineagen.client.gui.ground;
 
+import dev.agaminggod.mineagen.client.compat.WindowRegion;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.chunk.RenderSectionRegion;
-import net.minecraft.client.renderer.chunk.SectionCopy;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -10,14 +9,14 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 
 /** The blocks of the window as the game's section mesher asks for them; only biome colours still come from the world. */
-final class RealGroundRegion extends RenderSectionRegion {
+final class RealGroundRegion extends WindowRegion {
 	private final RealGroundBlocks blocks;
 	private final int x;
 	private final int y;
 	private final int z;
 
 	RealGroundRegion(ClientLevel level, RealGroundBlocks blocks) {
-		super(level, 0, 0, 0, new SectionCopy[0]);
+		super(level);
 		this.blocks = blocks;
 		x = blocks.cells.x;
 		y = blocks.cells.y;

@@ -1,6 +1,5 @@
 package dev.agaminggod.mineagen.client.gui.ground;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import dev.agaminggod.mineagen.client.compat.RealGroundRenderer;
 import dev.agaminggod.mineagen.client.mixin.GuiGraphicsExtractorAccessor;
 import java.util.List;
@@ -215,7 +214,7 @@ public final class GroundWindow {
 		movedRight = (float) (rx * dx + rz * dz) * edge / scale;
 		movedDown = (float) -(ux * dx + uy * dy + uz * dz) * edge / scale;
 		float width = (x1 - x0) * scale / edge, height = (y1 - y0) * scale / edge;
-		Matrix4f flat = new Matrix4f().setOrtho(-width / 2, width / 2, -height * (1 - FEET), height * FEET, BEHIND, -BEFORE, RenderSystem.getDevice().getDeviceInfo().isZZeroToOne());
+		Matrix4f flat = RealGroundRenderer.flat(-width / 2, width / 2, -height * (1 - FEET), height * FEET, BEFORE, BEHIND);
 		float yaw = (float) Math.toDegrees(Math.atan2(corner.ax + corner.bx, -(corner.az + corner.bz)));
 		BlockPos cracked = life.cracked();
 		// As the window shows it: nothing while the block is cut away.
