@@ -415,6 +415,12 @@ public final class ServerPlanController implements ServerController {
 			for (int up = 2; up <= 6; up++) { BlockState over = known(player, node.at().above(up)); if (over != null && over.is(BlockTags.LEAVES)) { worth -= 4.0D; break; } }
 			if (worth > bestWorth) { bestWorth = worth; best = node.at(); }
 		}
+		if (TRACE) {
+			BlockPos feet = player.blockPosition();
+			StringBuilder round = new StringBuilder();
+			for (int y = -1; y <= 2; y++) for (Direction way : Direction.Plane.HORIZONTAL) for (int far = 0; far <= 2; far++) { BlockState there = known(player, feet.relative(way, far).above(y)); round.append(way.getName().charAt(0)).append(far).append('y').append(y).append('=').append(there == null ? "?" : describe(there)).append(' '); }
+			trace(player, "scouts " + search.spots.size() + " spots, " + lastSeen.size() + " cells seen; " + round);
+		}
 		if (best == null) return fail(player, "BUILD_NO_SITE", noSite);
 		LOGGER.info("[plan] {} walks from {} to {} to look for a place", name(player), xyz(player.blockPosition()), xyz(best));
 		walkTo(player, best, now);
