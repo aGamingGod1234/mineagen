@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Blocks;
@@ -34,6 +35,7 @@ public final class SafeStepSearchVerification {
 
 	public static int verify() throws Exception {
 		assertions = 0;
+		verifyCompass();
 		verifySearch();
 		net.minecraft.SharedConstants.tryDetectVersion();
 		net.minecraft.server.Bootstrap.bootStrap();
@@ -56,6 +58,16 @@ public final class SafeStepSearchVerification {
 		return assertions;
 	}
 
+	/** The compass word for where a view points: a yaw of 0 looks along +z, south, and 90 along -x, west. */
+	private static void verifyCompass() {
+		double half = Math.cos(Math.toRadians(67.5D));
+		for (int yaw = -540; yaw <= 540; yaw += 5) {
+			double x = -Math.sin(Math.toRadians(yaw)), z = Math.cos(Math.toRadians(yaw));
+			String word = (z > half ? "S" : z < -half ? "N" : "") + (x > half ? "E" : x < -half ? "W" : "");
+			check(SafeStep.compass(yaw).equals(word), "yaw " + yaw + " is " + word);
+		}
+	}
+
 	private static void verifySearch() {
 		Random random = new Random(24L);
 		int found = 0, stay = 0, exact = 0, cut = 0, up = 0, down = 0, landed = 0;
@@ -67,14 +79,14 @@ public final class SafeStepSearchVerification {
 			Map<GridPosition, Integer> counted = ground.stepsTo(feet, maxSteps, maxDrop);
 			Map<GridPosition, GridPosition> told = maxDrop == Integer.MAX_VALUE && random.nextBoolean()
 					? SafeStep.reachable(ground, feet, maxSteps, 10_000) : SafeStep.reachable(ground, feet, maxSteps, 10_000, maxDrop);
-			check(told.keySet().equals(counted.keySet()), where + ": reaches " + told.keySet() + ", counted " + counted.keySet());
+			check(told.keySet().equals(counted.keySet()), () -> where + ": reaches " + told.keySet() + ", counted " + counted.keySet());
 			for (var entry : told.entrySet()) {
 				GridPosition cell = entry.getKey(), parent = entry.getValue();
 				if (cell.equals(feet)) {
-					check(parent == null, where + ": the feet come from nowhere");
+					check(parent == null, () -> where + ": the feet come from nowhere");
 					continue;
 				}
-				check(counted.get(parent) == counted.get(cell) - 1 && ground.stepsFrom(parent, maxDrop).contains(cell), where + ": " + parent + " leads to " + cell);
+				check(counted.get(parent) == counted.get(cell) - 1 && ground.stepsFrom(parent, maxDrop).contains(cell), () -> where + ": " + parent + " leads to " + cell);
 				if (cell.y() > parent.y()) up++;
 				if (cell.y() < parent.y()) down++;
 			}
@@ -83,7 +95,7 @@ public final class SafeStepSearchVerification {
 			int far = few.keySet().stream().mapToInt(counted::get).max().orElseThrow();
 			check(few.size() >= Math.min(maxCells, counted.size()) && few.size() <= maxCells + 3 && counted.keySet().containsAll(few.keySet())
 					&& counted.entrySet().stream().allMatch(entry -> entry.getValue() >= far || few.containsKey(entry.getKey())),
-					where + ": the nearest " + maxCells + " cells, told " + few.keySet());
+					() -> where + ": the nearest " + maxCells + " cells, told " + few.keySet());
 			if (few.size() < counted.size()) cut++;
 
 			for (int threat = 0; threat < 4; threat++) {
@@ -99,7 +111,7 @@ public final class SafeStepSearchVerification {
 						: SafeStep.awayPath(ground, feet, x, z, maxSteps, 10_000, minGain, refused::contains, maxDrop);
 				Away away = Away.count(told, told.keySet(), feet, x, z, minGain, refused::contains);
 				String asked = where + ", threat " + x + " " + z + ", at least " + minGain + " farther, not " + refused;
-				check(away.allows(path), asked + ": goes " + path + ", counted " + away);
+				check(away.allows(path), () -> asked + ": goes " + path + ", counted " + away);
 				if (path == null) stay++;
 				else found++;
 				if (path != null && Math.abs(away.gain - minGain) < 1.0E-9D) exact++;
@@ -107,13 +119,9 @@ public final class SafeStepSearchVerification {
 
 			for (int probe = 0; probe < 12; probe++) {
 				GridPosition cell = new GridPosition(feet.x() + random.nextInt(7) - 3, 1 + random.nextInt(6), feet.z() + random.nextInt(7) - 3);
-				GridPosition footing = cell;
-				if (!ground.stands(cell) && ground.passes(cell.below())) {
-					if (ground.stands(cell.below())) footing = cell.below();
-					else if (ground.passes(cell.below(2)) && ground.stands(cell.below(2))) footing = cell.below(2);
-				}
-				check(SafeStep.standing(ground, cell, true).equals(cell), where + ": a supported body stands where it is, " + cell);
-				check(SafeStep.standing(ground, cell, false).equals(footing), where + ": an airborne body at " + cell + " lands in "
+				GridPosition footing = ground.landing(cell);
+				check(SafeStep.standing(ground, cell, true).equals(cell), () -> where + ": a supported body stands where it is, " + cell);
+				check(SafeStep.standing(ground, cell, false).equals(footing), () -> where + ": an airborne body at " + cell + " lands in "
 						+ SafeStep.standing(ground, cell, false) + ", counted " + footing);
 				if (!footing.equals(cell)) landed++;
 			}
@@ -165,6 +173,7 @@ public final class SafeStepSearchVerification {
 				boolean here = x == 0 && z == 0;
 				int floor = here || random.nextInt(4) >= rough ? base : Math.max(0, base + random.nextInt(7) - 4);
 				for (int y = 0; y <= 9; y++) cells.put(new GridPosition(x, y, z), y < floor ? Cell.BLOCKED : y == floor ? Cell.SAFE_SUPPORT : Cell.CLEAR);
+				if (random.nextInt(12) == 0) for (int y = 0; y <= 9; y++) noJump.add(new GridPosition(x, y, z));
 				if (here) continue;
 				if (random.nextInt(30) < bad) cells.put(new GridPosition(x, floor, z), Cell.HAZARD);
 				if (random.nextInt(12) == 0) for (int deep = random.nextInt(3); deep >= 0; deep--) cells.put(new GridPosition(x, Math.max(0, floor - deep), z), Cell.WATER);
@@ -176,32 +185,38 @@ public final class SafeStepSearchVerification {
 			feet = new GridPosition(0, base + 1, 0);
 			if (random.nextInt(8) == 0) cells.put(feet.above(2), Cell.BLOCKED);
 			if (random.nextInt(4) == 0) flows.add(feet);
-			for (GridPosition cell : cells.keySet().stream().sorted(java.util.Comparator.comparingInt(GridPosition::x)
-					.thenComparingInt(GridPosition::y).thenComparingInt(GridPosition::z)).toList()) if (random.nextInt(12) == 0) noJump.add(cell);
 		}
 
 		@Override public Cell cellAt(GridPosition position) { return cells.getOrDefault(position, Cell.UNLOADED); }
 		@Override public boolean lavaFlowsInto(GridPosition position) { return flows.contains(position); }
 		@Override public boolean canJumpFrom(GridPosition position) { return !noJump.contains(position); }
 
-		private boolean is(GridPosition cell, Cell... kinds) {
-			return List.of(kinds).contains(cellAt(cell));
+		private boolean fits(GridPosition cell) {
+			Cell kind = cellAt(cell);
+			return kind == Cell.CLEAR || kind == Cell.CLIMBABLE;
 		}
 
 		/** A body part fits: air, a ladder or water. */
 		boolean passes(GridPosition cell) {
-			return is(cell, Cell.CLEAR, Cell.CLIMBABLE, Cell.WATER);
+			return fits(cell) || cellAt(cell) == Cell.WATER;
 		}
 
 		/** On solid ground, on a ladder with room for the head, or in water. */
 		boolean stands(GridPosition cell) {
-			boolean head = is(cell.above(), Cell.CLEAR, Cell.CLIMBABLE);
+			boolean head = fits(cell.above());
 			return switch (cellAt(cell)) {
 				case WATER -> passes(cell.above());
 				case CLIMBABLE -> head;
-				case CLEAR -> head && is(cell.below(), Cell.SAFE_SUPPORT);
+				case CLEAR -> head && cellAt(cell.below()) == Cell.SAFE_SUPPORT;
 				default -> false;
 			};
+		}
+
+		/** Where a body in the air here comes down, up to two cells below, else the cell it is in. */
+		GridPosition landing(GridPosition cell) {
+			if (stands(cell) || !passes(cell.below())) return cell;
+			if (stands(cell.below())) return cell.below();
+			return stands(cell.below(2)) ? cell.below(2) : cell;
 		}
 
 		/** The cells one step away: level, else one up with room to jump, else down at most three through open air. */
@@ -261,13 +276,13 @@ public final class SafeStepSearchVerification {
 
 			for (int asked = 0; asked < 8; asked++) {
 				List<GridPosition> cells = new ArrayList<>();
-				boolean missing = false;
 				for (int count = random.nextInt(3); count >= 0; count--) {
 					GridPosition cell = feet.offset(random.nextInt(7) - 3, 0, random.nextInt(7) - 3);
 					cells.add(cell);
-					for (int[] side : SIDES) for (int y = floor; y <= floor + 1; y++) missing |= seen.known(cell.x() + side[0], y, cell.z() + side[1]) == null;
 				}
-				check(SafeStep.unseenBeside(fixture.player, cells) == missing, where + ": ground beside " + cells + (missing ? " was not all seen" : " was all seen"));
+				boolean missing = cells.stream().anyMatch(cell -> java.util.Arrays.stream(SIDES).anyMatch(side ->
+						seen.known(cell.x() + side[0], cell.y(), cell.z() + side[1]) == null || seen.known(cell.x() + side[0], cell.y() - 1, cell.z() + side[1]) == null));
+				check(SafeStep.unseenBeside(fixture.player, cells) == missing, () -> where + ": ground beside " + cells + (missing ? " was not all seen" : " was all seen"));
 				if (missing) unseen++;
 				else seenAll++;
 			}
@@ -275,7 +290,7 @@ public final class SafeStepSearchVerification {
 			// The way in is chosen over a farther cell off it.
 			WalkabilityView world = SafeStep.knownTerrain(fixture.player);
 			Map<GridPosition, GridPosition> parents = SafeStep.reachable(world, feet, 6, 10_000);
-			check(SafeStep.reachable(fixture.player, 6, 10_000).equals(parents), where + ": a body's cells are those of what it has seen");
+			check(SafeStep.reachable(fixture.player, 6, 10_000).equals(parents), () -> where + ": a body's cells are those of what it has seen");
 			double x = cx + random.nextDouble() * 9.0D - 4.0D, z = cz + random.nextDouble() * 9.0D - 4.0D;
 			List<GridPosition> walked = new ArrayList<>();
 			for (GridPosition cell : parents.keySet()) if (random.nextInt(8) == 0) walked.add(cell);
@@ -285,8 +300,8 @@ public final class SafeStepSearchVerification {
 			Away along = Away.count(parents, new HashSet<>(walked), feet, x, z, 2.0D, refused::contains);
 			Away any = Away.count(parents, parents.keySet(), feet, x, z, 2.0D, refused::contains);
 			List<GridPosition> path = SafeStep.awayPath(fixture.player, x, z, 6, 10_000, 2.0D, refused::contains, 3, walked);
-			check((along.paths.isEmpty() ? any : along).allows(path), where + ", threat " + x + " " + z + ", came by " + walked + ", not " + refused + ": goes " + path);
-			check(any.allows(SafeStep.awayPath(fixture.player, x, z, 6, 10_000, 2.0D, refused::contains, 3)), where + ": with no way in the farthest cell is taken");
+			check((along.paths.isEmpty() ? any : along).allows(path), () -> where + ", threat " + x + " " + z + ", came by " + walked + ", not " + refused + ": goes " + path);
+			check(any.allows(SafeStep.awayPath(fixture.player, x, z, 6, 10_000, 2.0D, refused::contains, 3)), () -> where + ": with no way in the farthest cell is taken");
 			if (path == null) none++;
 			else if (along.paths.isEmpty()) other++;
 			else wayIn++;
@@ -296,16 +311,21 @@ public final class SafeStepSearchVerification {
 			var body = (EndermanHuntTickVerification.ForestBody) fixture.player;
 			fixture.move(new Vec3(cx + 0.5D, floor + 1.0D + height, cz + 0.5D));
 			body.airborne(true);
-			check(SafeStep.standing(fixture.player).equals(height <= 2 ? feet : feet.above(height)), where + ": " + height + " up, stands in " + SafeStep.standing(fixture.player));
+			check(SafeStep.standing(fixture.player).equals(height <= 2 ? feet : feet.above(height)), () -> where + ": " + height + " up, stands in " + SafeStep.standing(fixture.player));
 			body.airborne(false);
-			check(SafeStep.standing(fixture.player).equals(feet.above(height)), where + ": a held body stands where it is, not in " + SafeStep.standing(fixture.player));
+			check(SafeStep.standing(fixture.player).equals(feet.above(height)), () -> where + ": a held body stands where it is, not in " + SafeStep.standing(fixture.player));
 		}
 		check(unseen > 80 && seenAll > 80 && wayIn > 12 && other > 5 && none > 1, "every kind of floor came up: " + unseen + " with unseen ground beside, " + seenAll
 				+ " without, " + wayIn + " ways back by the way in, " + other + " others, " + none + " none");
 	}
 
 	private static void check(boolean condition, String what) {
+		check(condition, () -> what);
+	}
+
+	/** The text is made only for a failure: these are asked tens of thousands of times. */
+	private static void check(boolean condition, Supplier<String> what) {
 		assertions++;
-		if (!condition) throw new AssertionError(what);
+		if (!condition) throw new AssertionError(what.get());
 	}
 }
