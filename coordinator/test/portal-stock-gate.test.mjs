@@ -267,6 +267,15 @@ test('the portal stock check still catches a crossing after a same-side approach
 	assert.match((await h.step(walk(104.5, 695.5))).stockedFirst, /^Stock first/);
 });
 
+test('with portal.readyCrossing off a walk to the near side is checked as before', async t => {
+	const saved = process.env.MINEAGEN_READY_CROSSING;
+	t.after(() => { if (saved === undefined) delete process.env.MINEAGEN_READY_CROSSING; else process.env.MINEAGEN_READY_CROSSING = saved; });
+	process.env.MINEAGEN_READY_CROSSING = 'off';
+	const h = await harness(t, { observation: () => sample(), stock: () => ({ ...STOCK, portals: [{ ...PORTAL, axis: 'z' }] }) });
+	assert.match((await h.step(walk(106.5, 695.5))).stockedFirst, /first/i);
+	assert.equal(h.walksToPortal(), 0);
+});
+
 for (const [name, target] of [
 	['opposite side', { x: 103, y: 64, z: 695 }],
 	['other interior cell', { x: 104.5, y: 64, z: 696.5 }],

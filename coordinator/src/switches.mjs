@@ -169,6 +169,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'route.forestPearls', env: 'MINEAGEN_ROUTE_FOREST_PEARLS', side: 'coordinator', default: true, parser: OFF_EXACT, status: 'default-on',
 		reason: 'In the Nether, standing in a warped forest with pearls short, the route line names the enderman hunt there before the fortress.',
 		readers: ['coordinator/src/skill-fits.mjs routeLine (per call, process.env)'] }),
+	// coordinator/src/fortress-focus.mjs focusOn: per call.
+	entry({ name: 'fortress.focus', env: 'MINEAGEN_FORTRESS_FOCUS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'With a fortress seen nearby and blaze rods still short, the search for its spawner leads the plan and the route for two minutes, through a retreat or a rest, and advice to fight waits while the body is in danger. Off leads as before.',
+		readers: ['coordinator/src/fortress-focus.mjs focusOn (per call)'] }),
 	// coordinator/src/obtain-runner.mjs FILL_EDGE: read once at module load.
 	entry({ name: 'obtain.fillEdge', env: 'MINEAGEN_OBTAIN_FILL_EDGE', side: 'coordinator', default: true, parser: OFF_EXACT, status: 'default-on',
 		reason: 'A walk to water that ends at an edge over water 3-8 blocks below digs down beside the drop and fills there (room kit-gate-6); off is the A/B off arm.',
@@ -228,6 +232,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.unarmouredFloor', env: 'MINEAGEN_UNARMOURED_FLOOR', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A fight with under 6 armour keeps the steady retreat (7) and cover (6) floors instead of the fight 4; in 8 fresh games on main 069e471, 40 of 42 deaths had no armour on. off is the A/B off arm.',
 		readers: ['coordinator/src/reflexes.mjs materializeDefault (per call)'] }),
+	// coordinator/src/retreat-recovery.mjs finishFirst: per call.
+	entry({ name: 'retreat.finishFirst', env: 'MINEAGEN_RETREAT_FINISH', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'A body chased at low health that can still heal finishes its escape or meal first: for up to 8 s a new fight, a rod hunt or a walk straight into the chaser is refused, and it uses the careful retreat and meal lines at once. Off is as before.',
+		readers: ['coordinator/src/retreat-recovery.mjs finishFirst (per call)'] }),
 	// coordinator/src/night-cover.mjs nightMoveStop(..., { environment }): per call.
 	entry({ name: 'night.cover', env: 'MINEAGEN_NIGHT_COVER', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Keeps an unarmoured bot under cover on its first night; off restores the old climb-out for room A/Bs (#117).',
@@ -541,7 +549,7 @@ export const SWITCHES = Object.freeze([
 	// coordinator/src/native-tool-runtime.mjs #olderOrder(): per body order.
 	entry({ name: 'orders.concurrentPlan', env: 'MINEAGEN_CONCURRENT_PLAN', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Use the current turn during a long step to prepare one conditional successor and reduce time standing still.',
-		readers: ['coordinator/src/native-tool-runtime.mjs #executeStep'],
+		readers: ['coordinator/src/native-tool-runtime.mjs #executeAfterSuccess and #executeAction (per order)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'In paired games reduce median idle time after long steps without more deaths or duplicate starts.' } }),
 	entry({ name: 'orders.newerTakesOver', env: 'MINEAGEN_ORDERS_NEWER_TAKES_OVER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'A new order takes over from the one still running when the AI already knew that one was running (told at least a second before). Before, the new order was thrown back and the AI had to cancel first. In 24 full games on main (18 to 22 Dec) that happened 112 times, in every game, and 93 times the AI sent the same kind of order again (median 5 s later). Orders written together, the same order again, and hand or eye steps leave the running order alone.',

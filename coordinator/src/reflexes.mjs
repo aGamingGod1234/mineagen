@@ -1,4 +1,4 @@
-import { canHeal, urgentRetreat } from './retreat-recovery.mjs';
+import { canHeal, finishFirst, urgentRetreat } from './retreat-recovery.mjs';
 import { RULE_LIFETIMES, lifetimeEnded, lifetimeStart } from './danger-contexts.mjs';
 import { getSwitch } from './switches.mjs';
 
@@ -110,7 +110,7 @@ export function resolveAutoStance(observation, previous = 'steady') {
 	// A pursuer can land another hit before the normal stance dwell. Keep the higher
 	// floor during recovery even if the old fight is still active under the sprint. A body that
 	// cannot heal gains nothing by leaving a fight, so it keeps the fight's own floor.
-	if (canHeal(observation) && (urgentRetreat(observation) || previous === 'cautious' && observation?.player?.health < CAUTIOUS_CLEAR_HEALTH)) return 'cautious';
+	if (finishFirst() && canHeal(observation) && (urgentRetreat(observation) || previous === 'cautious' && observation?.player?.health < CAUTIOUS_CLEAR_HEALTH)) return 'cautious';
 	if (action?.active === true && STANCE_FIGHTS.has(action.actionType)) return 'fight';
 	if (dimension === 'minecraft:the_nether' || dimension === 'minecraft:the_end') return 'cautious';
 	const health = observation?.player?.health;
@@ -137,7 +137,7 @@ export function materializeDefault(rule, stance = 'steady', armor = null, health
 		// Full hunger plus saturation enables rapid regeneration. Change only a number,
 		// so the mod carries an ongoing meal and its cooldown through the transition.
 		for (const condition of copy.when) {
-			if (condition.type === 'hunger_below' && Number.isFinite(health) && health < CAUTIOUS_CLEAR_HEALTH) condition.value = 20;
+			if (condition.type === 'hunger_below' && finishFirst() && Number.isFinite(health) && health < CAUTIOUS_CLEAR_HEALTH) condition.value = 20;
 			if (condition.type === 'hostile_near' && condition.not === true) condition.within = EAT_HURT_HOSTILE_RANGE;
 		}
 	}

@@ -238,3 +238,17 @@ test('a failed step aside goes on to the next wanted block', async () => {
 	assert.deepEqual([commands.at(-1).arguments.x, commands.at(-1).arguments.z], [-2, 2]);
 	assert.equal(result.reasonCode, 'GATHER_DONE');
 });
+
+test('danger or a lost footing after the step aside goes on to the next wanted block', async () => {
+	for (const spoil of [(o) => { o.player.heardLava = { distance: 11 }; }, (o) => { o.player.recentDamage = { source: 'fall' }; },
+		(o) => { o.player.threats = [{ type: 'minecraft:zombie', distance: 3 }]; }, (o) => { o.blocks.splice(0, 1); }]) {
+		const { result, commands, walks } = await floorGather({ change: ({ actionType, o, digs }) => {
+			if (actionType !== 'look_at' || digs !== 1 || o.blocks.some((b) => b.z === 2)) return;
+			o.blocks.push({ ...o.blocks[0], x: -1, z: 2 });
+			spoil(o);
+		} });
+		assert.equal(walks, 1, String(spoil));
+		assert.deepEqual([commands.at(-1).actionType, commands.at(-1).arguments.x, commands.at(-1).arguments.z], ['break_block', -1, 2], String(spoil));
+		assert.equal(result.reasonCode, 'GATHER_DONE', String(spoil));
+	}
+});

@@ -6,6 +6,10 @@ import { survivalDangerShown } from './observation-facts.mjs';
 
 const slow = new Set(['travel_to', 'dig_to', 'mine', 'build', 'build_shelter']);
 const movement = new Set(['travel_to', 'dig_to', 'navigate_to', 'move_to']);
+// An answer to a mob is never held back for a step that has ended or gone wrong.
+const defence = /^(fight_target|fight_until|flee_from|use_ranged|block_with_shield|attack)$/;
+const refuse = message => ({ refused: message });
+const sameOrder = (a, b) => a.actionType === b.actionType && JSON.stringify(a.arguments) === JSON.stringify(b.arguments);
 
 // Offer only the exact destination. Nearby ore may be on the far side of a wall.
 export function mineTarget(target, observation, arrival = false) {
@@ -39,8 +43,8 @@ function needsPlan(slot, tool) {
 	return slot.invited || slot.counted || tool.actionType === 'mine_vein';
 }
 
-// A cancelled or spent slot stays until the next offer so a late answer
-// cannot become an unconditional order.
+// While the first step runs, one further step may wait for it. Once it has ended the body is free again: a step written
+// as its follow-up is told once if the first went wrong, and every later one is an ordinary order.
 export class ConcurrentPlans {
 	#slots = new Map();
 
@@ -86,7 +90,8 @@ export class ConcurrentPlans {
 		return { verb: 'mine', target: { x, y, z }, why: `Mine the visible ${slot.oreOrLog.slice(10)} after reaching it.` };
 	}
 
-	claim({ agentId, turnId, tool }) {
+	/** The plan slot this order takes, null for an ordinary order, or { refused: why }. running: the body's current action id. */
+	claim({ agentId, turnId, tool }, running = null) {
 		const slot = this.#slots.get(agentId);
 		if (!slot || tool.step?.verb === 'escape') return null;
 		// Only a step in the inviting turn can omit the handle. Naming the
@@ -94,20 +99,42 @@ export class ConcurrentPlans {
 		const explicit = tool.after === slot.after;
 		if (!explicit) {
 			if (slot.turnId !== turnId || !tool.step) return null;
-			if (!slot.invited) return slot.chained ? false : null;
-		}
+			if (!slot.invited && !slot.chained) return null;
+			const lost = slot.cancelled || slot.hurt, supported = tool.kind === 'start_action' && !tool.keepGoing && !tool.reflexes;
+			if (defence.test(tool.actionType) && (lost || slot.claimed)) return null;
+			if (slot.pending) return refuse('One step already waits for the running one. End your turn.');
+			if (running === slot.after) {
+				if (!slot.invited || lost) return refuse('Not queued: the step before it still runs and cannot take a follow-up now. End your turn, or stop that step first.');
+				if (!supported || tool.after !== undefined) return refuse('Not queued: only one plain background do_step can wait for the running step. End your turn.');
+			} else if (slot.claimed) {
+				return running && sameOrder(slot.claimed, tool) ? refuse('This step already runs. End your turn.') : null;
+			} else {
+				if (!slot.invited || slot.told || !lost && (!supported || tool.after !== undefined)) return null;
+				if (lost) {
+					slot.told = true;
+					return refuse(`Not started: ${slot.why ?? 'the body was hurt on the way'}. Check the facts; the next order runs as usual.`);
+				}
+			}
+		} else if (slot.claimed) return refuse(`after:${tool.after} was already used. Send the step without after.`);
 		if (!needsPlan(slot, tool)) return null;
-		const supported = tool.kind === 'start_action' || (explicit && tool.kind === 'action');
-		if (slot.claimed || slot.cancelled || !supported || tool.keepGoing || tool.reflexes
-			|| (tool.after !== undefined && tool.after !== slot.after)) return false;
+		if (explicit && slot.cancelled) return refuse(`Not started: ${slot.why ?? 'the evidence for it is gone'}. Send the step without after if it is still right.`);
+		if (!['start_action', 'action'].includes(tool.kind)) return refuse('Only a single body action can wait here. Send the step without after.');
 		if (tool.actionType === 'mine_vein') {
 			const key = cellKey(tool.arguments);
-			if (!slot.moving || (!explicit && !slot.oreOrLog) || (slot.mineCells && !slot.mineCells.has(key))) return false;
+			if (!slot.moving || (!explicit && !slot.oreOrLog) || (slot.mineCells && !slot.mineCells.has(key))) return refuse('Not queued: this block has not been seen from the end of the running step.');
 			slot.mineKey = key;
 		}
-		slot.claimed = true;
+		slot.claimed = tool;
+		slot.explicit = explicit;
+		slot.pending = true;
 		return slot;
 	}
+
+	/** The claimed step was sent or refused: the slot no longer holds other orders back. */
+	settle(slot) { slot.pending = false; }
+
+	/** Why a claimed step was not sent, for its reply. */
+	lost(slot) { return slot.why ?? 'no fresh view confirmed it in time'; }
 
 	// A receipt can outlive its movement evidence. Never fall back to bare
 	// success if the count or mine checks have expired with the old body.
@@ -123,12 +150,12 @@ export class ConcurrentPlans {
 		const slot = this.#slots.get(agentId);
 		if (!slot || slot.after !== payload.actionId) return;
 		if (payload.state !== 'SUCCEEDED' || payload.executionStarted === false
-			|| (slot.sightBlock && payload.reasonCode !== 'TARGET_SEEN')) return this.cancel(agentId);
+			|| (slot.sightBlock && payload.reasonCode !== 'TARGET_SEEN')) return this.cancel(agentId, `the step before it ended ${payload.reasonCode ?? payload.state}`);
 		// A heading-only tunnel can finish at its limit. With a destination
 		// this result means the body ran out of blocks before it got there.
 		const { verb, target } = slot.order;
 		if (verb === 'dig_to' && payload.reasonCode === 'DIG_LIMIT_REACHED'
-			&& (target.pattern !== 'tunnel' || target.x !== undefined || target.z !== undefined)) return this.cancel(agentId);
+			&& (target.pattern !== 'tunnel' || target.x !== undefined || target.z !== undefined)) return this.cancel(agentId, 'the dig ended before its goal');
 		slot.end = { sequence: payload.eventSequence ?? previousSequence, at: payload.observedAtEpochMs ?? payload.actionObservation?.observedAtEpochMs };
 	}
 
@@ -145,13 +172,18 @@ export class ConcurrentPlans {
 		if (!slot || slot.cancelled) return;
 		const { observation, goalRevision, goal } = latest;
 		if (goalRevision !== slot.goalRevision || goal !== slot.goal || !safe(observation, !slot.end && slot.order.verb === 'travel_to')
-			|| observation.player.health < slot.health || observation.world?.dimension !== slot.dimension
-			|| observation.world?.worldId !== slot.world) return this.cancel(agentId);
+			|| observation.world?.dimension !== slot.dimension
+			|| observation.world?.worldId !== slot.world) return this.cancel(agentId, 'danger, low health, or another goal or world');
+		// A step that names its predecessor chose to go on; one prepared unseen stops for any hurt.
+		if (observation.player.health < slot.health && !slot.explicit) {
+			slot.hurt = true;
+			if (slot.claimed) return this.cancel(agentId, 'the body was hurt on the way');
+		}
 		// Only a newer push can confirm. After that even an inspection may veto
 		// a step, but it can never restore lost evidence.
 		if (!slot.confirmed && (!slot.end || forced || !(latest.eventSequence > slot.end.sequence)
 			|| (Number.isFinite(slot.end.at) && !(observation.observedAtEpochMs >= slot.end.at)))) return;
-		if (slot.counted && verifyOrder(slot.order, null, observation).status !== 'met') return this.cancel(agentId);
+		if (slot.counted && verifyOrder(slot.order, null, observation).status !== 'met') return this.cancel(agentId, `the bag does not show ${slot.order.until.slice(4)}`);
 		if (slot.moving && (!slot.claimed || slot.mineKey) && slot.mineCells?.size !== 0) {
 			// An offered vein is pinned from the start. Otherwise the first
 			// fresh push establishes the reachable cells and their identities.
@@ -163,16 +195,17 @@ export class ConcurrentPlans {
 				if (mineableBlock(block, observation, true)) cells.set(key, block.blockId);
 			}
 			slot.mineCells = cells;
-			if (slot.mineKey && !cells.has(slot.mineKey)) return this.cancel(agentId);
+			if (slot.mineKey && !cells.has(slot.mineKey)) return this.cancel(agentId, 'the block, the tool or the reach for it is gone');
 		}
 		if (slot.confirmed) return;
 		slot.confirmed = true;
 		slot.ready.resolve();
 	}
 
-	cancel(agentId) {
+	cancel(agentId, why) {
 		const slot = this.#slots.get(agentId);
 		if (!slot) return;
+		slot.why ??= why;
 		slot.cancelled = true;
 		slot.ready.resolve();
 	}
@@ -181,7 +214,7 @@ export class ConcurrentPlans {
 
 	valid(slot, record, epoch, receipt) {
 		const end = receipt?.actionObservation;
-		if (end?.player && (!safe(end) || end.player.health < slot.health)) return false;
+		if (end?.player && (!safe(end) || !slot.explicit && end.player.health < slot.health)) return false;
 		if (end?.world?.dimension != null && end.world.dimension !== slot.dimension) return false;
 		if (end?.world?.worldId != null && end.world.worldId !== slot.world) return false;
 		return this.#slots.get(record.agentId) === slot && slot.confirmed && (!slot.mineKey || slot.mineCells?.has(slot.mineKey)) && !slot.cancelled && epoch === slot.epoch
