@@ -133,7 +133,7 @@ public final class AgentNoticeVerification {
 				List<Component> forPeople = bridge.pendingAgentNoticeLines(false);
 				assertEquals(1, forPeople.size(), "a joining person gets one line for the same notice");
 				assertEquals("[" + manager.displayName(record) + "] I need you: Codex isn't installed on the computer running this world."
-						+ " Install it there and sign in, then restart the game.", forPeople.getFirst().getString(), "a joining person reads plain words");
+						+ " Install it there and sign in, then restart Minecraft there too.", forPeople.getFirst().getString(), "a joining person reads plain words");
 			}
 		} catch (AssertionError error) {
 			throw error;

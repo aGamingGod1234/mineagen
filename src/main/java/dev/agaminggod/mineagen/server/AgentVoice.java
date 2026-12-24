@@ -326,9 +326,9 @@ final class AgentVoice {
 		String program = provider.equals("codex") ? "Codex" : provider.equals("claude") ? "Claude Code" : "my AI";
 		String signIn = provider.equals("codex") ? "Run codex login there" : provider.equals("claude") ? "Run claude auth login there" : "Sign in there";
 		return "I need you: " + switch (code) {
-			case "PROVIDER_CLI_UNAUTHENTICATED" -> program + " isn't signed in on the computer running this world. " + signIn + ", then restart the game.";
-			case "PROVIDER_CLI_MISSING" -> program + " isn't installed on the computer running this world. Install it there and sign in, then restart the game.";
-			default -> program + " isn't working on the computer running this world. The server log says why.";
+			case "PROVIDER_CLI_UNAUTHENTICATED" -> program + " isn't signed in on the computer running this world. " + signIn + ", then restart Minecraft there too.";
+			case "PROVIDER_CLI_MISSING" -> program + " isn't installed on the computer running this world. Install it there and sign in, then restart Minecraft there too.";
+			default -> program + " isn't working on the computer running this world. The reason is in logs/latest.log there.";
 		};
 	}
 
