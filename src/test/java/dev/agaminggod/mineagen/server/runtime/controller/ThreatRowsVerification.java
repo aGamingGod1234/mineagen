@@ -8,6 +8,7 @@ import dev.agaminggod.mineagen.compat.McEntityTypes;
 import dev.agaminggod.mineagen.compat.TestEndermanBase;
 import dev.agaminggod.mineagen.server.perception.AggressionLedger;
 import dev.agaminggod.mineagen.server.perception.RiskAssessment;
+import dev.agaminggod.mineagen.server.perception.ThreatDamage;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -67,7 +68,7 @@ public final class ThreatRowsVerification {
 			Random random = new Random(24L);
 			for (int scene = 0; scene < 40; scene++) new Scene(fixture, random, "dangers " + scene).play();
 			for (String kind : List.of("rows", "none", "more than eight", "held", "gone", "swelling", "creeper_close", "ranged_sight", "ranged_aiming", "attacked",
-					"imminent", "unseen", "not targetable", "contactRisk", "holding", "bestWeapon", "a new one let in"))
+					"imminent", "unseen", "not targetable", "contactRisk", "holding", "bestWeapon", "a new one let in", "after it", "not after it"))
 				check(Scene.told.getOrDefault(kind, 0) >= 5, "every kind of danger came up, " + kind + ": " + Scene.told);
 		} finally {
 			if (body != null) AggressionLedger.server().forgetEverywhere(body);
@@ -80,7 +81,7 @@ public final class ThreatRowsVerification {
 	private static final class Traits {
 		EndermanHuntTickVerification.ForestLevel level;
 		LivingEntity target;
-		boolean silent, aiming, swelling;
+		boolean silent, aiming, swelling, reeling;
 		/** Not read by the mob: shut in by stone, and when it last hurt the body. */
 		boolean shutIn;
 		long hurtAt = Long.MIN_VALUE;
@@ -207,6 +208,9 @@ public final class ThreatRowsVerification {
 					traits.aiming = random.nextBoolean();
 					traits.swelling = random.nextInt(4) == 0;
 				}
+				// Just hit: how it flies back is not its own speed.
+				traits.reeling = random.nextInt(4) == 0;
+				mob.hurtTime = traits.reeling ? 5 : 0;
 				if (random.nextInt(8) == 0) {
 					traits.hurtAt = fixture.level.time;
 					AggressionLedger.server().record(player.getUUID(), mob.getUUID(), traits.hurtAt);
@@ -294,13 +298,22 @@ public final class ThreatRowsVerification {
 				JsonArray sorted = new JsonArray();
 				new TreeSet<>(own.keySet()).forEach(sorted::add);
 				row.add("signals", sorted);
-				var risk = RiskAssessment.assess(player, mob);
-				row.addProperty("risk", risk.risk());
-				row.addProperty("expectedHitDamage", risk.hit().damage());
+				// How hard it hits is taken as told; the rest of the score is worked out here.
+				double hit = RiskAssessment.assess(player, mob).hit().damage();
+				boolean after = hurt || targeting || !calm && distance <= 16.0D && !traits.shutIn && (ranged || creeper && (swelling || distance <= 5.0D))
+						|| swelling && distance <= 16.0D;
+				double near = 3.0D / (distance + 3.0D);
+				if (ranged && distance <= 16.0D && !traits.shutIn) near = Math.max(near, 0.4D);
+				double score = score(mob, traits, near, hit) * (after ? 1.25D : 1.0D) * (swelling ? 3.0D : 1.0D);
+				row.addProperty("risk", score);
+				row.addProperty("expectedHitDamage", hit);
+				if (after) count("after it");
+				else count("not after it");
 				row.addProperty("closingSpeed", closing);
 				row.addProperty("approaching", closing >= 0.3D);
 				if (!Double.isNaN(eta)) row.addProperty("etaSeconds", eta);
-				if (!Double.isNaN(eta) && distance > contact) row.addProperty("contactRisk", RiskAssessment.contactRisk(player, mob, contact));
+				if (!Double.isNaN(eta) && distance > contact) row.addProperty("contactRisk", score(mob, traits, 3.0D / (contact + 3.0D),
+						creeper ? ThreatDamage.creeperBlastAt((Creeper) mob, player, contact) : hit) * 1.25D);
 				rows.put(id, row);
 			}
 			List<String> ranked = new ArrayList<>(urgent.keySet());
@@ -318,6 +331,17 @@ public final class ThreatRowsVerification {
 				count("a new one let in");
 			}
 			return kept;
+		}
+
+		/** Against a zombie of 20 health, 0.6 by 1.95, speed 0.23, that hits for 3 and scores 90 when it touches the body. */
+		private static double score(Mob mob, Traits traits, double near, double hit) {
+			boolean zombie = mob instanceof ActingZombie, enderman = mob instanceof ActingEnderman;
+			// A zombie's skin is worth two points of armour, each a twenty-fifth more health.
+			double health = enderman ? 2.0D : zombie ? 1.08D : 1.0D;
+			double own = (enderman ? 0.3D : mob instanceof Creeper ? 0.25D : 0.23D) / 0.23D;
+			double speed = traits.reeling ? own : Math.max(own, Math.hypot(traits.velocity.x, traits.velocity.z) / 0.2D);
+			double size = 1.95D / height(zombie ? 0 : mob instanceof Creeper ? 1 : enderman ? 3 : 2);
+			return 90.0D * near * Math.sqrt(health * speed * Math.max(0.05D, hit / 3.0D)) * Math.pow(size, 0.35D);
 		}
 
 		private boolean unheardOf(String id) {
