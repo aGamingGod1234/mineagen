@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, comparePlaces, drawPlaces, groundOf, mcnemar, nextOrder, pickaxeOf, placedOrder, quarterOf, recordedRuns, sameTarget, signFlip, playable, rankSeen, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, compareLines, comparePlaces, drawPlaces, groundOf, mcnemar, nextOrder, ordersByType, pickaxeOf, placedOrder, quarterOf, recordedRuns, sameTarget, signFlip, playable, rankSeen, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -139,4 +139,15 @@ test('a comparison leaves lost places out on both sides and refuses when one bot
 	assert.match(comparePlaces(names, side(3, 11), side(3, 11)).invalid, /more than 5%/);
 	const missing = side(3); for (const name of names.slice(0, 11)) missing.delete(name);
 	assert.equal(comparePlaces(names, side(3), missing).lostB, 11);
+});
+
+test('the comparison says in words which build finishes more, and only when the difference is clear', () => {
+	const names = Array.from({ length: 40 }, (_, i) => `p${i}`);
+	const side = finished => new Map(names.map(name => [name, { name, planned: 2, finished, deaths: 0, orders: [{ type: 'travel_to', done: finished > 0 }, { type: 'dig_to', done: finished > 1 }] }]));
+	const lines = (one, two) => compareLines({ ...comparePlaces(names, side(one), side(two)), byType: { old: ordersByType(side(one)), new: ordersByType(side(two)) } });
+	assert.match(lines(1, 2)[0], /^BETTER/);
+	assert.match(lines(2, 1)[0], /^WORSE/);
+	assert.match(lines(1, 1)[0], /^NOT SHOWN/);
+	assert.match(lines(1, 2).at(-1), /digs: old 0% of 40, new 100% of 40/);
+	assert.match(compareLines({ ...comparePlaces(names, side(1), new Map()), byType: { old: {}, new: {} } })[0], /^INVALID/);
 });

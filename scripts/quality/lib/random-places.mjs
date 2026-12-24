@@ -280,3 +280,19 @@ export function comparePlaces(names, a, b) {
 	return { invalid, planned: n, places: pairs.length, lostA, lostB, orders, finishedA: rate(sum(([one]) => one.finished)), finishedB: rate(sum(([, two]) => two.finished)), gap: rate(differences.reduce((x, y) => x + y, 0)),
 		placesAWon: differences.filter(d => d < 0).length, placesBWon: differences.filter(d => d > 0).length, deathsA: sum(([one]) => one.deaths), deathsB: sum(([, two]) => two.deaths), p: Number(signFlip(differences).toPrecision(3)) };
 }
+
+/** Walks and digs of one bot, { travel_to: { asked, done }, dig_to: ... }. The two bots' later orders differ, so no test is made of these. */
+export function ordersByType(rows) {
+	const types = {};
+	for (const order of [...rows.values()].flatMap(row => row.error ? [] : row.orders ?? [])) { const type = types[order.type] ??= { asked: 0, done: 0 }; type.asked++; if (order.done) type.done++; }
+	return types;
+}
+
+/** What compare-places.mjs prints: the verdict first, in words. */
+export function compareLines({ byType, ...result }) {
+	const word = result.invalid ? `INVALID: ${result.invalid}` : result.p >= 0.05 ? 'NOT SHOWN: no clear difference' : result.gap > 0 ? 'BETTER: the new build finishes more' : 'WORSE: the new build finishes less';
+	const share = ({ asked = 0, done = 0 } = {}) => asked ? `${Math.round(100 * done / asked)}% of ${asked}` : 'none';
+	return [word, `orders finished: old ${result.finishedA}%, new ${result.finishedB}% (${result.gap > 0 ? '+' : ''}${result.gap} points, p ${result.p}) over ${result.places} places`,
+		`places where one finished more: old ${result.placesAWon}, new ${result.placesBWon}`, `deaths: old ${result.deathsA}, new ${result.deathsB}; places lost: old ${result.lostA}, new ${result.lostB} of ${result.planned}`,
+		`walks: old ${share(byType.old.travel_to)}, new ${share(byType.new.travel_to)}; digs: old ${share(byType.old.dig_to)}, new ${share(byType.new.dig_to)}`];
+}
