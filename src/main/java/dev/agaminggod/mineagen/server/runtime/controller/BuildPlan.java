@@ -107,6 +107,9 @@ public final class BuildPlan {
 		return need;
 	}
 
+	/** A plain block in whatever state it comes. */
+	static Kind plain(String item) { return kind(item); }
+
 	private static Kind kind(String text) {
 		int open = text.indexOf('[');
 		String itemId = open < 0 ? text : text.substring(0, open), properties = open < 0 ? "" : text.substring(open + 1, Math.max(open + 1, text.length() - 1));
