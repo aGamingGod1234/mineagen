@@ -63,7 +63,8 @@ function readAgain(name, args, message) {
 	let match = message.match(/^(?:action\.)?(\w+) must be (?:an integer )?between (-?[\d.]+) and (-?[\d.]+)$/);
 	if (match !== null) {
 		const [, key, low, high] = match, value = fields[key];
-		if (!MEASURES.has(key) || !Number.isFinite(value) || value < 0 || (value === 0 && key !== 'tolerance')) return null;
+		const measured = MEASURES.has(key) || (key === 'count' && ['obtain', 'gather'].includes(type));
+		if (!measured || !Number.isFinite(value) || value < 0 || (value === 0 && key !== 'tolerance')) return null;
 		const limit = Math.min(Number(high), Math.max(Number(low), /integer/.test(message) ? Math.round(value) : value));
 		return limit === value ? null : set({ [key]: limit }, { [key]: `${limit} (nearest to ${value} it can do)` });
 	}
@@ -169,8 +170,8 @@ function readMake(args) {
 	const { item, itemId, count = 1, timeoutMs, ...rest } = args.target;
 	const thing = item ?? itemId;
 	if (typeof thing !== 'string' || (item !== undefined && itemId !== undefined) || Object.keys(rest).some(key => key !== 'fuel')) return null;
-	return { args: { ...args, verb: 'obtain', target: { item: thing, count, ...(timeoutMs === undefined ? {} : { timeoutMs }) } }, more: args.verb,
-		notes: { verb: `read as: ${args.verb} ${count} more ${thing} from what is held; nothing is fetched`, ...(rest.fuel === undefined ? {} : { fuel: 'left out: fuel held is used' }) } };
+	return { args: { ...args, verb: 'obtain', target: { item: thing, count, ...(timeoutMs === undefined ? {} : { timeoutMs }) } }, more: args.verb, fuel: rest.fuel,
+		notes: { verb: `read as: ${args.verb} ${count} more ${thing} from what is held; nothing is fetched`, ...(rest.fuel === undefined ? {} : { fuel: 'any fuel held may be used, this one too' }) } };
 }
 
 /** A sequence is refused for one of its steps; each step is read by itself. */
@@ -214,11 +215,11 @@ function readOrder(name, original, refusal) {
 		if (read === null) return null;
 		args = read.args;
 		notes = { ...notes, ...read.notes };
-		if (read.more !== undefined) extra = { ...extra, more: read.more };
+		if (read.more !== undefined) extra = { ...extra, more: read.more, fuel: read.fuel };
 		try {
 			const tool = normalizeMinecraftToolCall(name, args);
-			const { more, after } = extra;
-			return { args, notes, tool: adjustedTool({ ...tool, ...(after === undefined ? {} : { after }), ...(more === undefined ? {} : { arguments: { ...tool.arguments, more } }) }, tool, notes) };
+			const { more, fuel, after } = extra;
+			return { args, notes, tool: adjustedTool({ ...tool, ...(after === undefined ? {} : { after }), ...(more === undefined ? {} : { arguments: { ...tool.arguments, more, ...(fuel === undefined ? {} : { fuel }) } }) }, tool, notes) };
 		} catch (next) { error = next; }
 	}
 	return null;
@@ -248,12 +249,12 @@ export function withItemInHand(tool, observation) {
 /**
  * "Craft 2" and "smelt 8" ask for that many more, out of the bag; obtain counts what is held in the end and would go
  * out to look. So: what is held plus as many as the bag makes with the table and furnace at hand or in it, run with
- * bagOnly (obtain-runner.mjs), which fetches nothing. A smelt leaves the wood kept for the next pickaxe out of the fire.
+ * bagOnly (obtain-runner.mjs), which fetches nothing. A smelt that names no fuel leaves the wood kept for the next pickaxe out of the fire.
  * { tool, note? }, or { refused } when the bag makes none.
  */
 export function makeFromBag(tool, observation, index = howtoIndex()) {
-	const { more, ...asked } = tool.arguments, counts = heldCounts(observation), target = resolveObtainItem(asked.item, index);
-	const held = more === 'smelt' ? keepPickaxeMakings(counts, target.ids, index) : counts, have = target.ids.reduce((sum, id) => sum + (counts.get(id) ?? 0), 0);
+	const { more, fuel, ...asked } = tool.arguments, bagOnly = more === 'smelt' && fuel === undefined ? 'spare' : 'all', counts = heldCounts(observation), target = resolveObtainItem(asked.item, index);
+	const held = bagOnly === 'spare' ? keepPickaxeMakings(counts, target.ids, index) : counts, have = target.ids.reduce((sum, id) => sum + (counts.get(id) ?? 0), 0);
 	const stations = Object.fromEntries(OBTAIN_STATIONS.map(kind => [kind, observation ? nearStation(observation, kind, []) !== null : false]));
 	const plan = (count) => planObtain({ ids: target.ids, count: have + count }, { held, stations, index, dimension: observation?.world?.dimension });
 	const possible = (count) => { const { needs, unreachable, ops } = plan(count); return needs.length === 0 && unreachable.length === 0 && ops.length > 0; };
@@ -264,5 +265,5 @@ export function makeFromBag(tool, observation, index = howtoIndex()) {
 		return { refused: { state: 'NOT_STARTED', reasonCode: 'MATERIALS_NOT_HELD', message: `The bag does not hold what it takes to ${more} ${asked.item}${lacks.length === 0 ? '' : ` (missing ${lacks.join(', ')})`}. `
 			+ `obtain goes and gets it${more === 'smelt' ? '; what is already in a furnace comes out with smelt operation take_output' : ''}.` } };
 	}
-	return { tool: { ...tool, arguments: { ...asked, count: have + count, bagOnly: more } }, ...(count < asked.count ? { note: `the bag is enough for ${count} of the ${asked.count}` } : {}) };
+	return { tool: { ...tool, arguments: { ...asked, count: have + count, bagOnly } }, ...(count < asked.count ? { note: `the bag is enough for ${count} of the ${asked.count}` } : {}) };
 }

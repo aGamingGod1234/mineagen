@@ -7,6 +7,7 @@ import { bucketHotbarMove } from '../end-readiness.mjs';
 import { normalizeMinecraftToolCall } from '../native-minecraft-tools.mjs';
 import { missingNetherEquipment, netherKitEnabled } from '../kit-habit.mjs';
 import { nightFor, restsFirst } from '../night-cover.mjs';
+import { madeFromBag } from '../bag-order.mjs';
 import { crossingEnabled, leavingPortal } from '../portal-readiness.mjs';
 import { completeInventory } from '../order-evidence.mjs';
 import { crossingPlan, doorOn, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
@@ -467,7 +468,7 @@ export class Habits {
 			&& (!Number.isFinite(here) || target.y < here - 2)
 			&& (actionType === 'dig_to' || (['travel_to', 'move_to', 'navigate_to', 'cast_obsidian'].includes(actionType)
 				&& (target.dimension === undefined || target.dimension === 'minecraft:overworld'))));
-		const mines = tool?.kind === 'obtain' && DESCENT_ITEMS.test(String(tool.arguments?.item ?? ''));
+		const mines = tool?.kind === 'obtain' && !madeFromBag(tool) && DESCENT_ITEMS.test(String(tool.arguments?.item ?? ''));
 		const seeks = tool?.kind === 'find' && DESCENT_FINDS.test(String(tool.arguments?.block ?? ''));
 		if (!down && !mines && !seeks) return null;
 		if (getSwitch('stock.descentDayOnly').value && getSwitch('night.cover').value && nightFor(latest) !== null) return null;

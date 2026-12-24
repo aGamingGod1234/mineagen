@@ -4,6 +4,8 @@ import test from 'node:test';
 import { runObtain } from '../src/obtain-runner.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall, toolAdjustments } from '../src/native-minecraft-tools.mjs';
+import { restsFirst } from '../src/night-cover.mjs';
+import { madeFromBag } from '../src/bag-order.mjs';
 import { IN_HAND_NOW, makeFromBag, readToolCall, withItemInHand } from '../src/plain-meaning-repairs.mjs';
 
 const keepAlive = setInterval(() => {}, 1000);
@@ -25,6 +27,7 @@ const click = { menuId: 'minecraft:generic_9x3', containerId: 31, stateId: 1, sl
 const slips = [
 	[step('travel_to', { ...there, tolerance: 0.7 }), step('travel_to', { ...there, tolerance: 1 }), 'tolerance'],
 	[['gather', { itemId: 'minecraft:sand', count: 4, radius: 3 }], ['gather', { itemId: 'minecraft:sand', count: 4, radius: 4 }], 'radius'],
+	[step('obtain', { item: 'netherrack', count: 128 }), step('obtain', { item: 'netherrack', count: 64 }), 'count'],
 	[step('rest', { timeoutMs: 650_000 }), step('rest', { timeoutMs: 600_000 }), 'timeoutMs'],
 	[step('travel_to', { ...there, retrace: true, fightThrough: true }), step('travel_to', { ...there, retrace: true }), 'fightThrough'],
 	[step('travel_to', { ...there, retrace: true, fightThrough: true, tolerance: 0.5 }), step('travel_to', { ...there, retrace: true, tolerance: 1 }), 'tolerance'],
@@ -128,6 +131,7 @@ test('craft and smelt that name the thing make that many more, as far as the bag
 	assert.equal(total(from('craft', { item: 'shield', count: 1 }, [['oak_planks', 6], ['iron_ingot', 1], ['crafting_table', 1]], [])), 1, 'the carried table does');
 	const lastWood = [['stone_pickaxe', 1], ['stick', 2], ['oak_planks', 2]];
 	assert.equal(from('smelt', { item: 'iron_ingot', count: 3 }, [['raw_iron', 3], ...lastWood]).refused?.reasonCode, 'MATERIALS_NOT_HELD', 'the wood of the next pickaxe is no fuel');
+	assert.equal(total(from('smelt', { item: 'iron_ingot', count: 3, fuel: 'oak_planks' }, [['raw_iron', 3], ...lastWood])), 3, 'unless the order names it');
 	assert.equal(total(from('craft', { item: 'wooden_sword', count: 1 }, lastWood)), 1, 'a craft may use it');
 	const nothing = from('craft', { item: 'bucket', count: 1 }, [['iron_ingot', 2]]);
 	assert.equal(nothing.refused.reasonCode, 'MATERIALS_NOT_HELD');
@@ -146,12 +150,20 @@ test('an order to make it from the bag never fetches: with too little it ends wh
 		const result = await runObtain({ item: 'bucket', timeoutMs: 60_000 }, body, { bagOnly, now: () => clock });
 		return { result, went };
 	};
-	const bag = await tried('craft');
+	const bag = await tried('all');
 	assert.deepEqual(bag.went, []);
 	assert.equal(bag.result.state, 'FAILED');
 	assert.match(bag.result.message, /still missing 1 /);
 	assert.ok((await tried(undefined)).went.length > 0);
 });
+
+test('nothing that prepares or judges a trip touches an order from the bag', () => withSwitch('on', () => {
+	const night = { world: { dimension: 'minecraft:overworld', dayTime: 15_000 }, player: { x: 0, y: 70, z: 0, health: 20, armor: 0, skyOpen: true } };
+	const bag = readToolCall(...step('smelt', { item: 'iron_ingot', count: 4 })), trip = readToolCall(...step('obtain', { item: 'iron_ingot', count: 4 }));
+	assert.deepEqual([madeFromBag(bag), madeFromBag(trip)], [true, false]);
+	const environment = { MINEAGEN_RESPAWN_REST_FIRST: 'on' };
+	assert.deepEqual([restsFirst(night, bag, { environment }), restsFirst(night, trip, { environment })], [false, true]);
+}));
 
 /** A body whose crafts and walks end as told. */
 async function body(run, { walk = 'SUCCEEDED', items = [] } = {}) {

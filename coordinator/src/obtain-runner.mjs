@@ -2018,7 +2018,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			o = await body.observe();
 		}
 		counts = heldCounts(o);
-		held = bagOnly === 'craft' ? counts : keepPickaxeMakings(counts, target.ids, index);
+		held = bagOnly === 'all' ? counts : keepPickaxeMakings(counts, target.ids, index);
 		have = target.ids.reduce((sum, member) => sum + (counts.get(member) ?? 0), 0);
 		startHave ??= have;
 		origin ??= o.player?.skyOpen === false ? null : bodyAt(o);
@@ -2046,7 +2046,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (fillToolStop !== null) return end('FAILED', fillToolStop.reasonCode,
 			`The approach to ${fluid} stopped (${fillToolStop.reasonCode}: ${String(fillToolStop.message ?? '').slice(0, 240)}); replace or equip a usable tool, then call obtain again. The source was not marked unreachable`, handle());
 		// Output an earlier call left in a furnace comes out first: the plan counts only the inventory.
-		if (loads.length > 0 && !bagOnly) { await collectLoads(); continue; }
+		if (loads.length > 0) { await collectLoads(); continue; }
 		// A filled bucket: an empty one first (the plan below makes it), then a source to fill it at.
 		const goal = topUp ? { ids: ['raw_iron'], count: (counts.get('raw_iron') ?? 0) + kitShort }
 			: fluid === null ? { ids: target.ids, count } : (held.get('bucket') ?? 0) > 0 ? null : { ids: ['bucket'], count: 1 };
@@ -2072,7 +2072,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		try {
 			rememberStructures(looted, o);
 			// Three loot steps that came to nothing: chests drop out of this call's plans, so the other ways are planned again.
-			const loot = !OBTAIN_COSTS || (failures.get('loot') ?? 0) >= 3 ? [] : lootInSight(o);
+			const loot = !OBTAIN_COSTS || bagOnly || (failures.get('loot') ?? 0) >= 3 ? [] : lootInSight(o);
 			const places = OBTAIN_COSTS ? seenPlaces(o) : null;
 			// The food the trip down still lacks: a village's bread is then worth the visit before the trip, not after.
 			const foodShort = OBTAIN_COSTS ? tripFoodShort(counts) : 0;
@@ -2086,7 +2086,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			if (extra > 0) plan = planObtain({ ...goal, also: [{ ids: ['raw_iron'], count: extra }] }, { held, seen, stations, index, coalFirst, dimension: o.world?.dimension, loot, gear: gearOf(o), places, food: foodShort });
 			// The wood kept back for the next pickaxes never sends the body up for wood from under cover: there it is spent on what this call needs.
 			const woodNeed = (candidate) => candidate.accept.some((member) => /(_log|_wood|_planks|^stick)$/.test(bare(member)));
-			if (held !== counts && o.player?.skyOpen === false && plan.needs.some(woodNeed)) {
+			if (held !== counts && !bagOnly && o.player?.skyOpen === false && plan.needs.some(woodNeed)) {
 				const full = planObtain(goal, { held: counts, seen, stations, index, coalFirst, dimension: o.world?.dimension, loot, gear: gearOf(o), places });
 				if (!full.needs.some(woodNeed)) { plan = full; held = counts; }
 			}
@@ -2159,7 +2159,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			continue;
 		}
 		// Then one raw need in full: the cheapest whose tool is held (logs before stone before ore).
-		// bagOnly ('craft' or 'smelt'): an order to make it from what is held never fetches anything.
+		// bagOnly: an order to make it from what is held never fetches anything ('all' spends all of it, 'spare' keeps the next pickaxe's wood).
 		const need = bagOnly ? undefined : plan.needs.filter((candidate) => !candidate.tool && triesLeft(candidate)).sort((a, b) => tries(a) - tries(b) || depth(a) - depth(b))[0];
 		if (!need) {
 			const blocked = plan.ops.filter((candidate) => readyTimes(candidate, held, index) > 0 && !stationReady(candidate)).map((candidate) => `${candidate.outputs[0]} needs a ${candidate.station}`);
