@@ -413,7 +413,7 @@ async function play(place, row) {
 		if (ended.outcome === 'unknown') throw new Error(`no rule for ${ended.state} ${ended.code}`);
 		const died = await deaths() !== deathsBefore, done = ended.outcome === 'done' && !died;
 		const end = (await position())?.map(v => round(v)) ?? null, outside = cameOut({ code: ended.code, died, end }, before.world?.dimension);
-		row.orders.push({ position: nth, type: asked.from.type, order: asked.order, given, start: asked.start, again: asked.again, pauseS: asked.pauseS, recorded: { game: asked.from.game, id: asked.from.id }, ...ended, done: done || outside, ...(outside ? { cameOut: true } : {}), died, end });
+		row.orders.push({ position: nth, type: asked.from.type, order: asked.order, given, start: asked.start, again: asked.again, pauseS: asked.pauseS, ...(asked.redrawn ? { redrawn: asked.redrawn } : {}), recorded: { game: asked.from.game, id: asked.from.id }, ...ended, done: done || outside, ...(outside ? { cameOut: true } : {}), died, end });
 		// What follows is still drawn as the games went on after such a stop.
 		last = { type: asked.from.type, code: ended.code, done, order: asked.order, start: asked.start };
 	} });
@@ -476,7 +476,7 @@ async function following(place, nth, last) {
 	// A walk that would end where the body already stands is drawn again: most often a goal just reached, asked for once more.
 	for (let go = 1; ; go++) {
 		const order = await placedNext(next, start, last, dim);
-		if (go > 5 || !freeFinish(next.from, order, start)) return { ...next, pauseS, start, order };
+		if (go > 5 || !freeFinish(next.from, order, start)) return { ...next, pauseS, start, order, redrawn: go - 1 };
 		next = await draw(`${place.id}/${go}`);
 	}
 }
