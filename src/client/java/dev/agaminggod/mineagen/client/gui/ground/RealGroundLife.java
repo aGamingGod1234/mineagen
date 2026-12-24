@@ -32,10 +32,12 @@ import org.slf4j.LoggerFactory;
  * Client thread only; one instance per window.
  */
 final class RealGroundLife {
-	/** Beyond this the haze has swallowed everything. */
-	private static final float FAR = 23F;
+	/** The land beside the bot is drawn this far, to the outer edge of its last block; a mob past it would hang in the air. */
+	private static final float FAR = GroundBuilder.SPAN + .5F;
 	/** The game's shadow of something five blocks from the eye. */
 	private static final float SHADOW = .9F;
+	/** Shadows lie this far above their block: seen without perspective, one at the same height comes out striped. */
+	private static final float LIFT = .01F;
 	private static final Logger LOGGER = LoggerFactory.getLogger(RealGroundLife.class);
 
 	/** {@code cracked} is null while the bot mines nothing that shows; {@code crack} runs from 0 to 9. */
@@ -64,9 +66,9 @@ final class RealGroundLife {
 		sight.forget();
 	}
 
-	/** Near enough, and a frame or painting only from its front: its wall may be cut away, and nobody sees its back. */
+	/** Over land that is drawn, and a frame or painting only from its front: its wall may be cut away, and nobody sees its back. */
 	static boolean shows(GroundCamera camera, float x, float z, Direction front) {
-		if (x * x + z * z > FAR * FAR) return false;
+		if (Math.abs(x) > FAR || Math.abs(z) > FAR) return false;
 		return front == null || front.getAxis().isVertical() || camera.a(front.getStepX(), front.getStepZ()) + camera.b(front.getStepX(), front.getStepZ()) > 0;
 	}
 
@@ -131,7 +133,7 @@ final class RealGroundLife {
 				int brightness = level.getMaxLocalRawBrightness(pos);
 				if (shape.isEmpty() || brightness <= 3) continue;
 				float alpha = Mth.clamp((SHADOW - (float) (state.y - y) * .5F) * .5F * Lightmap.getBrightness(level.dimensionType(), brightness), 0F, 1F);
-				state.shadowPieces.add(new EntityRenderState.ShadowPiece((float) (x - state.x), (float) (y - state.y), (float) (z - state.z), shape, alpha));
+				state.shadowPieces.add(new EntityRenderState.ShadowPiece((float) (x - state.x), (float) (y - state.y) + LIFT, (float) (z - state.z), shape, alpha));
 			}
 		}
 	}

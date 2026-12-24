@@ -391,7 +391,8 @@ public final class GroundSightVerification {
 			}
 			check(fronts == 2, "two of four walls face the window");
 			check(RealGroundLife.shows(camera, 3, -4, Direction.UP) && RealGroundLife.shows(camera, -16, 16, null), "a frame on the floor shows, and a mob near the edge");
-			check(!RealGroundLife.shows(camera, 20, 20, null), "a mob beyond the haze does not");
+			check(RealGroundLife.shows(camera, -8, 24, null) && RealGroundLife.shows(camera, 20, 20, null), "a crystal on the next pillar shows, as its fire does");
+			check(!RealGroundLife.shows(camera, 25, 0, null) && !RealGroundLife.shows(camera, 0, -25, null), "a mob past the last drawn block does not");
 		}
 	}
 
