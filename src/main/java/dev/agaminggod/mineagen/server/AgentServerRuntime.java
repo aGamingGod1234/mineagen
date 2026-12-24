@@ -508,7 +508,7 @@ public final class AgentServerRuntime {
 		// The bridge opens only once the runtime is prepared. A prepared runtime without a bridge means its port could not open.
 		if (ownsCoordinator && (bridgeListening || !runtimePrepared)) return AgentControlSnapshot.STATUS_CONNECTING;
 		if (bridgeListening) {
-			return "Automation is offline. Minecraft is set not to start the coordinator, and none has connected.";
+			return "Automation is offline. Minecraft is set not to start the coordinator, and none is connected.";
 		}
 		return "Automation is offline. Restart Minecraft after checking the bridge setup.";
 	}
