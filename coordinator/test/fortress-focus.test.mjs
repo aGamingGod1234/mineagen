@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
+import { emptyKnown, evaluatePlanCheck, rememberPlanFacts, restoreKnown } from '../src/plan-checks.mjs';
+import { blazeCages } from '../src/spawner-evidence.mjs';
 import { item, armor, record, scenarios } from './fixtures/progress/scenarios.mjs';
 
 const player = { ...record, currentGoalSpec: { predicate: { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon' } } };
@@ -178,4 +180,29 @@ test('a short local lead keeps an explicit choice of the pearl step intact', asy
 	assert.match(v.goalLine(player), /next: trade/);
 	await v.operate(player, { operation: 'retire_intent', actionId: 'chosen' });
 	assert.match(v.goalLine(player), /next: cage/);
+});
+
+test('a blaze cage seen broken stays forgotten after looking away, and a new cage there counts again', async () => {
+	const v = await approach({ blocks: [blaze] });
+	assert.match(v.skillLine(player), /minecraft:blaze .*spawner/);
+	for (const [time, blocks] of [[2_000, [{ ...cage, blockId: 'minecraft:air' }]], [3_000, []], [4_000, []]]) {
+		await v.observe(player, sample(time, { blocks }));
+		assert.equal(v.skillLine(player), null, `at ${time}`);
+		assert.doesNotMatch(v.continuity(player)?.route ?? '', /hold the spawner/);
+	}
+	await v.observe(player, sample(5_000, { blocks: [blaze] }));
+	await v.observe(player, sample(6_000, { blocks: [] }));
+	assert.match(v.skillLine(player), /minecraft:blaze .*spawner/);
+});
+
+test('a broken cage stays broken through a save, and still counts as seen', () => {
+	const known = emptyKnown();
+	const nether = (blocks) => sample(1_000, { blocks });
+	rememberPlanFacts(known, nether([blaze]));
+	rememberPlanFacts(known, nether([{ ...cage, blockId: 'minecraft:cobblestone' }]));
+	const restored = restoreKnown(JSON.parse(JSON.stringify(known)));
+	const [row] = restored.structuresSeen.filter((r) => r.id === 'minecraft:spawner');
+	assert.equal(row.gone, true);
+	assert.deepEqual(blazeCages(nether([]), restored.structuresSeen, null), []);
+	assert.equal(evaluatePlanCheck('seen:minecraft:spawner', nether([]), restored).ok, true);
 });
