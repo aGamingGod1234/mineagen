@@ -13,6 +13,7 @@ import dev.agaminggod.mineagen.control.AgentControlCommandBuilder;
 import dev.agaminggod.mineagen.pov.PovMode;
 import dev.agaminggod.mineagen.pov.PovStopPayload;
 import dev.agaminggod.mineagen.server.AgentManager;
+import dev.agaminggod.mineagen.server.CommandVoice;
 import dev.agaminggod.mineagen.server.GoalControl;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -66,12 +67,12 @@ public final class PovCommands {
 
 	static String startMessage(PovMode mode, String agentName, boolean alreadyActive) {
 		String exitCommand = exitCommand(mode);
-		if (alreadyActive) return "You are already in " + agentName + "'s view. Type " + exitCommand + " to return.";
+		if (alreadyActive) return "You're already " + (mode == PovMode.TAKEOVER ? "playing as " : "watching ") + agentName + ". Type " + exitCommand + " to go back.";
 		if (mode == PovMode.TAKEOVER) {
-			return "You are controlling " + agentName + ". Its model is paused until you type " + exitCommand
-					+ ". Your own body stays here; if it loses 2 hearts the takeover ends.";
+			return "You're playing as " + agentName + " now, and its AI waits until you type " + exitCommand
+					+ ". Your own body stays here, so if it loses 2 hearts you go back to it.";
 		}
-		return "Viewing " + agentName + ". Type " + exitCommand + " to return.";
+		return "You're watching " + agentName + " now. Type " + exitCommand + " to go back.";
 	}
 
 	private static int start(CommandContext<CommandSourceStack> context, PovMode mode) throws CommandSyntaxException {
@@ -79,7 +80,7 @@ public final class PovCommands {
 		try {
 			if (!ServerPlayNetworking.canSend(operator, PovStopPayload.TYPE)) {
 				throw new AgentDomainException("POV_CLIENT_REQUIRED",
-						"Agent view needs the Mineagen client mod. Install it, then try again");
+						"You need Mineagen in your own game to do that. Install it, then try again.");
 			}
 			String selector = StringArgumentType.getString(context, ARGUMENT_AGENT);
 			AgentManager manager = AgentManager.get(context.getSource().getServer());
@@ -108,10 +109,10 @@ public final class PovCommands {
 			PovSession session = PovSessionRuntime.session(operator)
 					.filter(current -> current.agentId().equals(record.agentId()))
 					.orElseThrow(() -> new AgentDomainException("POV_NOT_ACTIVE",
-							"You are not viewing or controlling " + manager.displayName(record) + "; type " + exitCommand(mode)
-									+ " to leave your current view"));
+							"You aren't watching or playing as " + manager.displayName(record) + ". Type " + exitCommand(mode)
+									+ " to go back to your own body."));
 			if (!PovSessionRuntime.exit(operator, PovExitReason.MANUAL)) {
-				throw new AgentDomainException("POV_NOT_ACTIVE", "You are not viewing or controlling " + session.agentName());
+				throw new AgentDomainException("POV_NOT_ACTIVE", "You aren't watching or playing as " + session.agentName() + ".");
 			}
 			return 1;
 		} catch (AgentDomainException exception) {
@@ -125,7 +126,7 @@ public final class PovCommands {
 		ServerPlayer operator = context.getSource().getPlayerOrException();
 		try {
 			if (!PovSessionRuntime.exit(operator, PovExitReason.MANUAL)) {
-				throw new AgentDomainException("POV_NOT_ACTIVE", "You are not viewing or controlling an agent");
+				throw new AgentDomainException("POV_NOT_ACTIVE", "You're already in your own body.");
 			}
 			return 1;
 		} catch (AgentDomainException exception) {
@@ -139,12 +140,18 @@ public final class PovCommands {
 		return mode == PovMode.TAKEOVER ? "takeover" : "spectate";
 	}
 
+	/** Only a player gets here, so no answer shows a code. */
 	private static CommandSyntaxException commandFailure(AgentDomainException exception) {
-		return COMMAND_FAILURE.create(exception.code() + ": " + exception.getMessage());
+		return COMMAND_FAILURE.create(refusal(exception.code(), exception.getMessage()));
 	}
 
 	private static CommandSyntaxException unexpectedFailure(String operation, RuntimeException exception) {
 		LOGGER.error("Unexpected {} failure", operation, exception);
-		return COMMAND_FAILURE.create("INTERNAL_ERROR: " + operation + " failed; see the server log");
+		return COMMAND_FAILURE.create(CommandVoice.WENT_WRONG);
+	}
+
+	/** The refusals of this package are written for players already; any other code gets the words every command uses. */
+	static String refusal(String code, String message) {
+		return code.startsWith("POV_") || code.equals(AgentControlReservations.RESERVED_CODE) ? message : CommandVoice.refusal(code, message, null);
 	}
 }
