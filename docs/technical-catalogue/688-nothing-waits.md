@@ -1,0 +1,5 @@
+# #688 Nothing on the game's own thread may wait
+
+- **Problem:** A Minecraft server does everything on one thread. If the mod waits there for a disk or for ground that is still being made, the whole world stands still. Two such faults froze the game for up to a third of a second and up to six seconds, and each was found by hand, after it had shipped.
+- **Solution:** A check reads the finished program from every point where the game calls it, follows each call, and names any that can wait, with the way there. The side that talks to the AI gets the same rule for files, and a limit on how much work one message may cause, counted in steps instead of time.
+- **Result:** Measured: 15,563 methods in 2 to 4 seconds. With the old faults put back, it names the disk one, and 13 of the 21 files of the ground one; the rest need a recording of a running server. It also listed 48 places on today's version that can still wait. The count of work also catches an older slowdown when that is put back (303,000 steps where 121,000 is normal).
