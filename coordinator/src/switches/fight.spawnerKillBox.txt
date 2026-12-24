@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+env: none
+reads: off-if:false
+why: Lures blazes to a two-high spawner shelter, kills them in melee from the doorway, and waits in cover for the next wave.
+reader: SpawnerHold.java KILL_BOX (class load)

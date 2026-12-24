@@ -1,0 +1,9 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_CONCURRENT_PLAN
+reads: off-if:off/trim/any-case
+why: Use the current turn during a long step to prepare one conditional successor and reduce time standing still.
+reader: coordinator/src/native-tool-runtime.mjs #executeAfterSuccess and #executeAction (per order)
+retire by: 2027-01-31
+retire test: In paired games reduce median idle time after long steps without more deaths or duplicate starts.

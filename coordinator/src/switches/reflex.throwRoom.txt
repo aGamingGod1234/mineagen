@@ -1,0 +1,8 @@
+side: server
+default: on
+status: default-on
+env: MINEAGEN_THROW_ROOM
+property: none
+reads: off-if:off/trim/any-case
+why: In a melee fight a run from melee, or a walk back, stops with 4 cells of floor ahead of a lethal edge (a hit's measured 2.7-block throw, rounded up, and one) instead of running to a dead end; the step in off an edge keeps the 1.4-block melee shove. Traced Nether fight rooms: all 15 falls into lava came within 1.5 s of a hit, 11 after a run to the walkway's end. off is the A/B off arm.
+reader: ReflexActions.java Defend.throwRoom (class load)

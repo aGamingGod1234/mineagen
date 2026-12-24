@@ -1,0 +1,6 @@
+side: coordinator
+default: on
+status: default-on
+reads: off-if:off
+why: A walk to water that ends at an edge over water 3-8 blocks below digs down beside the drop and fills there (room kit-gate-6); off is the A/B off arm.
+reader: coordinator/src/obtain-runner.mjs FILL_EDGE (module load, process.env only)

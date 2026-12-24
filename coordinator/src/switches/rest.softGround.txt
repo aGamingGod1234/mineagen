@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+property: none
+reads: off-if:off/trim/any-case
+why: rest digs its hole through mud, sand and gravel and roofs with mud; in 8 fresh games on main 069e471 a swamp respawn failed rest 3 times on mud and sand at night, then died. off is the A/B off arm.
+reader: ServerRestController.java softGround (class load)

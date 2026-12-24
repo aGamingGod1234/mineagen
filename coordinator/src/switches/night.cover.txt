@@ -1,0 +1,6 @@
+side: coordinator
+default: on
+status: default-on
+reads: off-if:off/trim/any-case
+why: Keeps an unarmoured bot under cover on its first night; off restores the old climb-out for room A/Bs (#117).
+reader: coordinator/src/night-cover.mjs nightMoveStop (per call)
