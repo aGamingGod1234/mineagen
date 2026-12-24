@@ -26,7 +26,10 @@ public final class StruckShots {
 		registered = true;
 		// Every hit reaches ALLOW_DAMAGE first, a blocked one and one in the hurt cooldown too.
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
-			if (entity instanceof ServerPlayer player && source.getDirectEntity() instanceof Projectile shot) record(shot, player.getUUID());
+			if (entity instanceof ServerPlayer player && source.getDirectEntity() instanceof Projectile shot) {
+				record(shot, player.getUUID());
+				OutOfShot.reached(player, source.getEntity());
+			}
 			return true;
 		});
 	}

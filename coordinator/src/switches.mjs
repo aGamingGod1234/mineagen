@@ -695,6 +695,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'In water, air and the way out come before the stand against a mob. Attacked under water with less than 10 s of air left and a way to air known, the body swims up at once, whatever the order is (default-air alone waits for 3 bubbles). On a walk that swims, default-defend and the arrow dodge leave the walk running while no mob is in sword reach, and a hit does not end that walk above its minHealth. On practice place 0131 a drowned held a swimming body 31 times for 50 s while its air ran down, and it died; the same place had 33 pauses in an earlier look.',
 		readers: ['AirFirst.java on (per reflex tick, and per hit on a walk)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The swimming places with a drowned near, on against off: fewer deaths and less time held in water, and no more health lost on the shared round; then default on and drop the switch.' } }),
+	// OutOfShot.java on(): every reflex tick, and per projectile that reaches a body.
+	entry({ name: 'body.outOfShot', env: 'MINEAGEN_BODY_OUT_OF_SHOT', property: 'mineagen.body.outOfShot', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A body between orders (or under hand steering) leaves the sight of a shooter it cannot walk up to, a drowned in the water or a blaze or ghast in the air more than 5 blocks off: after one shot that hurt or the second that reached it, default-blaze-cover is due at any health. It takes the nearest cell out of sight, else puts two blocks between; at most 3 times a minute, never with a hand-to-hand mob near. In 30 recorded full games such shooters sent 251 shots that cost 277 health and 5 deaths, all 5 between orders, and 162 of the health went after the second shot; the body blocked and stood.',
+		readers: ['OutOfShot.java on (per reflex tick, and per projectile that reaches a body)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Staged shooters out of reach and an idle body, on against off: less health lost and fewer deaths, and no harm on the shared places; then default on and drop the switch.' } }),
 	// HotbarWeapons.java takeFromBag(): when a fight picks its weapon, and each tick of the defence.
 	entry({ name: 'fight.bagSword', env: 'MINEAGEN_BAG_SWORD', property: 'mineagen.fight.bagSword', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',

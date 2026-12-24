@@ -215,7 +215,7 @@ public final class CoverRuleVerification {
 		}
 	}
 
-	private static List<ReflexSpec.Rule> rules(String json) {
+	static List<ReflexSpec.Rule> rules(String json) {
 		return ReflexSpec.parseRules(JsonParser.parseString(json).getAsJsonArray());
 	}
 

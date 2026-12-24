@@ -670,6 +670,7 @@ public final class ReflexEngine {
 				|| activeType == ActionType.BUILD && dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.castCellOpen(player);
 		AirFirst.Call water = AirFirst.call(player, activeType, agent.memory,
 				agent.scheduler.activeRules().stream().anyMatch(ReflexEngine::ownAir));
+		OutOfShot.Call outOfShot = OutOfShot.call(player, activeType, agent.scheduler.current() != null && agent.behaviour instanceof ReflexActions.TakeCover);
 		Map<String, ReflexScheduler.Sense> senses = new HashMap<>();
 		Map<String, Entity> focus = new HashMap<>();
 		Map<String, Vec3> points = new HashMap<>();
@@ -691,6 +692,10 @@ public final class ReflexEngine {
 				}
 				if (found == null && reading.focus() != null) found = reading.focus();
 				if (point == null && reading.point() != null) point = reading.point();
+			}
+			if (outOfShot.decides(rule)) {
+				truth = !outOfShot.pause();
+				found = outOfShot.shooter();
 			}
 			// A default rule sleeps while its action lacks its item (no shield, no food), reporting no failure.
 			if (truth && sleepsWithoutItem(rule, ReflexActions.lacks(player, rule.action(), rule.coordinatorDefault()))) truth = false;
