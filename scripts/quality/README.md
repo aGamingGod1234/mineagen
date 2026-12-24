@@ -283,6 +283,8 @@ The verdict for each side:
 
 The limits: at most 4 more deaths; at most 5% more game-minutes in the orders both finish; and, in unfinished orders, at most 15 more game-minutes lost on 400 places (scaled to the number played, about what luck alone gives) or half a minute for each extra order finished, whichever is larger. Minutes in orders only the change finishes are printed and have no limit: that is the work main dropped.
 
+**How far to trust it.** Its trial played 403 new places with a pass rule fixed beforehand. The same bot twice finished 57.9% and 58.1% of its orders (p 0.88). A bot weakened a little on purpose finished 46.9% and one weakened a lot 34.0%, against 57.8% (p under 1e-15 both times). By the spread between the two runs of one bot, 400 places see a 2.4-point change 8 times in 10, 150 places 3.8 points and 1,600 places 1.2.
+
 **When not to use it.** It judges walking and digging only. It cannot judge:
 
 - making or keeping tools: nobody crafts a new pickaxe here, so orders end on a worn-out one far more often than in games;
