@@ -38,7 +38,8 @@ public final class JournalPowerCutVerification {
 		try {
 			Path directory = Files.createTempDirectory("mineagen-journal-power-");
 			try {
-				return noTickWaitsForTheDisk(directory) + everyCutOpensAgain(directory) + damageIsStillRefused(directory);
+				return noTickWaitsForTheDisk(directory) + aRefusedForceIsOwedStill(directory) + everyCutOpensAgain(directory)
+						+ everyHoleOpensAgain(directory) + damageIsStillRefused(directory);
 			} finally {
 				dev.agaminggod.mineagen.verification.Verify.deleteTree(directory);
 			}
@@ -90,6 +91,33 @@ public final class JournalPowerCutVerification {
 			assertEquals(3, broken.snapshot().size(), "orders are recorded while the disk fails");
 		}
 		return 9;
+	}
+
+	/** One refusal is not the end of it: what was written is tried again without another order, and at a close. */
+	private static int aRefusedForceIsOwedStill(Path directory) throws IOException, InterruptedException {
+		Path path = directory.resolve("hiccup-disk.journal");
+		CountDownLatch retried = new CountDownLatch(2);
+		try (DurableActionJournal hiccup = DurableActionJournal.open(path, 16, 64, DurableActionJournal.AppendHook.NONE, file -> {
+			retried.countDown();
+			if (retried.getCount() > 0L) throw new IOException("disk error");
+		})) {
+			tick(hiccup, 0); // makes the file, forced as a whole
+			tick(hiccup, 1);
+			assertTrue(retried.await(10L, TimeUnit.SECONDS), "a refused force is tried again");
+		}
+
+		AtomicInteger refused = new AtomicInteger();
+		CountDownLatch once = new CountDownLatch(1);
+		DurableActionJournal closing = DurableActionJournal.open(path, 16, 64, DurableActionJournal.AppendHook.NONE, file -> {
+			refused.incrementAndGet();
+			once.countDown();
+			throw new IOException("disk error");
+		});
+		assertTrue(once.await(10L, TimeUnit.SECONDS), "what an earlier process left without a confirmed force goes to the disk at the start");
+		int before = refused.get();
+		closing.close();
+		assertTrue(refused.get() > before, "a close tries once more what the disk refused, and ends all the same");
+		return 3;
 	}
 
 	/** Orders in every phase, cut after every byte of the last second, with the rest missing or left as zeros. */
@@ -150,6 +178,44 @@ public final class JournalPowerCutVerification {
 		return cuts;
 	}
 
+	/** The disk may keep a later page of the last second and lose an earlier one, or leave old bytes where frames were written. */
+	private static int everyHoleOpensAgain(Path directory) throws IOException {
+		Path whole = directory.resolve("holes.journal");
+		List<Integer> ends = new ArrayList<>();
+		List<List<DurableActionJournal.Entry>> states = new ArrayList<>();
+		try (DurableActionJournal journal = DurableActionJournal.open(whole, 16, 64, DurableActionJournal.AppendHook.NONE, path -> {
+			throw new IOException("the power goes before the disk confirms anything");
+		})) {
+			for (int order = 0; order < 8; order++) {
+				tick(journal, order);
+				mark(whole, journal, ends, states);
+			}
+		}
+		byte[] bytes = Files.readAllBytes(whole);
+		int holes = 0;
+		java.util.Random old = new java.util.Random(12L);
+		for (int start = ends.getFirst(); start < bytes.length; start += 23) for (int size : new int[] { 1, 700 }) for (boolean zeros : new boolean[] { true, false }) {
+			byte[] left = bytes.clone();
+			byte[] lost = new byte[Math.min(size, bytes.length - start)];
+			if (!zeros) old.nextBytes(lost);
+			System.arraycopy(lost, 0, left, start, lost.length);
+			int same = 0;
+			while (same + 1 < ends.size() && Arrays.equals(bytes, 0, ends.get(same + 1), left, 0, ends.get(same + 1))) same++;
+			Path cut = directory.resolve("hole.journal");
+			Files.write(cut, left);
+			try (DurableActionJournal journal = DurableActionJournal.open(cut)) {
+				if (!journal.snapshot().equals(states.get(same))) throw new AssertionError("hole of " + size + " at " + start + " did not open on the frame before it");
+				tick(journal, 9);
+			}
+			try (DurableActionJournal journal = DurableActionJournal.open(cut)) {
+				if (journal.snapshot().size() != states.get(same).size() + 1) throw new AssertionError("hole at " + start + ": the record did not go on after the repair");
+			}
+			holes++;
+		}
+		assertTrue(holes > 300, "holes all over the last second: " + holes);
+		return holes;
+	}
+
 	private static int damageIsStillRefused(Path directory) throws IOException {
 		Path path = directory.resolve("damaged.journal");
 		try (DurableActionJournal journal = DurableActionJournal.open(path)) {
@@ -168,7 +234,7 @@ public final class JournalPowerCutVerification {
 			} catch (AgentDomainException corrupt) {
 				refused = "ACTION_JOURNAL_CORRUPT".equals(corrupt.code());
 			}
-			assertTrue(refused, "damage with whole frames after it is no power cut");
+			assertTrue(refused, "damage in what the disk had confirmed is no power cut");
 		}
 		assertFalse(Arrays.equals(zeroed, bytes), "the damage was real");
 		return 3;

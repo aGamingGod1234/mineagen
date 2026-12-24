@@ -38,6 +38,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.zip.CRC32C;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 final class DurableActionJournal implements AutoCloseable {
 	static final int MAX_ENTRIES = 4_096;
@@ -46,6 +48,9 @@ final class DurableActionJournal implements AutoCloseable {
 	private static final byte[] LOG_HEADER = "AAAJNL2\n".getBytes(StandardCharsets.US_ASCII);
 	private static final int FRAME_HEADER_BYTES = Integer.BYTES * 2;
 	private static final int MAX_FRAME_BYTES = 64 * 1024 * 1024;
+	/** Marks a frame of a file that is forced as a whole before it becomes the journal. */
+	private static final long ALL_FORCED = -1L;
+	private static final Logger LOGGER = LoggerFactory.getLogger(DurableActionJournal.class);
 	private static final Object TOMBSTONE = new Object();
 	private final Path path;
 	private final int maximumEntries;
@@ -96,7 +101,7 @@ final class DurableActionJournal implements AutoCloseable {
 		this.maximumEntries = maximumEntries;
 		this.compactionEventLimit = compactionEventLimit;
 		this.appendHook = appendHook;
-		this.diskSync = path == null ? null : new JournalDiskSync(path, force);
+		this.diskSync = path == null ? null : new JournalDiskSync(path, force, loaded.forcedBytes());
 		this.entries = loaded.entries();
 		this.persistedEventCount = loaded.eventCount();
 		this.persistedBytes = loaded.persistedBytes();
@@ -144,12 +149,15 @@ final class DurableActionJournal implements AutoCloseable {
 		} else if (loaded.persistedBytes() >= 0L && Files.exists(normalized)) {
 			truncateTail(normalized, loaded.persistedBytes());
 		}
-		return new DurableActionJournal(normalized, maximumEntries, compactionEventLimit, loaded, appendHook, force);
+		DurableActionJournal journal = new DurableActionJournal(normalized, maximumEntries, compactionEventLimit, loaded, appendHook, force);
+		// A process that crashed may have left frames the disk never got.
+		if (loaded.persistedBytes() > loaded.forcedBytes() && forced()) journal.diskSync.request(loaded.persistedBytes());
+		return journal;
 	}
 
 	static DurableActionJournal inMemory() {
 		return new DurableActionJournal(null, MAX_ENTRIES, Integer.MAX_VALUE,
-				new Loaded(new LinkedHashMap<>(), 0, 0L, false, newDigest()), AppendHook.NONE, JournalDiskSync.Force.DISK);
+				new Loaded(new LinkedHashMap<>(), 0, 0L, 0L, false, newDigest()), AppendHook.NONE, JournalDiskSync.Force.DISK);
 	}
 
 	synchronized void accept(ServerActionRequest request, UUID logicalGoalId) {
@@ -605,7 +613,10 @@ final class DurableActionJournal implements AutoCloseable {
 		LinkedHashMap<ActionKey, Entry> compacted = new LinkedHashMap<>(entries);
 		applyMutation(compacted, mutation);
 		closePersistentChannel();
-		diskSync.replacing(() -> committedPrefix = writeSnapshot(path, compacted));
+		diskSync.replacing(() -> {
+			committedPrefix = writeSnapshot(path, compacted);
+			return fileSize(path);
+		});
 		entries = compacted;
 		rebuildIndices();
 		persistedEventCount = entries.size();
@@ -623,7 +634,7 @@ final class DurableActionJournal implements AutoCloseable {
 			long started = System.nanoTime();
 			if (failedAppendFrame != null) openPersistentChannel();
 			if (persistedEventCount >= compactionEventLimit) compact();
-			byte[] frame = encodeFrame(mutation);
+			byte[] frame = encodeFrame(mutation, persistedBytes == 0L ? ALL_FORCED : diskSync.forcedBytes());
 			appendFrame(frame);
 			long elapsed = Math.max(0L, System.nanoTime() - started);
 			appendCount++;
@@ -674,7 +685,10 @@ final class DurableActionJournal implements AutoCloseable {
 	private void compact() {
 		long started = System.nanoTime();
 		closePersistentChannel();
-		diskSync.replacing(() -> committedPrefix = writeSnapshot(path, entries));
+		diskSync.replacing(() -> {
+			committedPrefix = writeSnapshot(path, entries);
+			return fileSize(path);
+		});
 		persistedEventCount = entries.size();
 		persistedBytes = fileSize(path);
 		openPersistentChannel();
@@ -685,12 +699,12 @@ final class DurableActionJournal implements AutoCloseable {
 	}
 
 	private static Loaded read(Path path, int maximumEntries) {
-		if (!Files.exists(path)) return new Loaded(new LinkedHashMap<>(), 0, 0L, false, newDigest());
+		if (!Files.exists(path)) return new Loaded(new LinkedHashMap<>(), 0, 0L, 0L, false, newDigest());
 		try {
 			byte[] bytes = Files.readAllBytes(path);
-			if (bytes.length == 0) return new Loaded(new LinkedHashMap<>(), 0, 0L, false, newDigest());
+			if (bytes.length == 0) return new Loaded(new LinkedHashMap<>(), 0, 0L, 0L, false, newDigest());
 			if (bytes[0] == '{') {
-				return new Loaded(readLegacy(new String(bytes, StandardCharsets.UTF_8), maximumEntries), 0, bytes.length, true, newDigest());
+				return new Loaded(readLegacy(new String(bytes, StandardCharsets.UTF_8), maximumEntries), 0, bytes.length, bytes.length, true, newDigest());
 			}
 			if (bytes.length < LOG_HEADER.length) throw corrupt("log header is incomplete");
 			for (int index = 0; index < LOG_HEADER.length; index++) {
@@ -699,6 +713,7 @@ final class DurableActionJournal implements AutoCloseable {
 			LinkedHashMap<ActionKey, Entry> decoded = new LinkedHashMap<>();
 			int offset = LOG_HEADER.length;
 			int eventCount = 0;
+			long forcedBytes = 0L;
 			while (offset < bytes.length) {
 				int frameStart = offset;
 				if (bytes.length - offset < FRAME_HEADER_BYTES) break;
@@ -707,7 +722,10 @@ final class DurableActionJournal implements AutoCloseable {
 				int expectedChecksum = header.getInt();
 				if (onlyZerosFrom(bytes, frameStart)) break;
 				offset += FRAME_HEADER_BYTES;
-				if (payloadLength <= 0 || payloadLength > MAX_FRAME_BYTES) throw corrupt("invalid event frame length");
+				if (payloadLength <= 0 || payloadLength > MAX_FRAME_BYTES) {
+					offset = cutAt(path, bytes, frameStart, forcedBytes, "invalid event frame length");
+					break;
+				}
 				if (bytes.length - offset < payloadLength) {
 					offset = frameStart;
 					break;
@@ -719,21 +737,55 @@ final class DurableActionJournal implements AutoCloseable {
 						offset = frameStart;
 						break;
 					}
-					throw corrupt("event frame checksum mismatch");
+					offset = cutAt(path, bytes, frameStart, forcedBytes, "event frame checksum mismatch");
+					break;
 				}
-				Mutation mutation = decodeMutation(new String(bytes, offset, payloadLength, StandardCharsets.UTF_8));
-				apply(decoded, mutation, maximumEntries);
+				JsonObject event = eventObject(bytes, offset, payloadLength);
+				apply(decoded, decodeMutation(event), maximumEntries);
 				offset += payloadLength;
+				forcedBytes = Math.max(forcedBytes, forcedBefore(event, offset));
 				eventCount++;
 			}
 			MessageDigest prefix = newDigest();
 			prefix.update(bytes, 0, offset);
-			return new Loaded(decoded, eventCount, offset, false, prefix);
+			return new Loaded(decoded, eventCount, offset, Math.min(forcedBytes, offset), false, prefix);
 		} catch (AgentDomainException exception) {
 			throw exception;
 		} catch (RuntimeException | IOException exception) {
 			throw corrupt("could not read durable action journal", exception);
 		}
+	}
+
+	/**
+	 * Damage where the disk never confirmed the bytes is what a power cut leaves: later pages may be there while an earlier
+	 * one is not. The record ends before it then. Damage in confirmed bytes is refused.
+	 */
+	private static int cutAt(Path path, byte[] bytes, int damagedFrame, long forcedBytes, String damage) {
+		if (forcedBytes > damagedFrame) throw corrupt(damage);
+		for (int start = damagedFrame + 1; start < bytes.length - FRAME_HEADER_BYTES; start++) {
+			if (bytes[start + FRAME_HEADER_BYTES] != '{') continue;
+			ByteBuffer header = ByteBuffer.wrap(bytes, start, FRAME_HEADER_BYTES);
+			int length = header.getInt(), end = start + FRAME_HEADER_BYTES;
+			if (length <= 0 || length > bytes.length - end) continue;
+			CRC32C checksum = new CRC32C();
+			checksum.update(bytes, end, length);
+			if ((int) checksum.getValue() != header.getInt()) continue;
+			if (forcedBefore(eventObject(bytes, end, length), end + length) > damagedFrame) throw corrupt(damage);
+		}
+		LOGGER.warn("The action journal {} lost its newest actions, probably in a power cut; it goes on without its last {} bytes ({})",
+				path.getFileName(), bytes.length - damagedFrame, damage);
+		return damagedFrame;
+	}
+
+	/** How much of the file was on the disk for certain when this frame was written. Without the field, the frame itself too. */
+	private static long forcedBefore(JsonObject event, long frameEnd) {
+		return event.has("forced") ? requiredLong(event, "forced") : frameEnd;
+	}
+
+	private static JsonObject eventObject(byte[] bytes, int offset, int length) {
+		JsonElement parsed = JsonParser.parseString(new String(bytes, offset, length, StandardCharsets.UTF_8));
+		if (!parsed.isJsonObject()) throw corrupt("event must be an object");
+		return parsed.getAsJsonObject();
 	}
 
 	private static LinkedHashMap<ActionKey, Entry> readLegacy(String serialized, int maximumEntries) {
@@ -763,7 +815,7 @@ final class DurableActionJournal implements AutoCloseable {
 		prefix.update(LOG_HEADER);
 		writeLog(path, channel -> {
 			for (Entry entry : entries.values()) {
-				byte[] frame = encodeFrame(new Mutation(List.of(), List.of(entry), List.of(), List.of()));
+				byte[] frame = encodeFrame(new Mutation(List.of(), List.of(entry), List.of(), List.of()), ALL_FORCED);
 				writeFully(channel, ByteBuffer.wrap(frame));
 				prefix.update(frame);
 			}
@@ -844,7 +896,10 @@ final class DurableActionJournal implements AutoCloseable {
 				if (Files.exists(path) && fileSize(path) != 0L) {
 					throw ioFailure("Could not create action journal", new IOException("action journal changed after it was read"));
 				}
-				writeLog(path, channel -> writeFully(channel, ByteBuffer.wrap(frame)));
+				diskSync.replacing(() -> {
+					writeLog(path, channel -> writeFully(channel, ByteBuffer.wrap(frame)));
+					return fileSize(path);
+				});
 				committedPrefix.update(LOG_HEADER);
 				committedPrefix.update(frame);
 				persistedBytes = fileSize(path);
@@ -861,10 +916,10 @@ final class DurableActionJournal implements AutoCloseable {
 			appendStarted = true;
 			writeFully(persistentChannel, ByteBuffer.wrap(frame));
 			appendHook.written();
-			if (forced()) diskSync.request();
 			appendHook.recorded();
 			persistedBytes += frame.length;
 			committedPrefix.update(frame);
+			if (forced()) diskSync.request(persistedBytes);
 		} catch (IOException exception) {
 			if (appendStarted) {
 				failedAppendFrame = frame;
@@ -942,8 +997,8 @@ final class DurableActionJournal implements AutoCloseable {
 		return failure;
 	}
 
-	private static byte[] encodeFrame(Mutation mutation) {
-		byte[] payload = encodeMutation(mutation).getBytes(StandardCharsets.UTF_8);
+	private static byte[] encodeFrame(Mutation mutation, long forcedBytes) {
+		byte[] payload = encodeMutation(mutation, forcedBytes).getBytes(StandardCharsets.UTF_8);
 		if (payload.length == 0 || payload.length > MAX_FRAME_BYTES) {
 			throw new AgentDomainException("ACTION_JOURNAL_IO", "Action journal event exceeds the durable frame limit");
 		}
@@ -954,8 +1009,9 @@ final class DurableActionJournal implements AutoCloseable {
 		return frame.array();
 	}
 
-	private static String encodeMutation(Mutation mutation) {
+	private static String encodeMutation(Mutation mutation, long forcedBytes) {
 		JsonObject encoded = new JsonObject();
+		if (forcedBytes != ALL_FORCED) encoded.addProperty("forced", forcedBytes);
 		JsonArray removed = new JsonArray();
 		for (ActionKey key : mutation.removed()) removed.add(encodeKey(key));
 		encoded.add("remove", removed);
@@ -971,10 +1027,7 @@ final class DurableActionJournal implements AutoCloseable {
 		return encoded.toString();
 	}
 
-	private static Mutation decodeMutation(String serialized) {
-		JsonElement parsed = JsonParser.parseString(serialized);
-		if (!parsed.isJsonObject()) throw corrupt("event must be an object");
-		JsonObject encoded = parsed.getAsJsonObject();
+	private static Mutation decodeMutation(JsonObject encoded) {
 		List<ActionKey> removed = new ArrayList<>();
 		for (JsonElement element : requiredArray(encoded, "remove")) {
 			if (!element.isJsonObject()) throw corrupt("removed identity must be an object");
@@ -1330,13 +1383,7 @@ final class DurableActionJournal implements AutoCloseable {
 	public synchronized void close() {
 		if (closed) return;
 		closed = true;
-		if (diskSync != null && diskSync.close() && persistentChannel != null) {
-			try {
-				persistentChannel.force(true);
-			} catch (IOException exception) {
-				throw ioFailure("Could not force the action journal to the disk", exception);
-			}
-		}
+		if (diskSync != null) diskSync.close();
 		closePersistentChannel();
 	}
 
@@ -1360,6 +1407,7 @@ final class DurableActionJournal implements AutoCloseable {
 			LinkedHashMap<ActionKey, Entry> entries,
 			int eventCount,
 			long persistedBytes,
+			long forcedBytes,
 			boolean legacy,
 			MessageDigest committedPrefix
 	) { }

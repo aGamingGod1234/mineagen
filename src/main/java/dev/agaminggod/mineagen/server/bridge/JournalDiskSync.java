@@ -6,11 +6,13 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Forces the action journal's written frames to the disk on a thread of its own, so no server tick waits for the disk.
+ * Forces the action journal's written frames to the disk on a thread of its own, so appending one waits for no disk.
+ * Rewriting the journal smaller still does, once in thousands of orders.
  *
  * <p>A written frame survives the end of this process whether or not it was forced; only a power cut or a system crash
  * can lose the newest ones. The world goes back to its last save then, which is far older than {@link #SPACING_NANOS}.
@@ -39,15 +41,29 @@ final class JournalDiskSync {
 	private final Object file = new Object();
 	private boolean owed;
 	private boolean closed;
+	private boolean failing;
+	private long writtenBytes;
+	private long forcedBytes;
 	private long begunAt = System.nanoTime() - SPACING_NANOS;
 
-	JournalDiskSync(Path path, Force force) {
+	JournalDiskSync(Path path, Force force, long forcedBytes) {
 		this.path = path;
 		this.force = force;
+		this.forcedBytes = forcedBytes;
 	}
 
-	/** Never waits for the disk. */
-	synchronized void request() {
+	/** Everything before this position is on the disk for certain. */
+	synchronized long forcedBytes() {
+		return forcedBytes;
+	}
+
+	/** The file has been written up to here. Never waits for the disk. */
+	synchronized void request(long writtenBytes) {
+		this.writtenBytes = writtenBytes;
+		schedule();
+	}
+
+	private synchronized void schedule() {
 		if (owed || closed) return;
 		owed = true;
 		DISK.schedule(this::push, Math.max(0L, begunAt + SPACING_NANOS - System.nanoTime()), TimeUnit.NANOSECONDS);
@@ -58,34 +74,49 @@ final class JournalDiskSync {
 		if (owed && !closed) DISK.execute(this::push);
 	}
 
-	/** Replaces the file with one already forced, after any running force has let go of the old one. */
-	void replacing(Runnable replacement) {
+	/** Replaces the file with one already forced, after any running force has let go of the old one; gives the new length. */
+	void replacing(LongSupplier replacement) {
 		synchronized (file) {
-			replacement.run();
+			long length = replacement.getAsLong();
+			synchronized (this) {
+				writtenBytes = forcedBytes = length;
+				owed = false;
+			}
 		}
 	}
 
-	/** Waits for a running force. True when written frames have not been forced yet: the caller forces them. */
-	boolean close() {
+	/** Waits for a running force, then forces what is still owed. A disk error is logged, so the caller's own closing goes on. */
+	void close() {
 		synchronized (file) {
 			synchronized (this) {
+				if (closed) return;
+			}
+			push();
+			synchronized (this) {
 				closed = true;
-				return owed;
 			}
 		}
 	}
 
 	private void push() {
 		synchronized (file) {
+			long written;
 			synchronized (this) {
 				if (closed || !owed) return;
 				owed = false;
 				begunAt = System.nanoTime();
+				written = writtenBytes;
 			}
 			try {
 				force.force(path);
+				failing = false;
+				synchronized (this) {
+					forcedBytes = Math.max(forcedBytes, written);
+				}
 			} catch (IOException | RuntimeException failure) {
-				LOGGER.warn("Could not force the action journal to the disk; a power cut may lose its newest actions: {}", failure.toString());
+				if (!failing) LOGGER.warn("Could not force the action journal to the disk, trying again every second; a power cut may lose its newest actions: {}", failure.toString());
+				failing = true;
+				schedule();
 			}
 		}
 	}
