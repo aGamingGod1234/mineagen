@@ -81,7 +81,10 @@ public final class ServerRestController implements ServerController {
 	private Direction bedFacing;
 	/** The way from the body to the bed: a shelter beside it is dug or opened on that side. */
 	private Direction bedSide;
-	private boolean walkedToBed;
+	/** The bed already standing near had its one try; from then on only a carried or crafted one. */
+	private boolean triedStanding;
+	/** The bed being tried stood here before: when it cannot be clicked (a wall between), the carried one is next. */
+	private boolean standingBed;
 	private int sleepTicks;
 	private int sleepClicks;
 	private boolean bedTried;
@@ -229,14 +232,15 @@ public final class ServerRestController implements ServerController {
 
 	/** A bed already standing near (its own from another night, a village house's): walk up and lie down. Null when none can be used. */
 	private TickResult standingBedPlan(ServerPlayer player, long now) {
-		if (walkedToBed) return null;
+		if (triedStanding) return null;
 		BedSpot standing = standingBed(player);
-		if (standing == null) return null;
+		// Vanilla refuses sleep with a monster near the bed: no walk to one to find that out.
+		if (standing == null || monsterNear(player, standing.foot()) != null) return null;
 		if (inBedReach(player, standing.foot()) || inBedReach(player, standing.head())) return lieDown(player, standing);
 		BlockPos stand = besideBed(player, standing);
 		ServerController walk = stand == null ? null : environment.travel(player, stand, Math.min(WALK_MS, Math.max(1_000L, deadline - now)));
 		if (walk == null) return null;
-		walkedToBed = true;
+		triedStanding = true;
 		return runChild(() -> walk, result -> {
 			if (inBedReach(player, standing.foot()) || inBedReach(player, standing.head())) return lieDown(player, standing);
 			log.add("walk to the bed at " + standing.foot().toShortString() + " failed: " + result.reasonCode());
@@ -247,6 +251,8 @@ public final class ServerRestController implements ServerController {
 	}
 
 	private TickResult lieDown(ServerPlayer player, BedSpot standing) {
+		triedStanding = true;
+		standingBed = true;
 		bed = standing.foot();
 		bedFacing = standing.facing();
 		Vec3 centre = Vec3.atBottomCenterOf(bed).add(bedFacing.getStepX() * 0.5D, 0.0D, bedFacing.getStepZ() * 0.5D);
@@ -522,6 +528,11 @@ public final class ServerRestController implements ServerController {
 		}
 		if (sleepTicks < 60) return TickResult.running(0.4D);
 		log.add("the bed refused sleep: " + (why == null ? "not sleeping after the click" : why) + bedCheck(player));
+		if (standingBed) {
+			standingBed = false;
+			TickResult own = bedPlan(player, now);
+			if (own != null) return own;
+		}
 		return shelterPlan(player, now, bedSide);
 	}
 
