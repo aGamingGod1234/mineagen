@@ -5,6 +5,7 @@ import { presentAppearanceWake } from './appearance-wake-presentation.mjs';
 import { presentEyeFlightWake } from './eye-flight-presentation.mjs';
 import { isNewContextEventInput } from './native-event-instructions.mjs';
 import { withFailureSchema } from './failure-schema.mjs';
+import { isLongId, shortIdsEnabled } from './short-ids.mjs';
 import { leanInputEnabled, presentLeanObservation, presentLeanWake, withoutWorldId } from './lean-input.mjs';
 
 export const MODEL_FACT_FORMAT = 'minecraft-facts-v1';
@@ -91,6 +92,8 @@ export function encodeModelFacts(value) {
  // Small view deltas can still contain several identical flight records.
  if (originalBytes < 256 && !wrappedAlready) return value;
  const counts = new Map();
+ // An id the model will read as a few letters stays where it is.
+ const idsStayInline = shortIdsEnabled();
  const serializedObjects = new WeakMap();
  const serialized = current => {
   if (current === null || typeof current !== 'object') return JSON.stringify(current);
@@ -106,7 +109,7 @@ export function encodeModelFacts(value) {
   const t = typeof current;
   if (t === 'string') {
    const key = JSON.stringify(current);
-   if (current.length >= 32) counts.set(key, (counts.get(key) ?? 0) + 1);
+   if (current.length >= 32 && !(idsStayInline && isLongId(current))) counts.set(key, (counts.get(key) ?? 0) + 1);
    return key;
   }
   if (t === 'number') return Number.isFinite(current) ? String(current) : 'null';

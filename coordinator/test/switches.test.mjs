@@ -243,6 +243,7 @@ const READS = [
 	['find.unseenHeading', 'coordinator/src/find-eyes.mjs', "getSwitch('find.unseenHeading', environment)"],
 	['wake.respawnLead', 'coordinator/src/observation-facts.mjs', "getSwitch('wake.respawnLead', process.env)"],
 	['codex.longExecYield', 'coordinator/src/dynamic-main.mjs', "getSwitch('codex.longExecYield', coordinatorEnvironment)"],
+	['codex.shortIds', 'coordinator/src/short-ids.mjs', "getSwitch('codex.shortIds').value"],
 	['orders.ledger', 'coordinator/src/order-ledger.mjs', "getSwitch('orders.ledger').value"],
 	['skills.backgroundJobs', 'coordinator/src/skill-jobs.mjs', "getSwitch('skills.backgroundJobs').value"],
 	['skills.modelOwnsJobStops', 'coordinator/src/skill-jobs.mjs', "getSwitch('skills.modelOwnsJobStops').value"],
