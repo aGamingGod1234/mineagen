@@ -623,6 +623,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A level tunnel that comes out over a gap lays floor across it at its own height, up to 12 steps, also with throughCaves false, over water, and when its goal is over the gap; never over lava seen below. Before, it ended CAVE_OPENING at the edge.',
 		readers: ['DigLayFloor.java enabled (per dig)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// build-plan.mjs buildPlanEnabled() and ServerPlanController.java enabled(): per order.
+	entry({ name: 'build.plan', env: 'MINEAGEN_BUILD_PLAN', property: 'mineagen.build.plan', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'build takes structure "plan": a whole house, wall, stair or tower the AI writes as boxes and block names, and the body builds all of it from the bag, clearing what is in the way and going on where it was stopped. Before, a structure of its own design was one place_block per block: 365 of 794 of those were refused in 8 recorded games.',
+		readers: ['build-plan.mjs buildPlanEnabled (per call)', 'ServerPlanController.java enabled (per order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Plans nobody picked on random places, with the material in the bag: at least 90% finished with every block as drawn, no deaths and no block of the world broken outside the plan; then default on and drop the switch.' } }),
 	// DigRoundOre.java enabled(): per dig.
 	entry({ name: 'dig.roundOre', env: 'MINEAGEN_DIG_ROUND_ORE', property: 'mineagen.dig.roundOre', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',

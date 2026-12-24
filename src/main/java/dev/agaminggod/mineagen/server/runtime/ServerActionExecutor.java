@@ -866,7 +866,8 @@ public final class ServerActionExecutor {
 						.makingRoom(KillDropCollector.junkRoom() ? protection::mayDropItem : null, KillDropCollector.kept(arguments)));
 			}
 			case BUILD_SHELTER -> ActiveAction.controller(request, player, shelterController(request, arguments));
-			case BUILD -> ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController(
+			case BUILD -> ActiveAction.controller(request, player, "plan".equals(string(arguments, "structure")) ? planController(request, arguments)
+					: new dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController(
 					dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.Structure.parse(string(arguments, "structure")),
 					arguments.has("x") ? blockPosition(arguments) : null, nullableString(arguments, "itemId"),
 					arguments.has("size") ? integer(arguments, "size") : null, integer(arguments, "timeoutMs"), GameClock.nowMs(), buildEnvironment(request)));
@@ -2159,6 +2160,84 @@ public final class ServerActionExecutor {
 		};
 	}
 
+	/** build structure plan (switch build.plan; the protocol refuses it while that is off). */
+	private ServerController planController(ServerActionRequest request, JsonObject arguments) {
+		return dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.of(arguments, arguments.has("x") ? blockPosition(arguments) : null,
+				integer(arguments, "timeoutMs"), GameClock.nowMs(), new dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.Hands() {
+					public dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.Click aim(ServerPlayer body, BlockPos at, String item, DesiredBlockState desired) {
+						return planClick(body, at, item, desired);
+					}
+					public String place(ServerPlayer body, BlockPos at, Direction face, String item, DesiredBlockState desired) {
+						return placeBlock(protection, body, at, face, item, desired, true, planHit(body, at, face, placementStack(body, item), desired)).placed() ? null : "the click did not place it";
+					}
+					public ServerController clear(ServerPlayer body, BlockPos at, long timeoutMs) { return buildEnvironment(request).clear(body, at, timeoutMs); }
+					public dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.Environment building() { return buildEnvironment(request); }
+				});
+	}
+
+	/** The click on the drawn half of a side face, for stairs and slabs; null when any point of the face will do. */
+	private static BlockHitResult planHalfHit(ServerPlayer body, BlockPos at, Direction face, ItemStack stack, DesiredBlockState desired) {
+		Boolean top = dev.agaminggod.mineagen.server.runtime.controller.BuildPlan.half(desired);
+		if (top == null || face.getAxis().isVertical()) return null;
+		BlockPos support = placementSupport(at, face);
+		Vec3 point = dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.halfPoint(body, body.getEyePosition(), support, face, top,
+				stack.getItem() instanceof BlockItem item && item.getBlock() instanceof net.minecraft.world.level.block.StairBlock ? Direction.byName(desired.properties().getOrDefault("facing", "")) : null, body.blockInteractionRange());
+		if (point == null) throw new AgentDomainException("TARGET_OBSTRUCTED", "the " + (top ? "upper" : "lower") + " half of that side is not in sight");
+		return new BlockHitResult(point, face, support, false);
+	}
+
+	/** The click a plan block needs: on its drawn half, or where the look at it turns it as drawn; null when any point will do. */
+	private static BlockHitResult planHit(ServerPlayer body, BlockPos at, Direction face, ItemStack stack, DesiredBlockState desired) {
+		BlockHitResult half = planHalfHit(body, at, face, stack, desired);
+		String facing = desired.properties().get("facing");
+		if (half != null || facing == null || !(stack.getItem() instanceof BlockItem item)) return half;
+		BlockPos support = placementSupport(at, face);
+		Vec3 eye = body.getEyePosition();
+		BlockHitResult best = null;
+		double nearest = Double.MAX_VALUE;
+		for (double a : PLAN_POINTS) for (double b : PLAN_POINTS) {
+			double on = face.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1.0D : 0.0D;
+			Vec3 point = Vec3.atLowerCornerOf(support).add(switch (face.getAxis()) { case X -> new Vec3(on, a, b); case Y -> new Vec3(a, on, b); case Z -> new Vec3(a, b, on); });
+			double middle = Math.abs(a - 0.5D) + Math.abs(b - 0.5D);
+			if (middle >= nearest || point.distanceTo(eye) > body.blockInteractionRange()) continue;
+			BlockHitResult hit = body.level().clip(new net.minecraft.world.level.ClipContext(eye, point.add(point.subtract(eye).normalize().scale(0.05D)),
+					net.minecraft.world.level.ClipContext.Block.OUTLINE, net.minecraft.world.level.ClipContext.Fluid.NONE, CollisionContext.of(body)));
+			if (hit.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK || !hit.getBlockPos().equals(support) || hit.getDirection() != face) continue;
+			AgentInputState aim = AgentInputStates.lookingAt(body, hit.getLocation(), 0, 0, false, false, false, false, false, InteractionHand.MAIN_HAND);
+			if (!placementMatchesAt(body, item, stack, hit, desired, new Look(aim.yaw(), aim.pitch()))) continue;
+			best = hit;
+			nearest = middle;
+		}
+		return best;
+	}
+
+	private static final double[] PLAN_POINTS = { 0.5D, 0.25D, 0.75D, 0.06D, 0.94D };
+	private static final Direction[] PLAN_FACES = { Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST, Direction.DOWN };
+
+	/** The first face in sight on which the item goes in as {@code desired}, with the look that gives it that state. */
+	private static dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.Click planClick(ServerPlayer body, BlockPos at, String item, DesiredBlockState desired) {
+		AgentDomainException refusal = null;
+		try (PlacementSelection selection = selectPlacementItem(body, item)) {
+			ItemStack stack = body.getMainHandItem();
+			for (Direction face : PLAN_FACES) {
+				try {
+					BlockHitResult given = planHit(body, at, face, stack, desired), hit = given != null ? given : placementHit(body, at, face, stack, true, desired);
+					// A click on grass puts the block where the grass is.
+					if (body.level().getBlockState(hit.getBlockPos()).canBeReplaced()) throw new AgentDomainException("NO_PLACEMENT_SUPPORT", "only a plant is beside it there");
+					AgentInputState aim = AgentInputStates.lookingAt(body, hit.getLocation(), 0, 0, false, false, false, false, false, InteractionHand.MAIN_HAND);
+					Look look = requiredPlacementLook(body, (BlockItem) stack.getItem(), stack, hit, desired, new Look(aim.yaw(), aim.pitch()));
+					if (look != null && lookDistance(new Look(aim.yaw(), aim.pitch()), look) > 25.0D) throw new AgentDomainException("PLACEMENT_STATE_MISMATCH", "from here it would be turned another way");
+					return new dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.Click(face,
+							look == null ? hit.getLocation() : body.getEyePosition().add(Vec3.directionFromRotation(look.pitch(), look.yaw()).scale(4.0D)));
+				} catch (AgentDomainException refused) {
+					// A face that would give another state says more than one that is only hidden.
+					if (refusal == null || "PLACEMENT_STATE_MISMATCH".equals(refused.code())) refusal = refused;
+				}
+			}
+		}
+		throw refusal;
+	}
+
 	/** One break_block for mine_vein through break_block's admission gates and tool choice; refusals are thrown. */
 	private ServerController veinBreak(ServerActionRequest parent, ServerPlayer body, BlockPos at, long timeoutMs) {
 		if (!protection.mayModifyBlock(body, body.level(), at) || !body.level().mayInteract(body, at)
@@ -2317,9 +2396,23 @@ public final class ServerActionExecutor {
 			DesiredBlockState desiredBlockState,
 			boolean strictFace
 	) {
+		return placeBlock(protection, player, position, requestedFace, itemId, desiredBlockState, strictFace, null);
+	}
+
+	/** {@code given}: the click already chosen, or null for the first one in sight. */
+	private static PlacementClick placeBlock(
+			ServerProtectionPolicy protection,
+			ServerPlayer player,
+			BlockPos position,
+			Direction requestedFace,
+			String itemId,
+			DesiredBlockState desiredBlockState,
+			boolean strictFace,
+			BlockHitResult given
+	) {
 		validatePlaceBlock(protection, player, position, requestedFace, itemId, strictFace, desiredBlockState);
 		try (PlacementSelection selection = selectPlacementItem(player, itemId)) {
-			BlockHitResult hit = placementHit(player, position, requestedFace, player.getMainHandItem(), strictFace, desiredBlockState);
+			BlockHitResult hit = given != null ? given : placementHit(player, position, requestedFace, player.getMainHandItem(), strictFace, desiredBlockState);
 			ItemStack stack = player.getMainHandItem();
 			// The aim phase already turned the view to a look that yields the requested state; vanilla reads it here.
 			BlockState predicted = predictedPlacementState(player, (BlockItem) stack.getItem(), stack, hit);

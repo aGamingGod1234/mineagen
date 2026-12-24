@@ -2,6 +2,7 @@ import {
 	ACTION_FIELDS,
 	OPTIONAL_ACTION_FIELDS,
 	OWN_ACTION_FIELDS,
+	PLAN_FIELDS,
 	CONTROL_BRANCH_CONDITIONS,
 	CONTROL_THRESHOLD_MAXIMA,
 	BLOCK_FACES,
@@ -19,6 +20,7 @@ import {
 	MIN_MOVEMENT_TOLERANCE,
 } from './constants.mjs';
 import { getSwitch } from './switches.mjs';
+import { buildPlanEnabled, MAX_PLAN_BYTES, MAX_PLAN_SIDE } from './build-plan.mjs';
 
 const ACTION_TYPES = new Set(Object.keys(ACTION_FIELDS));
 const FACES = new Set(BLOCK_FACES);
@@ -174,7 +176,11 @@ export function validateAction(value) {
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		case 'build':
-			requireOneOf(action.structure, 'action.structure', ['nether_portal', 'pillar', 'bridge', 'shelter']);
+			if (action.structure === 'plan' && buildPlanEnabled()) requirePlan(action);
+			else {
+				requireOneOf(action.structure, 'action.structure', ['nether_portal', 'pillar', 'bridge', 'shelter']);
+				if (PLAN_FIELDS.some((field) => action[field] !== undefined)) throw invalid('INVALID_FIELD', 'palette, layers, ground, offset and partial go with structure plan');
+			}
 			if (action.x !== undefined || action.y !== undefined || action.z !== undefined) requireCoordinates(action, true, 'action');
 			if (action.itemId !== undefined) requireText(action.itemId, 'action.itemId', MAX_IDENTIFIER_LENGTH);
 			if (action.size !== undefined) requireIntRange(action.size, 'action.size', 1, 64);
@@ -683,4 +689,24 @@ function requireItemIds(action, field) {
 		requireText(id, `action.${field} item`, MAX_IDENTIFIER_LENGTH);
 		if (!/^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$/.test(id)) throw invalid('INVALID_FIELD', `${field} items must be item ids`);
 	}
+}
+
+/** The compiled plan's shape; BuildPlan.java reads what the symbols and block states mean. */
+function requirePlan(action) {
+	if (action.itemId !== undefined || action.size !== undefined) throw invalid('INVALID_FIELD', 'a plan names its own blocks and size');
+	const texts = (value, field, max) => {
+		if (!Array.isArray(value) || value.length === 0 || value.length > max) throw invalid('INVALID_FIELD', `${field} must be a list of 1 to ${max}`);
+	};
+	texts(action.palette, 'action.palette', 62);
+	action.palette.forEach((state, index) => requireText(state, `action.palette[${index}]`, 256));
+	texts(action.layers, 'action.layers', MAX_PLAN_SIDE);
+	action.layers.forEach((rows, y) => {
+		texts(rows, `action.layers[${y}]`, MAX_PLAN_SIDE);
+		if (rows.some((row) => typeof row !== 'string' || row.length > MAX_PLAN_SIDE)) throw invalid('INVALID_FIELD', `action.layers[${y}] rows must be text of at most ${MAX_PLAN_SIDE}`);
+	});
+	if (Buffer.byteLength(JSON.stringify([action.palette, action.layers]), 'utf8') > MAX_PLAN_BYTES + 64) throw invalid('INVALID_FIELD', 'the plan is too long');
+	requireIntRange(action.ground, 'action.ground', 0, MAX_PLAN_SIDE - 1);
+	if (!Array.isArray(action.offset) || action.offset.length !== 2) throw invalid('INVALID_FIELD', 'action.offset must be [x,z]');
+	action.offset.forEach((value) => requireIntRange(value, 'action.offset', -MAX_PLAN_SIDE, MAX_PLAN_SIDE));
+	if (action.partial !== undefined && typeof action.partial !== 'boolean') throw invalid('INVALID_FIELD', 'action.partial must be true or false');
 }

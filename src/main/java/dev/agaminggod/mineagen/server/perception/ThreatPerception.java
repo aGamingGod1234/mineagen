@@ -89,6 +89,8 @@ public final class ThreatPerception {
 	public static final double BUILD_MOB_RANGE = 10.0D;
 	public static final double CAST_MOB_RANGE = 12.0D;
 	public static final float CAST_LOW_HEALTH = 8.0F;
+	/** A fall while building that costs no more than this, and leaves this much, does not stop the order. */
+	public static final float BUILD_SMALL_FALL = 3.0F, BUILD_FALL_HEALTH = 12.0F;
 	public static final double BARTER_MOB_RANGE = 12.0D;
 	public static final float BARTER_LOW_HEALTH = 8.0F;
 	/** A piglin with a seen hoglin, zoglin or brute this close is passed over. */

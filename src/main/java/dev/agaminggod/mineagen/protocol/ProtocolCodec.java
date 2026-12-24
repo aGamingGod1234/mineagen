@@ -152,7 +152,12 @@ public final class ProtocolCodec {
 			case REST -> requireDuration(arguments, FIELD_TIMEOUT_MS);
 			case ESCAPE -> requireDuration(arguments, FIELD_TIMEOUT_MS);
 			case BUILD -> {
-				requireOneOf(arguments, "structure", List.of("nether_portal", "pillar", "bridge", "shelter"));
+				boolean plan = dev.agaminggod.mineagen.server.Switches.get("build.plan") && arguments.get("structure") != null && "\"plan\"".equals(arguments.get("structure").toString());
+				if (plan) validatePlan(arguments);
+				else {
+					requireOneOf(arguments, "structure", List.of("nether_portal", "pillar", "bridge", "shelter"));
+					for (String field : PLAN_FIELDS) if (present(arguments, field)) throw invalidField(field + " goes with structure plan");
+				}
 				if (present(arguments, FIELD_X) || present(arguments, FIELD_Y) || present(arguments, FIELD_Z)) validateCoordinates(arguments, true);
 				if (present(arguments, FIELD_ITEM_ID)) requireIdentifier(arguments, FIELD_ITEM_ID);
 				if (present(arguments, "size")) requireIntegralRange(arguments, "size", 1, 64);
@@ -295,6 +300,32 @@ public final class ProtocolCodec {
 		requireIdentifier(arguments, FIELD_EXPECTED_ITEM_ID);
 		requireIntegralRange(arguments, "expectedCount", 0, Integer.MAX_VALUE);
 		if (present(arguments, "expectedFingerprint")) requireBoundedText(arguments, "expectedFingerprint", 256, true);
+	}
+
+	private static final List<String> PLAN_FIELDS = List.of("palette", "layers", "ground", "offset", "partial");
+
+	/** build structure plan: the shape of the compiled plan (coordinator/src/build-plan.mjs); BuildPlan.java reads its blocks. */
+	private static void validatePlan(JsonObject arguments) throws ProtocolException {
+		if (present(arguments, FIELD_ITEM_ID) || present(arguments, "size")) throw invalidField("a plan names its own blocks and size");
+		if (present(arguments, FIELD_X) || present(arguments, FIELD_Y) || present(arguments, FIELD_Z)) validateCoordinates(arguments, true);
+		validateTextArray(arguments, "palette", 1, 62, 256);
+		JsonElement layers = requireField(arguments, "layers");
+		if (!layers.isJsonArray() || layers.getAsJsonArray().isEmpty() || layers.getAsJsonArray().size() > 48) throw invalidField("layers must be 1 to 48 layers");
+		for (JsonElement layer : layers.getAsJsonArray()) {
+			JsonObject rows = new JsonObject();
+			rows.add("layers", layer);
+			validateTextArray(rows, "layers", 1, 48, 48);
+		}
+		requireIntegralRange(arguments, "ground", 0, 47);
+		JsonElement offset = requireField(arguments, "offset");
+		if (!offset.isJsonArray() || offset.getAsJsonArray().size() != 2) throw invalidField("offset must be [x,z]");
+		for (JsonElement value : offset.getAsJsonArray()) {
+			JsonObject one = new JsonObject();
+			one.add("offset", value);
+			requireIntegralRange(one, "offset", -48, 48);
+		}
+		if (present(arguments, "partial")) requireBoolean(arguments, "partial");
+		requireDuration(arguments, FIELD_TIMEOUT_MS);
 	}
 
 	private static void validateTextArray(JsonObject arguments, String field, int minimum, int maximum, int textLimit) throws ProtocolException {
@@ -933,7 +964,7 @@ public final class ProtocolCodec {
 		fields.put(ActionType.BARTER_UNTIL, List.of(FIELD_ITEM_ID, FIELD_COUNT, FIELD_TIMEOUT_MS));
 		fields.put(ActionType.REST, List.of(FIELD_TIMEOUT_MS));
 		fields.put(ActionType.ESCAPE, List.of(FIELD_TIMEOUT_MS));
-		fields.put(ActionType.BUILD, List.of("structure", FIELD_X, FIELD_Y, FIELD_Z, FIELD_ITEM_ID, "size", FIELD_TIMEOUT_MS));
+		fields.put(ActionType.BUILD, List.of("structure", FIELD_X, FIELD_Y, FIELD_Z, FIELD_ITEM_ID, "size", "palette", "layers", "ground", "offset", "partial", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.BUILD_SHELTER, List.of(FIELD_X, FIELD_Y, FIELD_Z, "opening", FIELD_ITEM_ID, "roof", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.MINE_VEIN, List.of(FIELD_X, FIELD_Y, FIELD_Z, "maxBlocks", "keep", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.DIG_TO, List.of("pattern", FIELD_Y, FIELD_X, FIELD_Z, "heading", "maxBlocks", "throughCaves", "discard", "keep", "sealFluids", "maxShaftY", "boundaryX", "boundaryZ", "boundaryRadius", "stopWhenSeen", FIELD_TIMEOUT_MS));

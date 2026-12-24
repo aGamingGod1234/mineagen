@@ -226,6 +226,12 @@ public final class ObservationVisibility {
 		return !EntityHitboxSight.needsLavaCheck(clip) || !lavaBetween(level, eye, hit, null);
 	}
 
+	/** Whether an eye at {@code eye} turned to this cell would see it, by the same rule as a look. */
+	public static boolean wouldSee(ServerPlayer player, Vec3 eye, BlockPos cell) {
+		Vec3 view = Vec3.atCenterOf(cell).subtract(eye).normalize();
+		return seesCell(player.level(), CollisionContext.of(player), eye, view, cell);
+	}
+
 	/**
 	 * Whether the eye sees this cell, open air included: in the view cone, with no block or lava between. Unlike block
 	 * rows there is no touch allowance, as closeness says nothing about the cells behind the eye. Air needs evidence of
