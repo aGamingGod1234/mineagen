@@ -37,6 +37,8 @@ public final class AgentControlClient {
 			KEY_CATEGORY
 	));
 	private static final AgentControlSnapshotStore SNAPSHOTS = AgentClientRoster.snapshots();
+	/** One hint per start of the game, so a player who leaves their world empty is not told again and again. */
+	private static boolean hinted;
 	private static Preferences preferences = Preferences.defaults();
 	private static boolean catalogAuthoritative;
 	private static boolean registered;
@@ -198,6 +200,12 @@ public final class AgentControlClient {
 		snapshotError = "";
 		int nextContentHash = contentHash(nextSnapshot);
 		Minecraft client = Minecraft.getInstance();
+		if (previous == null && !hinted && client.player != null && !OPEN_CONTROL.isUnbound()) {
+			String hint = FirstHint.text(!nextSnapshot.agents().isEmpty(), nextSnapshot.canControl(), canSaveProviderApiKey(),
+					OPEN_CONTROL.getTranslatedKeyMessage().getString());
+			hinted = !hint.isEmpty();
+			if (hinted) client.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(hint));
+		}
 		if (previous != null && snapshotContentHash == nextContentHash && sameContent(previous, nextSnapshot)) {
 			if (McClientCompat.screen(client) instanceof AgentControlScreen screen) {
 				screen.acceptSnapshot(nextSnapshot, acknowledgedMutationId, false);
