@@ -445,6 +445,9 @@ public final class AgentCommands {
 
 	private static int summonDefault(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
 		Brain brain = defaultBrain(AgentServerRuntime.modelCatalog(context.getSource().getServer()));
+		if (!brain.provider().equals(PROVIDER_CODEX) && typedByPerson(context.getSource())) {
+			context.getSource().sendSuccess(() -> Component.literal(CommandVoice.otherBrain(brain.provider())), false);
+		}
 		return summon(context, brain.provider(), brain.model(), brain.reasoning(), Optional.empty());
 	}
 

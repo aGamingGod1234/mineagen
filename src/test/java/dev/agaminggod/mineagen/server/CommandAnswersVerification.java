@@ -206,6 +206,7 @@ public final class CommandAnswersVerification {
 		check(usual.equals(AgentCommands.defaultBrain(List.of(opus, luna, sol))), "the usual AI is kept whenever it can run");
 		check(new AgentCommands.Brain("claude", "claude-opus-5-5", "low").equals(AgentCommands.defaultBrain(List.of(opus))),
 				"with only Claude Code signed in, summon alone still makes an agent");
+		says("Codex isn't ready here, so this agent uses Claude.", CommandVoice.otherBrain("claude"));
 		check(new AgentCommands.Brain("codex", "gpt-6-luna", "medium").equals(AgentCommands.defaultBrain(List.of(opus, luna))),
 				"another model of the usual AI comes before another AI");
 		says("Rook 2 has your task and is working out where to start.", CommandVoice.transition("start", working, true, 0));

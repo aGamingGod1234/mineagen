@@ -118,6 +118,11 @@ public final class CommandVoice {
 				+ who.typed() + ".";
 	}
 
+	/** Nobody chose the AI, so they hear which one it is when it isn't the usual one. */
+	static String otherBrain(String provider) {
+		return "Codex isn't ready here, so this agent uses " + (provider.equals("claude") ? "Claude" : provider) + ".";
+	}
+
 	/** Typed alone, /mineagen says how to begin. Without cheats the other commands don't even exist for that player. */
 	static String howToBegin(boolean mayControl, boolean dedicated, boolean anyAgents) {
 		if (!mayControl) {
