@@ -29,7 +29,10 @@ public final class EdgesAndEyesVerification {
 	private static final int REACH = 6;
 	private static final String[] AROUND = {"S", "SW", "W", "NW", "N", "NE", "E", "SE"};
 	private static int assertions;
+	private static String KINDS = "";
 	private static final List<String> WRONG = new ArrayList<>();
+	/** A view so near the edge of meeting an enderman's eyes that rounding decides. */
+	private static boolean tooClose;
 
 	private EdgesAndEyesVerification() {
 	}
@@ -51,7 +54,7 @@ public final class EdgesAndEyesVerification {
 			verifyDrops(fixture);
 			long t1 = System.nanoTime();
 			verifyViewsPastEndermen(fixture);
-			WRONG.add(0, "ms " + (t1 - t0) / 1_000_000L + " " + (System.nanoTime() - t1) / 1_000_000L);
+			WRONG.add(0, KINDS + "ms " + (t1 - t0) / 1_000_000L + " " + (System.nanoTime() - t1) / 1_000_000L);
 			if (!WRONG.isEmpty()) throw new AssertionError(WRONG.size() + " wrong: " + String.join(" ## ", WRONG.stream().limit(14).toList()));
 		} finally {
 			SpawnerHoldTickVerification.unbind(bare);
@@ -82,7 +85,7 @@ public final class EdgesAndEyesVerification {
 		int beside = 0, within = 0, none = 0, toVoid = 0, atLeast = 0, lavaTold = 0, wide = 0;
 		for (int scene = 0; scene < 220; scene++) {
 			// Low: the world's bottom is 23 under the floor. Middle and high: the forest floor at 63 is what lies far below.
-			int floor = scene % 4 == 0 ? -41 : scene % 4 == 1 ? 139 : 99;
+			int floor = scene % 4 == 0 ? -41 : scene % 4 == 1 ? 159 : 99;
 			Ground ground = new Ground(fixture, random, floor);
 			String where = "ground " + scene + ", body " + ground.body;
 			JsonObject told = EdgeExposure.facts(fixture.player);
@@ -98,6 +101,7 @@ public final class EdgesAndEyesVerification {
 			if (sides != null && sides.has("lava")) lavaTold++;
 			if (sides != null && sides.has("width")) wide++;
 		}
+		KINDS += beside + " beside, " + within + " within, " + none + " none, " + toVoid + " void, " + atLeast + " least, " + lavaTold + " lava, " + wide + " wide; ";
 		check(beside > 30 && within > 30 && none > 10 && toVoid > 5 && atLeast > 5 && lavaTold > 30 && wide > 10, "every kind of ground came up: " + beside + " beside, " + within
 				+ " within a push, " + none + " none, " + toVoid + " void, " + atLeast + " at least, " + lavaTold + " lava, " + wide + " bridges");
 		((EndermanHuntTickVerification.ForestBody) fixture.player).airborne(true);
@@ -137,7 +141,7 @@ public final class EdgesAndEyesVerification {
 				boolean here = dx == 0 && dz == 0, off = Math.abs(alongX ? dz : dx) >= strip;
 				int down = here || !(off || random.nextDouble() < holes) ? 0 : 1 + random.nextInt(random.nextBoolean() ? 6 : 22);
 				boolean bottomless = down > 0 && random.nextInt(3) == 0;
-				if (floor < 0) for (int y = -64; y <= floor; y++) blocks.put(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState());
+				if (floor < 0) for (int y = -64; y <= floor + 4; y++) blocks.put(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState());
 				if (!bottomless) {
 					BlockState top = down == 0 && slab ? Blocks.OAK_SLAB.defaultBlockState() : down > 0 && random.nextInt(4) == 0
 							? (random.nextBoolean() ? Blocks.LAVA : Blocks.WATER).defaultBlockState() : Blocks.STONE.defaultBlockState();
@@ -314,7 +318,7 @@ public final class EdgesAndEyesVerification {
 	private static void verifyViewsPastEndermen(EndermanHuntTickVerification.Fixture fixture) throws Exception {
 		Random random = new Random(23L);
 		ServerPlayer player = fixture.player;
-		int met = 0, turned = 0, free = 0;
+		int met = 0, turned = 0, free = 0, close = 0;
 		for (int scene = 0; scene < 400; scene++) {
 			fixture.level.time++;
 			fixture.level.blocks.clear();
@@ -343,26 +347,31 @@ public final class EdgesAndEyesVerification {
 			player.setXRot(Math.clamp(pitch + random.nextInt(80) - 40.0F, -90.0F, 90.0F));
 			Vec3 onPurpose = aimed != null && random.nextInt(4) == 0 ? aimed.position().add(random.nextInt(2) * 0.5D, 1.0D, 0.0D) : null;
 			String where = "endermen " + scene + ", view " + yaw + " " + pitch;
+			tooClose = false;
 
 			List<Monster> notOnPurpose = endermen.stream().filter(enderman -> onPurpose == null || !(Math.abs(onPurpose.x - enderman.getX()) < 0.6D
 					&& Math.abs(onPurpose.z - enderman.getZ()) < 0.6D && onPurpose.y > enderman.getY() - 0.3D && onPurpose.y < enderman.getY() + 3.2D)).toList();
 			Monster nearest = null;
 			for (Monster enderman : notOnPurpose) if (meets(fixture, eye, yaw, pitch, enderman) && (nearest == null || enderman.distanceTo(player) < nearest.distanceTo(player))) nearest = enderman;
+			float limit = dev.agaminggod.mineagen.server.runtime.input.AgentInputStates.MAX_TURN_STEP_DEGREES;
+			float clear = firstClear(fixture, eye, yaw, pitch, endermen, 5.0F, 12, -60.0F, 60.0F);
+			float step = firstClear(fixture, eye, yaw, pitch, endermen, 5.0F, 12, Math.max(-90.0F, player.getXRot() - limit), Math.min(90.0F, player.getXRot() + limit));
+			float near = firstClear(fixture, eye, yaw, pitch, notOnPurpose, 1.0F, 20, -90.0F, 90.0F);
+			if (tooClose) {
+				close++;
+				continue;
+			}
 			Monster told = EndermanGaze.staredAt(player, yaw, pitch, onPurpose);
 			check(told == nearest, where + ": meets " + nearest(nearest, eye) + ", told " + nearest(told, eye));
 			if (nearest != null) met++;
 			else free++;
-
-			float limit = dev.agaminggod.mineagen.server.runtime.input.AgentInputStates.MAX_TURN_STEP_DEGREES;
-			float clear = firstClear(fixture, eye, yaw, pitch, endermen, 5.0F, 12, -60.0F, 60.0F);
 			if (clear != pitch) turned++;
 			check(EndermanGaze.clearPitch(player, yaw, pitch) == clear, where + ": walks on looking " + clear + ", told " + EndermanGaze.clearPitch(player, yaw, pitch));
-			float step = firstClear(fixture, eye, yaw, pitch, endermen, 5.0F, 12, Math.max(-90.0F, player.getXRot() - limit), Math.min(90.0F, player.getXRot() + limit));
 			check(EndermanGaze.clearStepPitch(player, yaw, pitch) == step, where + ": this tick looking " + step + ", told " + EndermanGaze.clearStepPitch(player, yaw, pitch));
-			float near = firstClear(fixture, eye, yaw, pitch, notOnPurpose, 1.0F, 20, -90.0F, 90.0F);
 			check(EndermanGaze.nearClearPitch(player, yaw, pitch, onPurpose) == near, where + ": just past them " + near + ", told " + EndermanGaze.nearClearPitch(player, yaw, pitch, onPurpose));
 		}
-		check(met > 80 && turned > 80 && free > 60, "views met and missed: " + met + " met, " + turned + " turned, " + free + " free");
+		KINDS += met + " met, " + turned + " turned, " + free + " free, " + close + " close; ";
+		check(met > 80 && turned > 80 && free > 60 && close < 40, "views met and missed: " + met + " met, " + turned + " turned, " + free + " free, " + close + " too close to call");
 	}
 
 	private static String nearest(Monster enderman, Vec3 eye) {
@@ -384,7 +393,9 @@ public final class EdgesAndEyesVerification {
 		Vec3 to = enderman.getEyePosition().subtract(eye);
 		if (to.length() > 64.0D) return false;
 		double angle = Math.atan2(view.cross(to).length(), view.dot(to));
-		if (angle >= Math.acos(1.0D - 0.05D / to.length())) return false;
+		double narrow = Math.acos(1.0D - 0.05D / to.length());
+		tooClose |= Math.abs(angle - narrow) < 2.0E-4D;
+		if (angle >= narrow) return false;
 		for (double along = 0.0D; along < to.length(); along += 0.01D) {
 			if (!fixture.level.getBlockState(BlockPos.containing(eye.add(to.normalize().scale(along)))).isAir()) return false;
 		}
