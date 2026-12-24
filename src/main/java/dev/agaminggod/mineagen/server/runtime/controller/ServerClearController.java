@@ -60,7 +60,7 @@ public final class ServerClearController implements ServerController {
 	/** Further than this from the box, the AI walks there first. */
 	static final double MAX_START_DISTANCE = 64.0D;
 	/** Nearer than this the body sees the box well enough to begin. */
-	static final double NEAR = 5.0D;
+	static final double ARRIVE = 5.0D;
 	/** Rows worked at a time, from the highest that still stands. */
 	static final int ROWS = 3;
 	static final int MAX_PILLAR = 12;
@@ -80,7 +80,6 @@ public final class ServerClearController implements ServerController {
 	/** A pillar from which nothing was dug counts as this many. */
 	static final int PILLAR_IDLE = 6;
 	static final float SMALL_FALL = 3.0F;
-	static final float FALL_HEALTH = 10.0F;
 	private static final String NO_SPOT = "no place to stand where the arm reaches";
 
 	private enum Phase { APPROACH, LOOK, WORK, SEARCH, LEAVE }
@@ -207,13 +206,13 @@ public final class ServerClearController implements ServerController {
 			return fail(player, "CLEAR_TOO_FAR", String.format(Locale.ROOT, "the box is %.0f blocks away; travel_to within %.0f blocks of it first", away, MAX_START_DISTANCE));
 		}
 		double x = Math.clamp(player.getX(), low.getX(), high.getX() + 1.0D), z = Math.clamp(player.getZ(), low.getZ(), high.getZ() + 1.0D);
-		if (walkTo != null || Math.hypot(x - player.getX(), z - player.getZ()) <= NEAR) {
+		if (walkTo != null || Math.hypot(x - player.getX(), z - player.getZ()) <= ARRIVE) {
 			walkTo = null;
 			phase = Phase.LOOK;
 			return running();
 		}
 		walkTo = BlockPos.containing(x, low.getY(), z);
-		walk = hands.walk(x, z, NEAR - 2.0D, Math.max(1L, deadline - now));
+		walk = hands.walk(x, z, ARRIVE - 2.0D, Math.max(1L, deadline - now));
 		return running();
 	}
 
@@ -412,7 +411,7 @@ public final class ServerClearController implements ServerController {
 		refreshRound(player, at);
 		for (Direction side : Direction.values()) {
 			if (!TravelBuilder.lava(known(at.relative(side)))) continue;
-			return fail(player, "LAVA_BEHIND", "lava showed at " + xyz(at.relative(side)) + " behind the block it dug: step back and seal it, then give the order again");
+			return fail(player, "LAVA_OPENED", "lava showed at " + xyz(at.relative(side)) + " behind the block it dug: step back and seal it, then give the order again");
 		}
 		return running();
 	}
@@ -754,7 +753,7 @@ public final class ServerClearController implements ServerController {
 		if (lost > 0.01F) {
 			String source = player.getLastDamageSource() == null ? "unknown" : player.getLastDamageSource().getMsgId();
 			// A stumble down a step is part of the work.
-			if (!source.equals("fall") || lost > SMALL_FALL || health < FALL_HEALTH) {
+			if (!source.equals("fall") || lost > SMALL_FALL || health < ThreatPerception.DIG_LOW_HEALTH) {
 				return fail(player, "DAMAGE_TAKEN", String.format(Locale.ROOT, "took %.1f damage (%s), health %.1f", lost, source, health) + again());
 			}
 		}

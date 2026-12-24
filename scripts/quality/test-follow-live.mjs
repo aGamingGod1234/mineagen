@@ -13,8 +13,8 @@
 // deaths, the longest time in a row within CROWD of the working player, and each order's end. A walk whose player died or never moved 20 blocks is INVALID.
 import { appendFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { respawnBody } from './room-body-link.mjs';
 import { join } from './lib/live-bodies.mjs';
+import { fresh, placeOnLand, playDice } from './lib/natural-land.mjs';
 import { boot, unshownTickRate } from './watch-replay.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 
@@ -33,8 +33,6 @@ const out = path.resolve(outArg);
 await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) { console.error('Use a fresh output directory'); process.exit(2); }
 const sleep = ms => new Promise(done => setTimeout(done, ms));
-/** A small seeded generator (mulberry32), so a walk is the same walk every time. */
-const dice = (seed) => { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 const gap = (a, b) => a && b ? Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) : NaN;
 /** The player as this body's own observation shows them, or null. */
 const seenPlayer = (body, name) => (body.latest()?.entities ?? []).find(e => (e.type ?? e.typeId) === 'minecraft:player' && [e.name, e.displayName, e.playerName].includes(name)) ?? null;
@@ -63,26 +61,8 @@ const report = await finishRun(rows, { file: path.join(out, 'result.json'), plan
 console.log(JSON.stringify(report));
 process.exit(report.exitCode);
 
-async function placeOnLand(s, body, x, z) {
-	await s.command(`forceload add ${x} ${z}`);
-	for (let wait = 0; wait < 1200 && !/time is/i.test(await s.command(`execute if loaded ${x} 0 ${z} run time query gametime`)); wait++) await sleep(50);
-	const at = async (over, cell, block) => /passed/i.test(String(await s.command(`execute positioned ${x} 0 ${z} positioned over ${over} if block ${cell} ${block}`)));
-	const top = (block) => at('motion_blocking', '~ ~-1 ~', block);
-	// The highest block that is no leaf may be a trunk inside its crown: a body set down there hangs in the tree, where nobody starts a walk.
-	const wet = await top('minecraft:water') || await top('minecraft:lava') || await top('#minecraft:ice') || await top('minecraft:powder_snow')
-		|| await at('motion_blocking_no_leaves', '~ ~-1 ~', '#minecraft:logs') || await at('motion_blocking_no_leaves', '~ ~ ~', '#minecraft:leaves') || await at('motion_blocking_no_leaves', '~ ~1 ~', '#minecraft:leaves');
-	if (!wet) await s.command(`execute in minecraft:overworld positioned ${x} 0 ${z} positioned over motion_blocking_no_leaves run tp ${body.name} ~0.5 ~ ~0.5`);
-	await s.command(`forceload remove ${x} ${z}`);
-	return !wet;
-}
-
-async function fresh(s, body) {
-	if (!(await body.health() > 0)) await respawnBody({ command: s.command, health: body.health, sleep, send: (...args) => s.bridge.send(...args) }, body.record, body.name);
-	for (const text of [`clear ${body.name}`, `effect clear ${body.name}`, `effect give ${body.name} minecraft:instant_health 1 20 true`, `effect give ${body.name} minecraft:saturation 2 20 true`]) await s.command(text);
-}
-
 async function playWalk(s, { player, order, hand }, seed, walk) {
-	const roll = dice(Number(BigInt.asIntN(32, BigInt(seed))) ^ Math.imul(walk + 1, 0x9E3779B1));
+	const roll = playDice(seed, walk);
 	const row = (side) => ({ name: `${seed}/${walk}/${side}`, seed: String(seed), walk, side, startedAt: Date.now() });
 	const sides = [{ body: order, row: row('order') }, { body: hand, row: row('hand') }];
 	try {
