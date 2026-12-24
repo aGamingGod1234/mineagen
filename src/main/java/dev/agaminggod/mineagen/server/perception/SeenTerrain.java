@@ -98,6 +98,7 @@ public final class SeenTerrain {
 		private Object[] values = new Object[INITIAL_CAP];
 		private int[] meta = new int[INITIAL_CAP];
 		private int mask = INITIAL_CAP - 1;
+		private int homeShift = Long.numberOfLeadingZeros(INITIAL_CAP - 1);
 		private int size;
 		private int maxFill = (INITIAL_CAP * 3) >>> 2;
 		private long tickBase = Long.MIN_VALUE;
@@ -134,9 +135,9 @@ public final class SeenTerrain {
 			return false;
 		}
 
-		private static int hash(long key) {
-			// The upper half of the product: every bit of x, y and z reaches it, so neighbouring cells spread out.
-			return (int) ((key * 0x9E3779B97F4A7C15L) >>> 32);
+		/** The home slot: the top bits of the product, which every bit of x, y and z reaches, so neighbouring cells spread out. */
+		private int home(long key) {
+			return (int) ((key * 0x9E3779B97F4A7C15L) >>> homeShift);
 		}
 
 		private long entryTick(int m) {
@@ -153,7 +154,7 @@ public final class SeenTerrain {
 		}
 
 		private int findSlot(long key) {
-			int pos = hash(key) & mask;
+			int pos = home(key);
 			while (true) {
 				Object v = values[pos];
 				if (v == null) return -(pos + 1);
@@ -176,7 +177,7 @@ public final class SeenTerrain {
 						return;
 					}
 					k = keys[pos];
-					slot = hash(k) & mask;
+					slot = home(k);
 					if (last <= pos ? (last >= slot || slot > pos) : (last >= slot && slot > pos)) break;
 					pos = (pos + 1) & mask;
 				}
@@ -324,6 +325,7 @@ public final class SeenTerrain {
 		private void rehash() {
 			int newCap = keys.length << 1;
 			int newMask = newCap - 1;
+			homeShift = Long.numberOfLeadingZeros(newMask);
 			long[] nk = new long[newCap];
 			Object[] nv = new Object[newCap];
 			int[] nm = new int[newCap];
@@ -331,7 +333,7 @@ public final class SeenTerrain {
 				Object v = values[i];
 				if (v == null) continue;
 				long k = keys[i];
-				int pos = hash(k) & newMask;
+				int pos = home(k);
 				while (nv[pos] != null) pos = (pos + 1) & newMask;
 				nk[pos] = k;
 				nv[pos] = v;

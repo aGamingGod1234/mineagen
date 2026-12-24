@@ -65,16 +65,17 @@ final class ShelterHold {
 		long tick = player.level().getGameTime();
 		Hunted known = HUNTED.get(player.level());
 		if (known == null || known.tick() != tick) {
-			Set<LivingEntity> bodies = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+			// Ids, so no departed body is kept; shooters checks the target itself.
+			var bodies = new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
 			for (net.minecraft.world.entity.Entity entity : player.level().getAllEntities()) {
-				if (entity instanceof Mob mob && mob.getTarget() instanceof ServerPlayer target && ThreatPerception.isRanged(mob)) bodies.add(target);
+				if (entity instanceof Mob mob && mob.getTarget() instanceof ServerPlayer target && ThreatPerception.isRanged(mob)) bodies.add(target.getId());
 			}
 			HUNTED.put(player.level(), known = new Hunted(tick, bodies));
 		}
-		return known.bodies().contains(player);
+		return known.bodies().contains(player.getId());
 	}
 
-	private record Hunted(long tick, Set<LivingEntity> bodies) { }
+	private record Hunted(long tick, it.unimi.dsi.fastutil.ints.IntSet bodies) { }
 
 	private static final java.util.Map<net.minecraft.server.level.ServerLevel, Hunted> HUNTED =
 			WorldMemory.perWorld(new java.util.IdentityHashMap<>());

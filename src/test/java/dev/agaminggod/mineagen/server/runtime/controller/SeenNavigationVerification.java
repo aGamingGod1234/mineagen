@@ -515,12 +515,16 @@ public final class SeenNavigationVerification {
 		check(finish(revealed, view(frontierWorld, frontierMemory, 4L)).nodes().getLast().position().equals(GOAL), "newly acquired full continuation reaches the selected goal");
 		check(!revealed.endedAtUnknown(), "reached goal overrides the old frontier verdict");
 		verifyContinuingSight();
-		verifyReusedView();
+		verifyReusedView(false);
+		verifyReusedView(true);
 		return assertions + NavigationContinuationVerification.verify() + SnowNavigationVerification.verify();
 	}
 
-	/** One long-lived view against a new view each frame: cells that share a slot, repeats, changed blocks, cells going dark. */
-	private static void verifyReusedView() {
+	/**
+	 * One long-lived view against a new view for each question, too short-lived to hold a table of nearby cells: cells
+	 * that share a slot, repeats, changed blocks, cells going dark, with and without what was seen in earlier frames.
+	 */
+	private static void verifyReusedView(boolean remembers) {
 		BlockState[] palette = {Blocks.AIR.defaultBlockState(), Blocks.AIR.defaultBlockState(), Blocks.STONE.defaultBlockState(),
 				Blocks.LAVA.defaultBlockState(), Blocks.WATER.defaultBlockState(), Blocks.OAK_FENCE.defaultBlockState(),
 				Blocks.MAGMA_BLOCK.defaultBlockState(), Blocks.OAK_SLAB.defaultBlockState()};
@@ -539,15 +543,15 @@ public final class SeenNavigationVerification {
 				world.states.put(new BlockPos(random.nextInt(40) - 20, 58 + random.nextInt(14), random.nextInt(40) - 20), palette[random.nextInt(palette.length)]);
 			}
 			dark[0] = frame % 9;
-			// Each frame starts from an empty memory in both views, so a stale answer cannot hide behind a remembered one.
-			memory = new SeenTerrain.Memory<>();
+			// From an empty memory each frame a stale answer cannot hide behind a remembered one.
+			if (!remembers) memory = new SeenTerrain.Memory<>();
 			SeenTerrain.Reader<BlockState> reader = new SeenTerrain.Reader<>(memory, sight, frame + 1L, null);
 			if (reused == null) reused = new MinecraftNavigationWorld(world, reader);
 			else reused.nextFrame(reader);
-			MinecraftNavigationWorld fresh = new MinecraftNavigationWorld(world, reader);
 			for (int read = 0; read < 1_500; read++) {
 				GridPosition cell = new GridPosition(random.nextInt(40) - 20, 58 + random.nextInt(14), random.nextInt(40) - 20);
 				BlockPos at = new BlockPos(cell.x(), cell.y(), cell.z());
+				MinecraftNavigationWorld fresh = new MinecraftNavigationWorld(world, reader);
 				BlockState expected = reader.known(cell.x(), cell.y(), cell.z());
 				if (reused.stateAt(at) != expected || fresh.stateAt(at) != expected || reused.cellAt(cell) != fresh.cellAt(cell)
 						|| reused.exposureCost(cell) != fresh.exposureCost(cell) || reused.isStandable(cell) != fresh.isStandable(cell)) differences++;
@@ -556,7 +560,7 @@ public final class SeenNavigationVerification {
 			}
 		}
 		check(differences == 0, "a view kept over frames answers like a new one: " + differences + " of " + reads + " cells differ");
-		check(unknown > 1_000 && unknown < reads / 2, "the frames hold both known and unknown cells: " + unknown + " unknown");
+		check(unknown > (remembers ? 100 : 1_000) && unknown < reads / 2, "the frames hold both known and unknown cells: " + unknown + " unknown");
 	}
 
 	private static void verifyContinuingSight() {
