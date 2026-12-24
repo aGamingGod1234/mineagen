@@ -1985,6 +1985,10 @@ public final class ServerActionExecutor {
 				return new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(to.getX() + 0.5D, to.getY(), to.getZ() + 0.5D, 1.0D, timeoutMs,
 						true, null, null, (player, cell) -> protection.mayModifyBlock(player, player.level(), cell), GameClock.nowMs());
 			}
+			public dev.agaminggod.mineagen.server.runtime.controller.ServerController walk(ServerPlayer body, BlockPos to, long timeoutMs) {
+				return new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(to.getX() + 0.5D, to.getY(), to.getZ() + 0.5D, 1.0D, timeoutMs,
+						false, null, null, (player, cell) -> false, GameClock.nowMs());
+			}
 			public dev.agaminggod.mineagen.server.runtime.controller.ServerController seal(BlockPos center, Direction opening, String itemId, long timeoutMs, long now) {
 				return roofing.seal(center, opening, itemId, timeoutMs, now);
 			}
