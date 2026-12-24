@@ -2858,6 +2858,39 @@ test('messages that pile up leave room for everything else on the link', async (
 	assert.deepEqual(handled.slice(17), [42], 'there is room again once the waiting ones are handled');
 });
 
+test('a crowd around many bots never keeps the link unread', async (t) => {
+	const crowded = Array.from({ length: 20 }, (_, index) => `agent-${index}`);
+	const fixture = await readyBridgeFixture(t, ['agent-a', ...crowded].map((agentId) => registeredRecord(agentId)));
+	const handled = [];
+	const release = [];
+	fixture.bridge.on('conversation_event', (envelope) => {
+		handled.push(envelope.agentId);
+		envelope.waitUntil(new Promise((resolve) => release.push(resolve)));
+	});
+	let sequence = 0;
+	const say = (agentId, operator = false) => {
+		sequence++;
+		return `${JSON.stringify(serverEnvelope('conversation_event', agentId, `message-${sequence}`, conversationPayload({ sequence, operator, recipientId: agentId })))}\n`;
+	};
+	const crowd = (operator) => Array.from({ length: 200 }, (_, index) => say(crowded[index % 20], operator)).join('');
+	const look = (messageId) => `${JSON.stringify(serverEnvelope('observation', 'agent-a', messageId, readyServerObservation(4)))}\n`;
+	fixture.bridge.on('observation', (envelope) => envelope.waitUntil(new Promise((resolve) => release.push(resolve))));
+	fixture.socket.emit('data', `${look('look-first')}${crowd(false)}${look('look-behind')}`);
+	await waitUntil(() => fixture.observations.length === 2, 'the observation behind the crowd');
+	assert.equal(handled.length, 128, 'half of the link at most');
+	await waitUntil(() => !fixture.socket.paused, 'reading goes on while every message still waits');
+	fixture.socket.emit('data', `${crowd(true)}${look('look-again')}`);
+	await waitUntil(() => fixture.observations.length === 3, 'the observation behind the operators');
+	assert.equal(handled.length, 160, 'operators have some room more');
+	await waitUntil(() => !fixture.socket.paused, 'reading goes on also then');
+	assert.equal(fixture.socket.destroyed, false);
+	assert.deepEqual(fixture.protocolErrors, []);
+	for (const resolve of release) resolve();
+	await new Promise((resolve) => setImmediate(resolve));
+	fixture.socket.emit('data', crowd(false));
+	await waitUntil(() => handled.length === 288, 'the same room again once they are handled');
+});
+
 test('a burst of messages in one go all arrives when they are handled at once', async (t) => {
 	const fixture = await readyBridgeFixture(t);
 	const handled = [];
@@ -3410,7 +3443,7 @@ test('every threat and survival signal the Java mod can emit passes the coordina
 	}
 });
 
-async function readyBridgeFixture(t) {
+async function readyBridgeFixture(t, registry = [registeredRecord()]) {
 	const socket = new FakeSocket();
 	let reconnects = 0;
 	const bridge = new MultiplexedServerBridge({ port: 25570, secret: SECRET }, {
@@ -3428,7 +3461,7 @@ async function readyBridgeFixture(t) {
 	const hello = JSON.parse(socket.writes[0]);
 	const ready = once(bridge, 'ready');
 	socket.emit('data', `${JSON.stringify(serverEnvelope('hello_ack', 'server', 'server-1', {
-		replyTo: hello.messageId, authenticated: true, registry: [registeredRecord()],
+		replyTo: hello.messageId, authenticated: true, registry,
 	}))}\n`);
 	await ready;
 	return { socket, bridge, protocolErrors, rejections, observations, reconnects: () => reconnects };

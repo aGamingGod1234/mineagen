@@ -35,7 +35,7 @@ import { ProviderService } from './provider-service.mjs';
 import { ProviderTurnRecorder } from './provider-turn-recorder.mjs';
 import { DangerSteerCoalescer } from './danger-steer-coalescer.mjs';
 import { owedWakeEvents, protectedNativeWake, waitedWakeEvents, withWaitedSightings } from './native-wake-events.mjs';
-import { defaultServiceTier } from './constants.mjs';
+import { DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP, defaultServiceTier } from './constants.mjs';
 import { PlanningScheduler } from './planning-scheduler.mjs';
 import { MAX_VERBOSE_MESSAGE_LENGTH, MultiplexedServerBridge, ProtocolV2Error, VERBOSE_STAGES } from './protocol-v2.mjs';
 import { adaptObservation } from './observation-adapter.mjs';
@@ -114,11 +114,11 @@ const STEP_NAMED_TRIGGERS = new Set(['resource_discovery', 'structure_sighted', 
 const ORDINARY_WAKE_HOLD_MS = 15_000;
 const ACCOUNT_PROBLEM_REPEAT_MS = 10 * 60_000;
 const DEFAULT_CONNECTION_OPERATION_CAP = 256;
-const DEFAULT_AGENT_OPERATION_CAP = 32;
+const DEFAULT_AGENT_OPERATION_CAP = DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP;
 const MAX_PUBLIC_NARRATIVE_RAW_CHARS = 1_024;
 const DEFAULT_MAX_PENDING_AGENT_OPERATIONS = 64;
-// As many as the link queues for one agent (DEFAULT_AGENT_MESSAGE_QUEUE_CAP), so a message the link took is never refused here.
-const DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS = 32;
+// As many as the link queues for one agent, so a message the link took is never refused here.
+const DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS = DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP;
 
 export class DynamicCoordinator extends EventEmitter {
 	#registry;

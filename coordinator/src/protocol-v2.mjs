@@ -8,6 +8,7 @@ import { MAX_REFLEX_RULES } from './reflexes.mjs';
 
 import {
 	DEFAULT_AGENT_MESSAGE_QUEUE_CAP,
+	DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP,
 	DEFAULT_CONNECTION_QUEUE_CAP,
 	BLOCK_FACES,
 	LOOPBACK_HOST,
@@ -111,7 +112,8 @@ const COSTS_ONLY_ITSELF = new Set(['conversation_event', 'goal_spec_request']);
 // Messages waiting for one agent: enough for thirty people in one second while its inbox waits for a busy disk. Without a share
 // of their own, enough people talking at once would fill the queue that results and observations need, and a full queue closes
 // the link. An operator's message may use more, so a crowd cannot keep an operator from being heard.
-const MAX_WAITING_CONVERSATIONS_PER_AGENT = 16;
+const WAITING_CONVERSATIONS = Object.freeze({ perAgent: 16, agentShare: 0.5, linkShare: 0.5 });
+const WAITING_OPERATOR_CONVERSATIONS = Object.freeze({ perAgent: 24, agentShare: 0.75, linkShare: 0.625 });
 // The same blank characters as ConversationEvent.isBlank in Java, so neither side accepts what the other refuses.
 const BLANK_CONVERSATION_TEXT = /^[\s\u001c-\u001f]*$/u;
 // Only these errors supply a repair that removes schema drift from a private validation copy.
@@ -709,6 +711,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 	#blockedWriteEntry = null;
 	#inboundQueue = [];
 	#waitingConversations = new Map();
+	#waitingConversationCount = 0;
 	#inboundEntries = new Set();
 	#inboundQueuedByAgent = new Map();
 	#inboundDispatchScheduled = false;
@@ -767,7 +770,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		this.#connectionQueueCap = positiveInteger(config.connectionQueueCap ?? DEFAULT_CONNECTION_QUEUE_CAP, 'connectionQueueCap');
 		this.#agentQueueCap = positiveInteger(config.agentQueueCap ?? DEFAULT_AGENT_MESSAGE_QUEUE_CAP, 'agentQueueCap');
 		this.#inboundConnectionQueueCap = positiveInteger(config.inboundConnectionQueueCap ?? DEFAULT_CONNECTION_QUEUE_CAP, 'inboundConnectionQueueCap');
-		this.#inboundAgentQueueCap = positiveInteger(config.inboundAgentQueueCap ?? DEFAULT_AGENT_MESSAGE_QUEUE_CAP, 'inboundAgentQueueCap');
+		this.#inboundAgentQueueCap = positiveInteger(config.inboundAgentQueueCap ?? DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP, 'inboundAgentQueueCap');
 		this.#inboundDispatchBatch = positiveInteger(config.inboundDispatchBatch ?? DEFAULT_INBOUND_DISPATCH_BATCH, 'inboundDispatchBatch');
 		this.#trackedTerminalActionIdCap = positiveInteger(config.trackedTerminalActionIdCap ?? MAX_TRACKED_TERMINAL_ACTION_IDS, 'trackedTerminalActionIdCap');
 		this.#messageIds = dependencies.messageIds ?? new MessageIdGenerator('coordinator-v2');
@@ -1296,7 +1299,10 @@ export class MultiplexedServerBridge extends EventEmitter {
 		this.#inboundQueue.push(entry);
 		this.#inboundEntries.add(entry);
 		this.#inboundQueuedByAgent.set(event.agentId, agentCount + 1);
-		if (event.type === 'conversation_event') this.#waitingConversations.set(event.agentId, (this.#waitingConversations.get(event.agentId) ?? 0) + 1);
+		if (event.type === 'conversation_event') {
+			this.#waitingConversations.set(event.agentId, (this.#waitingConversations.get(event.agentId) ?? 0) + 1);
+			this.#waitingConversationCount++;
+		}
 		if (!this.#inboundReadPaused && this.#inboundEntries.size >= Math.max(1, Math.floor(this.#inboundConnectionQueueCap * 0.75))) {
 			socket.pause?.();
 			this.#inboundReadPaused = true;
@@ -1311,16 +1317,12 @@ export class MultiplexedServerBridge extends EventEmitter {
 			|| this.#conversationsFull(message);
 	}
 
-	/** Conversation may use half of the room, for one agent and for all of them together; an operator's three quarters. */
+	/** Whether the messages waiting for this agent, or for all agents together, already use their share of the room. */
 	#conversationsFull(message) {
 		if (message?.type !== 'conversation_event') return false;
-		const operator = message.payload?.operator === true;
-		const share = operator ? 0.75 : 0.5;
-		const places = MAX_WAITING_CONVERSATIONS_PER_AGENT * (operator ? 2 : 1);
-		if ((this.#waitingConversations.get(message.agentId) ?? 0) >= Math.min(places, Math.ceil(this.#inboundAgentQueueCap * share))) return true;
-		let waiting = 0;
-		for (const count of this.#waitingConversations.values()) waiting += count;
-		return waiting >= Math.ceil(this.#inboundConnectionQueueCap * share);
+		const limit = message.payload?.operator === true ? WAITING_OPERATOR_CONVERSATIONS : WAITING_CONVERSATIONS;
+		return (this.#waitingConversations.get(message.agentId) ?? 0) >= Math.min(limit.perAgent, Math.ceil(this.#inboundAgentQueueCap * limit.agentShare))
+			|| this.#waitingConversationCount >= Math.ceil(this.#inboundConnectionQueueCap * limit.linkShare);
 	}
 
 	#scheduleInboundDrain() {
@@ -1365,14 +1367,17 @@ export class MultiplexedServerBridge extends EventEmitter {
 			const waiting = this.#waitingConversations.get(entry.event.agentId) ?? 0;
 			if (waiting <= 1) this.#waitingConversations.delete(entry.event.agentId);
 			else this.#waitingConversations.set(entry.event.agentId, waiting - 1);
+			this.#waitingConversationCount--;
 		}
 		this.#resumeInboundReads(entry.socket, entry.connectionEpoch);
 	}
 
+	/** Waiting messages have their own limit, so they alone never keep the link unread: everything else on it comes the same way. */
 	#resumeInboundReads(socket, connectionEpoch) {
 		if (this.#inboundReadPaused && !this.#receivingData
 				&& this.#isCurrentConnection(socket, connectionEpoch)
-				&& this.#inboundEntries.size <= Math.floor(this.#inboundConnectionQueueCap * 0.5)) {
+				&& this.#inboundEntries.size < Math.max(1, Math.floor(this.#inboundConnectionQueueCap * 0.75))
+				&& this.#inboundEntries.size - this.#waitingConversationCount <= Math.floor(this.#inboundConnectionQueueCap * 0.5)) {
 			this.#inboundReadPaused = false;
 			socket.resume?.();
 		}
@@ -1386,6 +1391,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		this.#inboundEntries.clear();
 		this.#inboundQueuedByAgent.clear();
 		this.#waitingConversations.clear();
+		this.#waitingConversationCount = 0;
 		this.#inboundDispatchScheduled = false;
 		this.#inboundReadPaused = false;
 	}
