@@ -150,24 +150,43 @@ test('a side is kept when it clearly finishes more at no cost in deaths or time,
 	assert.deepEqual([better.costs.main.minutesPerFinished, better.costs.side.minutesPerFinished, better.costs.side.blocksPlaced], [1, 0.5, 200]);
 	assert.deepEqual([better.costs.main.stops, better.costs.side.stops], [{ NO_ROUTE: 40 }, {}]);
 	assert.match(sideLines('wade', better)[0], /^wade: KEEP$/);
-	assert.match(sideLines('wade', better)[6], /digs: 0% of 40 to 100% of 40/);
-	assert.match(sideLines('wade', better)[7], /NO_ROUTE 40 to 0/);
-	assert.match(sideLines('wade', better)[5], /drownings 0 to 0; places where the breath ran out 40 to 0/);
+	assert.match(sideLines('wade', better)[7], /digs: 0% of 40 to 100% of 40/);
+	assert.match(sideLines('wade', better)[8], /NO_ROUTE 40 to 0/);
+	assert.match(sideLines('wade', better)[6], /drownings 0 to 0; places where the breath ran out 40 to 0/);
 	assert.match(sideLines('wade', better)[2], /first orders alone: 40 to 40 of 40 finished \(p 1\); .*tool: 0 to 0/);
 	assert.match(sideLines('wade', better, { look: true })[0], /FIRST LOOK, no verdict/);
 	assert.deepEqual(judge(side(1), side(1)).missed, ['not shown to finish more']);
-	assert.deepEqual(judge(side(2), side(1)).missed, ['not shown to finish more', 'more game time per finished order']);
+	assert.deepEqual(judge(side(2), side(1)).missed, ['not shown to finish more', 'more time lost in unfinished orders']);
 	assert.deepEqual(judge(side(1), side(2, { deaths: 1 })).missed, ['more deaths']);
 	// Luck alone may cost a side 4 deaths and a twentieth of its time.
 	const some = (deaths, cause) => new Map([...side(2)].map(([name, row], i) => [name, i < deaths ? { ...row, deaths: 1, hits: { byAttacker: { [`minecraft:${cause}`]: { lethal: 1 }, 'minecraft:spider': { lethal: 0 } } } } : row]));
 	assert.deepEqual([judge(side(1), some(4, 'lava')).verdict, judge(side(1), some(5, 'lava')).verdict], ['KEEP', 'NOT KEPT']);
 	assert.deepEqual([judge(side(1), some(1, 'lava')).newCauses, judge(some(1, 'lava'), some(2, 'lava')).newCauses], [['lava'], []]);
 	assert.match(sideLines('wade', judge(side(1), some(1, 'lava'))).at(-1), /deaths of wade: p0 lava; NEVER SEEN ON MAIN: lava/);
-	assert.deepEqual([judge(side(1), side(2, { seconds: 62 })).missed, judge(side(1), side(2, { seconds: 64 })).missed], [[], ['more game time per finished order']]);
-	assert.deepEqual(judge(side(1), side(2, { seconds: 90 })).missed, ['more game time per finished order']);
+	// The one order both finish may take 5% longer; the time in the order only this side finishes is free.
+	assert.deepEqual([judge(side(1), side(2, { seconds: 31 })).missed, judge(side(1), side(2, { seconds: 32 })).missed], [[], ['slower at orders both finish']]);
+	assert.deepEqual(better.minutes, { both: { orders: 40, main: 20, side: 20 }, lost: { main: 20, side: 0 }, only: { main: 0, side: 20 } });
 	assert.deepEqual(judge(side(1), side(2, { seconds: null })).missed, ['game time unknown']);
 	assert.equal(judge(side(1), side(2, { blocksPlaced: null })).costs.side.blocksPlaced, null);
 	assert.match(sideLines('wade', judge(side(1), new Map()), { look: true })[0], /INVALID/);
+});
+
+test('time lost in unfinished orders may grow by half a minute for each extra order finished', () => {
+	const names = Array.from({ length: 40 }, (_, i) => `p${i}`), order = (done, gameSeconds) => ({ type: 'dig_to', done, died: false, code: done ? 'ARRIVED' : 'NO_ROUTE', gameSeconds });
+	const side = (...orders) => new Map(names.map(name => [name, { name, planned: 3, finished: orders.filter(o => o.done).length, deaths: 0, orders }]));
+	const main = side(order(true, 30), order(false, 10), order(false, 10));
+	assert.deepEqual(judgeSide(names, main, side(order(true, 30), order(true, 500), order(false, 49))).missed, []);
+	assert.deepEqual(judgeSide(names, main, side(order(true, 30), order(true, 500), order(false, 51))).missed, ['more time lost in unfinished orders']);
+});
+
+test('a side that finishes more first orders but wears its tool out sooner may join, except as the combined version', () => {
+	const names = Array.from({ length: 40 }, (_, i) => `p${i}`), order = (done, code = 'NO_ROUTE') => ({ type: 'dig_to', done, died: false, code: done ? 'ARRIVED' : code, gameSeconds: 30 });
+	const side = (first, second, code) => new Map(names.map(name => [name, { name, planned: 2, finished: first + second, deaths: 0, orders: [order(Boolean(first)), order(Boolean(second), code)] }]));
+	const main = side(0, 1), worn = side(1, 0, 'TOOL_WORN');
+	assert.equal(judgeSide(names, main, worn).verdict, 'MAY JOIN');
+	assert.equal(judgeSide(names, main, worn, { combined: true }).verdict, 'NOT KEPT');
+	assert.equal(judgeSide(names, main, side(1, 0, 'WATER_AHEAD')).verdict, 'NOT KEPT');
+	assert.equal(judgeSide(names, side(1, 0), side(1, 0, 'TOOL_WORN')).verdict, 'NOT KEPT');
 });
 
 test('the orders a death cut off count as stopped by it', () => {
