@@ -87,57 +87,94 @@ public final class AgentControlLayoutVerification {
 		return 62 + verifyMissionBoard();
 	}
 
-	/**
-	 * The mission board at GUI scales 2, 3 and 4 of a 1080p screen and smaller: the live view spans everything right of
-	 * the list, the compute drawer opens over its right side, and no region overlaps another.
-	 */
+	/** The first page at GUI scales 2, 3 and 4 of a 1080p screen and smaller: regions stay ordered and inside the frame. */
 	private static int verifyMissionBoard() {
 		int assertions = 0;
 		for (int[] size : new int[][] {{960, 540}, {640, 360}, {480, 270}, {427, 240}, {320, 240}, {320, 180}, {200, 150}, {1, 1}}) {
 			String at = " at " + size[0] + "x" + size[1];
 			MissionBoardLayout board = MissionBoardLayout.calculate(size[0], size[1]);
-			AgentControlLayout shell = board.shell();
-			assertTrue(board.list().left() >= shell.contentLeft() && board.list().right() <= board.centre().left(),
-					"the agent list sits left of the live view" + at);
-			assertTrue(board.centre().right() <= shell.contentRight(), "the live view stays inside the panel" + at);
-			assertTrue(board.drawer().left() >= shell.contentLeft() && board.drawer().right() <= shell.contentRight(),
-					"the drawer opens inside the panel" + at);
-			assertTrue(board.list().bottom() <= shell.contentBottom() && board.centre().bottom() <= shell.contentBottom()
-					&& board.drawer().bottom() <= board.taskRow().top(), "the columns and the drawer end above the task row" + at);
-			assertTrue(board.taskRow().top() >= board.centre().bottom() && board.taskRow().bottom() <= shell.panelBottom(),
-					"the task row sits below the columns and inside the panel" + at);
-			assertions += 5;
+			AgentControlLayout.Bounds frame = board.frame();
+			for (AgentControlLayout.Bounds part : List.of(board.window(), board.who(), board.lower(), board.drawer(), board.taskRow())) {
+				assertTrue(part.left() >= frame.left() && part.right() <= frame.right() && part.top() >= frame.top()
+						&& part.bottom() <= frame.bottom() && part.width() >= 0 && part.height() >= 0, "every region lies inside the frame" + at);
+			}
+			assertTrue(frame.bottom() <= Math.max(size[1], 1) && frame.top() >= 0, "the frame stays on screen" + at);
+			assertTrue(board.window().bottom() <= board.who().top() && board.who().bottom() <= board.lower().top()
+					&& board.lower().bottom() <= board.taskRow().top(), "the regions follow each other without overlap" + at);
+			assertTrue(board.drawer().bottom() <= board.taskRow().top(), "the drawer leaves the task box free" + at);
+			assertions += 8;
 		}
 		for (int[] size : new int[][] {{960, 540}, {640, 360}, {480, 270}}) {
 			String at = " at " + size[0] + "x" + size[1];
 			MissionBoardLayout board = MissionBoardLayout.calculate(size[0], size[1]);
+			assertTrue(board.window().height() >= MissionBoardLayout.WINDOW_MINIMUM, "there is a window on the bot" + at);
+			assertTrue(board.lower().height() >= MissionBoardLayout.LOWER_MINIMUM, "plan and activity keep their rows" + at);
 			assertTrue(board.drawer().width() >= MissionBoardLayout.DRAWER_MINIMUM, "the drawer is wide enough for a sign-in button" + at);
-			assertTrue(board.drawer().left() >= board.centre().left(), "the drawer covers only the live view" + at);
-			assertEquals(board.shell().contentRight(), board.centre().right(), "the live view spans to the panel edge" + at);
-			assertTrue(board.listCompact() ? board.list().width() == MissionBoardLayout.LIST_COMPACT
-					: board.list().width() >= MissionBoardLayout.LIST_MINIMUM, "the agent list shows full rows or heads only" + at);
-			assertEquals(Math.max(board.centre().height(), AgentControlScreen.LIVE_NATURAL), board.liveHeight(AgentControlScreen.LIVE_NATURAL),
-					"the live view fills its column, or takes its natural height when that is taller" + at);
+			BoardLiveView.Vitals vitals = BoardLiveView.vitals(board.who(), board.who().right() - 60, true);
+			assertTrue(vitals != null && vitals.hotbar(), "the hotbar fits between name and buttons" + at);
+			BoardLiveView.Parts parts = BoardLiveView.parts(board.lower());
+			assertTrue(parts.mission().right() < parts.activity().left(), "plan and activity stand side by side" + at);
+			AgentControlLayout.Bounds message = board.message(3);
+			assertTrue(message.top() >= board.window().top() && message.right() <= board.window().right(), "a message lies over the window" + at);
+			assertions += 6;
+		}
+		MissionBoardLayout low = MissionBoardLayout.calculate(320, 180), pushed = MissionBoardLayout.calculate(320, 180, 20);
+		assertEquals(0, low.window().height(), "a screen too low for a window has none");
+		assertTrue(pushed.who().top() >= Math.min(pushed.message(1).bottom(), low.lower().bottom()), "without a window a message pushes the rest down");
+		return assertions + 2 + verifyTabs() + verifyStates() + verifyRunsOn();
+	}
+
+	/** Names while they fit and there are at most five; faces from six on; the rest counted; the chosen bot always there. */
+	private static int verifyTabs() {
+		BoardTabs one = BoardTabs.calculate(List.of(24), 0, 14, 500);
+		assertEquals(List.of(new BoardTabs.Tab(0, 14, 24 + BoardTabs.NAME_EXTRA, true)), one.tabs(), "one bot has one named tab");
+		assertEquals(0, one.hidden(), "nothing is left out");
+		BoardTabs none = BoardTabs.calculate(List.of(), -1, 14, 500);
+		assertTrue(none.tabs().isEmpty() && none.plusX() == 14, "without bots only the new-bot tab stands");
+		assertTrue(BoardTabs.calculate(java.util.Collections.nCopies(5, 30), 2, 0, 500).tabs().stream().allMatch(BoardTabs.Tab::named),
+				"five bots keep their names");
+		int assertions = 4;
+		for (int count : new int[] {5, 6, 16, 40}) for (int right : new int[] {120, 300, 520, 900}) for (int selected : new int[] {0, 3, count - 1}) {
+			String at = " with " + count + " bots in " + right;
+			BoardTabs tabs = BoardTabs.calculate(java.util.Collections.nCopies(count, 40), selected, 0, right);
+			assertTrue(tabs.tabs().stream().anyMatch(tab -> tab.index() == selected), "the chosen bot has a tab" + at);
+			assertEquals(count, tabs.tabs().size() + tabs.hidden(), "every bot is shown or counted" + at);
+			assertTrue(tabs.plusX() + BoardTabs.PLUS <= right, "the tabs end inside the row" + at);
+			if (count > 5) assertTrue(tabs.tabs().stream().allMatch(tab -> tab.index() == selected || !tab.named()), "the others are faces" + at);
+			int end = 0;
+			for (BoardTabs.Tab tab : tabs.tabs()) {
+				assertTrue(tab.x() >= end, "tabs do not overlap" + at);
+				end = tab.x() + tab.width();
+			}
 			assertions += 5;
 		}
-		for (int[] size : new int[][] {{960, 540}, {640, 360}}) {
-			String at = " at " + size[0] + "x" + size[1];
-			MissionBoardLayout board = MissionBoardLayout.calculate(size[0], size[1]);
-			assertTrue(board.centre().height() >= AgentControlScreen.LIVE_NATURAL, "every live view row fits without scrolling" + at);
-			assertEquals(0, board.centreScrollMaximum(AgentControlScreen.LIVE_NATURAL), "the centre does not scroll" + at);
-			assertTrue(!board.listCompact(), "the list shows names" + at);
-			assertions += 3;
-		}
-		assertTrue(MissionBoardLayout.calculate(480, 270).listCompact(), "at GUI scale 4 the list shows heads so the live view keeps its room");
-		assertTrue(MissionBoardLayout.calculate(640, 360).centre().width() >= BoardLiveView.SIDE_BY_SIDE,
-				"at GUI scale 3 Mission and Activity sit side by side");
-		MissionBoardLayout scaleFour = MissionBoardLayout.calculate(480, 270);
-		assertTrue(scaleFour.centre().width() >= BoardLiveView.SIDE_BY_SIDE, "at GUI scale 4 Mission and Activity still sit side by side");
-		assertTrue(scaleFour.centreScrollMaximum(AgentControlScreen.LIVE_NATURAL + 60) == Math.max(0,
-				AgentControlScreen.LIVE_NATURAL + 60 - scaleFour.centre().height()), "a live view taller than its column scrolls exactly as far as it overflows");
-		MissionBoardLayout banner = MissionBoardLayout.calculate(640, 360, AgentControlScreen.bannerInset(2));
-		assertTrue(banner.centre().top() > AgentControlScreen.bannerBounds(banner.shell(), 2).bottom(),
-				"the board's columns start below a status banner");
+		assertEquals(0, BoardTabs.calculate(java.util.Collections.nCopies(16, 24), 0, 14, 530).hidden(), "sixteen bots all show at GUI scale 3");
+		return assertions + 1;
+	}
+
+	private static int verifyStates() {
+		BoardState ready = BoardState.of(stateAgent("IDLE", false), null, 90_000L);
+		assertEquals("screen.mineagen.state.ready", ready.word(), "an idle bot is ready");
+		assertEquals("screen.mineagen.state.ready.detail", ready.detail(), "and says what to do next");
+		BoardState finished = BoardState.of(stateAgent("PLANNING", true), null, 0L);
+		assertEquals("screen.mineagen.state.needs_you", finished.word(), "a bot that thinks it is done asks for a look");
+		assertEquals(PixelMark.BANG, finished.mark().shape(), "with the mark that asks for attention");
+		assertEquals("", BoardState.of(stateAgent("PLANNING", false), null, -1L).detail(), "no thinking time is made up when it is not known");
+		assertEquals("screen.mineagen.state.away", BoardState.of(stateAgent("DISCONNECTED", false), null, 0L).word(), "a lost link reads as away");
+		assertEquals("screen.mineagen.state.died.detail", BoardState.of(stateAgent("DEAD", false), null, 0L).detail(), "a dead bot names the way back");
+		assertEquals("screen.mineagen.state.died", BoardState.of(stateAgent("DEAD", true), null, 0L).word(), "an old finished flag never hides a death");
+		assertEquals("", BoardState.of(stateAgent("PAUSED", false), null, 0L).detail(), "a paused bot with nothing to carry on names no button");
+		assertEquals("start", AgentControlScreen.sendOperation(stateAgent("IDLE", false)), "Send starts a bot that has no task");
+		assertEquals("steer", AgentControlScreen.sendOperation(stateAgent("ACTING", false)), "Send steers a bot at work");
+		return 11;
+	}
+
+	private static dev.agaminggod.mineagen.control.AgentControlAgent stateAgent(String state, boolean finished) {
+		return new dev.agaminggod.mineagen.control.AgentControlAgent("00000000-0000-4000-8000-000000000002", "00000000", "Brick",
+				"Brick", "claude", "claude-opus-5-5", "medium", "Brick", 0, state, "", 0, "", "", true, true, finished);
+	}
+
+	private static int verifyRunsOn() {
 		dev.agaminggod.mineagen.server.BoatAccount.Status signedIn = new dev.agaminggod.mineagen.server.BoatAccount.Status(
 				"idle", true, "oauth", null, 0D, null);
 		dev.agaminggod.mineagen.server.BoatAccount.Status signedOut = new dev.agaminggod.mineagen.server.BoatAccount.Status(
@@ -167,7 +204,7 @@ public final class AgentControlLayoutVerification {
 				"idle", true, "oauth", null, 0D, "quota reached");
 		assertTrue(AgentControlScreen.newError(signedIn, failed), "a new machine error opens the drawer");
 		assertTrue(!AgentControlScreen.newError(failed, failed), "the same error does not reopen a drawer the player closed");
-		return assertions + 4 + 11 + 3 + 2 + verifyLiveViewData();
+		return 14 + verifyLiveViewData();
 	}
 
 	private static int verifyLiveViewData() {
@@ -196,8 +233,7 @@ public final class AgentControlLayoutVerification {
 		assertEquals("12.4k", BoardLiveView.tokens(12_400), "token counts read in thousands");
 		assertEquals("Nether", AgentBody.dimensionLabel("minecraft:the_nether"), "dimensions read by name");
 		assertEquals("Deep dark", AgentBody.dimensionLabel("mod:deep_dark"), "a modded dimension reads in title case");
-		assertTrue(BoardLiveView.naturalHeight(400) < BoardLiveView.naturalHeight(300), "a narrow live view stacks its panels");
-		return 15 + ActivityTextVerification.verify();
+		return 14 + ActivityTextVerification.verify();
 	}
 
 	/** Pending feedback is neutral, and a long offline reason gets a measured banner that the Now card stays below. */
