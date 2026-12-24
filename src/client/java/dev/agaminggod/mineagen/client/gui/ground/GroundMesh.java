@@ -52,6 +52,8 @@ public final class GroundMesh {
 	/** The block models it was drawn from; a resource pack brings new ones. */
 	final BlockStateModelSet models;
 	RealGroundMesh real;
+	/** How high the land lies where the sky begins, for {@link RealGroundSky}. */
+	float horizon = Float.NaN;
 	/** Full blocks and plants. Colours are already multiplied by their own alpha, which is what the far haze leaves of them. */
 	public final Part solid = new Part(256);
 	/** Water, ice and coloured glass, back to front, to blend over the rest. */

@@ -2,7 +2,6 @@ package dev.agaminggod.mineagen.client.gui.ground;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.world.level.dimension.DimensionType;
 import org.joml.Vector4f;
 
 /**
@@ -22,11 +21,8 @@ public final class RealGroundSky {
 
 	/** The strips of a picture {@code height} pixels high whose feet line lies {@code feet} pixels up, for a camera at {@code cameraY}. */
 	static List<Strip> over(GroundMesh shown, GroundLight light, double cameraY, int height, float feet, float edge) {
-		GroundFar far = shown.real.blocks.far;
-		if (far == null || far.level().dimensionType().skybox() != DimensionType.Skybox.OVERWORLD) return List.of();
-		float end = Math.min(light.land, GroundFar.FURTHEST), land = far.heightAt(end);
-		if (Float.isNaN(land)) return List.of();
-		float up = end / 2 - (float) (cameraY - shown.cells.y - land) * GroundCamera.UP;
+		if (Float.isNaN(shown.horizon)) return List.of();
+		float up = light.landEnd() / 2 - (float) (cameraY - shown.cells.y - shown.horizon) * GroundCamera.UP;
 		return strips(new Vector4f(light.haze, 1F), new Vector4f(light.sky, 1F), feet + up * edge, RISE * edge, height);
 	}
 
