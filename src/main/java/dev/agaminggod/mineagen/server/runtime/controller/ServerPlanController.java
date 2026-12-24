@@ -166,7 +166,7 @@ public final class ServerPlanController implements ServerController {
 	private BlockPos lookAt;
 	private int lookTicks;
 	/** Spots that gave nothing since the last block done. */
-	private final Set<BlockPos> triedSpots = new HashSet<>(), unreachable = new HashSet<>();
+	private final Set<BlockPos> triedSpots = new HashSet<>(), unreachable = new HashSet<>(), blocked = new HashSet<>();
 	/** Walks since the last block done; past {@link #MAX_BARREN_WALKS} the nearest cell is given up. */
 	private int barren;
 
@@ -259,6 +259,8 @@ public final class ServerPlanController implements ServerController {
 			if (moved.state() != State.SUCCEEDED) {
 				triedSpots.add(walkTo);
 				unreachable.add(walkTo);
+				// Where the way up got stuck, the next spot over is no better to go by.
+				if (lastLeg != walkTo && lastLeg.getY() > player.blockPosition().getY()) for (BlockPos at : BlockPos.betweenClosed(lastLeg.offset(-1, 0, -1), lastLeg.offset(1, 0, 1))) blocked.add(at.immutable());
 				LOGGER.info("[plan] {} walk to {} failed: {} {}", name(player), xyz(walkTo), moved.reasonCode(), moved.message());
 			}
 			return running();
@@ -1026,6 +1028,7 @@ public final class ServerPlanController implements ServerController {
 		}
 		triedSpots.clear();
 		unreachable.clear();
+		blocked.clear();
 		leaned.clear();
 		barren = 0;
 		// A block more may be the hold another cell lacked.
@@ -1089,7 +1092,7 @@ public final class ServerPlanController implements ServerController {
 			if (s.spots.size() >= WALKABLE_NODES) { s.open.clear(); break; }
 			for (Direction way : Direction.Plane.HORIZONTAL) {
 				BlockPos to = step(player, node.at(), way);
-				if (to != null && to.getY() >= s.lowest && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 1.0D + 0.5D * Math.abs(to.getY() - node.at().getY()), node));
+				if (to != null && !blocked.contains(to) && to.getY() >= s.lowest && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 1.0D + 0.5D * Math.abs(to.getY() - node.at().getY()), node));
 			}
 			// Up and down a ladder.
 			for (BlockPos to : List.of(node.at().above(), node.at().below())) {
@@ -1284,6 +1287,9 @@ public final class ServerPlanController implements ServerController {
 		// A bed or stairs with a wall behind: from the cell beside it, back against that wall, it is still looked at the right way.
 		for (Work work : due.values()) {
 			if (work.kind.look() == null || leaned.contains(work.at)) continue;
+			boolean held = false;
+			for (Direction side : Direction.values()) held |= work.kind.from(side) && holds(player, work.at.relative(side), s.holds) && (work.kind.top() == null || !side.getAxis().isVertical() || work.kind.top() == (side == Direction.UP));
+			if (!held) continue;
 			for (Direction side : List.of(work.kind.look().getClockWise(), work.kind.look().getCounterClockWise())) {
 				BlockPos spot = work.at.relative(side);
 				if (unreachable.contains(spot) || s.spots.stream().noneMatch(node -> node.at().equals(spot))) continue;
@@ -1291,7 +1297,7 @@ public final class ServerPlanController implements ServerController {
 				leaned.add(work.at);
 				childFor = work;
 				leaning = true;
-				child = new EdgeLean(spot, work.kind.look().getOpposite(), EdgeLean.CLOSE_BY * (side.getStepX() + side.getStepZ()), work.at, work.kind.item(), work.kind.desired(), EdgeLean.STEP_BACK, hands);
+				child = new EdgeLean(spot, work.kind.look().getOpposite(), -EdgeLean.CLOSE_BY * (side.getStepX() + side.getStepZ()), work.at, work.kind.item(), work.kind.desired(), EdgeLean.STEP_BACK, hands);
 				trace(player, "steps back for " + xyz(work.at));
 				search = null;
 				phase = Phase.WORK;

@@ -26,7 +26,7 @@ final class EdgeLean implements ServerController {
 	/** Leaned out sideways, this far back from the middle, so that the look goes along the edge. */
 	static final double STAND_BACK = 0.25D;
 	/** Stepped back beside a block to come, this near to it, so that the look goes past its side. */
-	static final double CLOSE_BY = 0.17D;
+	static final double CLOSE_BY = 0.13D;
 	private static final double BACK = 0.1D, MIDDLE = 0.17D;
 	private static final int MOVE_TICKS = 60, AIM_TICKS = 60;
 
