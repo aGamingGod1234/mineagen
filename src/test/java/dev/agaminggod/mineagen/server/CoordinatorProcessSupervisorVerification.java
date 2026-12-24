@@ -124,6 +124,7 @@ public final class CoordinatorProcessSupervisorVerification {
 		verifyProductionChildPreservesDescendantsAcrossRootExit();
 		verifyPosixLaunchGateCommand();
 		verifyPosixOwnershipSurvivesUnsampledRootExit();
+		verifyPosixOwnershipClearsAfterPowerCut();
 		verifyWindowsJobNameCollisionFailsClosed();
 		verifyWindowsJobOwnsLateDetachedDescendant();
 		verifySynchronousInitialCaptureSurvivesFastRootExit();
@@ -231,7 +232,9 @@ public final class CoordinatorProcessSupervisorVerification {
 			Path main = root.resolve("coordinator/src/dynamic-main.mjs").toAbsolutePath().normalize();
 			Files.createDirectories(main.getParent());
 			Files.writeString(main, "// POSIX ownership seam", StandardCharsets.UTF_8);
-			session = startProviderSleeper("session");
+			String launchId = "00000000-0000-0000-0000-000000000982";
+			Path claim = PosixCoordinatorSession.claimFile(root, launchId);
+			session = startProviderSleeper(claim.toString());
 			coordinator = startProviderSleeper(main.toString());
 			duplicate = startProviderSleeper(main.toString());
 			unrelated = startProviderSleeper("unrelated");
@@ -239,7 +242,6 @@ public final class CoordinatorProcessSupervisorVerification {
 					CoordinatorProcessOwnership.ProcessIdentity.from(session.toHandle()).orElseThrow();
 			CoordinatorProcessOwnership.ProcessIdentity rootIdentity =
 					CoordinatorProcessOwnership.ProcessIdentity.from(coordinator.toHandle()).orElseThrow();
-			String launchId = "00000000-0000-0000-0000-000000000982";
 			CoordinatorProcessOwnership.recordPosix(
 					root, main, GENERATION_A, launchId,
 					new CoordinatorProcessOwnership.SupervisorIdentity("00000000-0000-0000-0000-000000000983"),
@@ -273,7 +275,6 @@ public final class CoordinatorProcessSupervisorVerification {
 			coordinator.waitFor(5L, TimeUnit.SECONDS);
 			assertFalse(coordinator.isAlive(), "the coordinator root exits before replacement cleanup");
 			assertTrue(session.isAlive(), "the durable POSIX session supervisor outlives the coordinator root");
-			Path claim = PosixCoordinatorSession.claimFile(root, launchId);
 			Files.writeString(claim, "session cleanup pending", StandardCharsets.UTF_8);
 			boolean missingSessionRejected = false;
 			try {
@@ -286,7 +287,7 @@ public final class CoordinatorProcessSupervisorVerification {
 				missingSessionRejected = true;
 			}
 			assertTrue(missingSessionRejected,
-					"replacement cleanup fails closed while a vanished session still has its claim");
+					"replacement cleanup fails closed while the program with that claim runs, also when it could not be found");
 			assertTrue(Files.exists(CoordinatorProcessOwnership.ownershipFile(root)),
 					"failed-closed POSIX cleanup retains durable ownership evidence");
 			assertTrue(session.isAlive(), "failed-closed recovery does not signal an unverified process");
@@ -325,6 +326,113 @@ public final class CoordinatorProcessSupervisorVerification {
 			}
 			if (root != null) deleteTree(root);
 		}
+	}
+
+	/** A power cut or a hard kill ends the wrapper too, so nobody removes its claim. The AI must still start again. */
+	private static void verifyPosixOwnershipClearsAfterPowerCut() {
+		if (isWindows()) return;
+		Process session = null;
+		Process coordinator = null;
+		Process strangerAsSession = null;
+		Process strangerAsRoot = null;
+		Process leader = null;
+		List<ProcessHandle> members = List.of();
+		Path root = null;
+		try {
+			root = Files.createTempDirectory("arena-posix-power-cut-");
+			Path main = root.resolve("coordinator/src/dynamic-main.mjs").toAbsolutePath().normalize();
+			Files.createDirectories(main.getParent());
+			Files.writeString(main, "// power cut", StandardCharsets.UTF_8);
+			String launchId = "00000000-0000-0000-0000-000000000987";
+			Path claim = PosixCoordinatorSession.claimFile(root, launchId);
+			var later = new CoordinatorProcessOwnership.SupervisorIdentity("00000000-0000-0000-0000-000000000988");
+
+			session = startProviderSleeper(claim.toString());
+			coordinator = startProviderSleeper(main.toString());
+			recordAbandoned(root, main, launchId, claim, session.toHandle(), coordinator.toHandle());
+			for (Process ended : List.of(session, coordinator)) {
+				ended.destroyForcibly();
+				ended.waitFor(5L, TimeUnit.SECONDS);
+			}
+			assertCleared(root, claim, later, "both programs ended without a word");
+
+			// After a restart the same process numbers belong to other programs.
+			strangerAsSession = startProviderSleeper("stranger");
+			strangerAsRoot = startProviderSleeper("another stranger");
+			recordAbandoned(root, main, launchId, claim, strangerAsSession.toHandle(), strangerAsRoot.toHandle());
+			Path record = CoordinatorProcessOwnership.ownershipFile(root);
+			Properties earlier = new Properties();
+			try (var reader = Files.newBufferedReader(record)) {
+				earlier.load(reader);
+			}
+			for (String began : List.of("posixSessionStartedAtEpochMs", "startedAtEpochMs")) {
+				earlier.setProperty(began, Long.toString(Long.parseLong(earlier.getProperty(began)) - 3_600_000L));
+			}
+			try (var writer = Files.newBufferedWriter(record)) {
+				earlier.store(writer, null);
+			}
+			assertCleared(root, claim, later, "other programs got their numbers");
+			assertTrue(strangerAsSession.isAlive() && strangerAsRoot.isAlive(), "the programs that got the numbers are left alone");
+
+			// The wrapper and the coordinator were killed, and a program the coordinator had started runs on in their group.
+			Path setsid = Path.of("/usr/bin/setsid");
+			if (!Files.isExecutable(setsid)) return;
+			leader = new ProcessBuilder(setsid.toString(), "/bin/sh", "-c", "printf R; sleep 60 >/dev/null & wait").start();
+			assertEquals((int) 'R', leader.getInputStream().read(), "the group starts");
+			ProcessHandle groupLeader = leader.toHandle();
+			awaitCondition(() -> groupLeader.children().findAny().isPresent(), "the group's second program starts");
+			members = groupLeader.children().toList();
+			session = startProviderSleeper(claim.toString());
+			recordAbandoned(root, main, launchId, claim, session.toHandle(), groupLeader);
+			session.destroyForcibly();
+			session.waitFor(5L, TimeUnit.SECONDS);
+			leader.destroyForcibly();
+			leader.waitFor(5L, TimeUnit.SECONDS);
+			boolean refused = false;
+			try {
+				CoordinatorProcessOwnership.reapOrphaned(root, later);
+			} catch (IOException expected) {
+				refused = true;
+			}
+			assertTrue(refused, "a second AI does not start beside a program the first one left running");
+			assertTrue(Files.exists(record) && Files.exists(claim), "the record stays while that program runs");
+			members.forEach(ProcessHandle::destroyForcibly);
+			for (ProcessHandle member : members) awaitCondition(() -> !member.isAlive(), "the left program ends");
+			assertCleared(root, claim, later, "the last program of the group ended");
+		} catch (Exception exception) {
+			throw new AssertionError("POSIX power cut verification failed", exception);
+		} finally {
+			members.forEach(ProcessHandle::destroyForcibly);
+			for (Process process : new Process[] { session, coordinator, strangerAsSession, strangerAsRoot, leader }) {
+				if (process != null && process.isAlive()) process.destroyForcibly();
+			}
+			if (root != null) deleteTree(root);
+		}
+	}
+
+	private static void recordAbandoned(
+			Path root, Path main, String launchId, Path claim, ProcessHandle session, ProcessHandle coordinator
+	) throws IOException {
+		CoordinatorProcessOwnership.recordPosix(
+				root, main, GENERATION_A, launchId,
+				new CoordinatorProcessOwnership.SupervisorIdentity("00000000-0000-0000-0000-000000000989"),
+				CoordinatorProcessOwnership.ProcessIdentity.from(session).orElseThrow(),
+				CoordinatorProcessOwnership.ProcessIdentity.from(coordinator).orElseThrow()
+		);
+		Files.writeString(claim, "version=1\nlaunchId=" + launchId + "\nsessionPid=" + session.pid()
+				+ "\nrootPid=" + coordinator.pid() + "\n", StandardCharsets.UTF_8);
+	}
+
+	private static void assertCleared(
+			Path root, Path claim, CoordinatorProcessOwnership.SupervisorIdentity later, String when
+	) {
+		try {
+			CoordinatorProcessOwnership.reapOrphaned(root, later);
+		} catch (IOException refused) {
+			throw new AssertionError("the AI can start again when " + when, refused);
+		}
+		assertFalse(Files.exists(CoordinatorProcessOwnership.ownershipFile(root)), "the old record is gone when " + when);
+		assertFalse(Files.exists(claim), "the old claim is gone when " + when);
 	}
 
 	private static void verifyProductionChildPreservesDescendantsAcrossRootExit() {
