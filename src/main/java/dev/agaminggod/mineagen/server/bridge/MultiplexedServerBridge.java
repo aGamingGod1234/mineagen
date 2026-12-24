@@ -27,6 +27,7 @@ import dev.agaminggod.mineagen.server.AgentChatReporter;
 import dev.agaminggod.mineagen.server.AgentChatSanitizer;
 import dev.agaminggod.mineagen.server.GoalVerificationDedupe;
 import dev.agaminggod.mineagen.server.AgentManager;
+import dev.agaminggod.mineagen.server.GoalControl;
 import dev.agaminggod.mineagen.server.conversation.ConversationAudience;
 import dev.agaminggod.mineagen.server.conversation.ConversationEvent;
 import dev.agaminggod.mineagen.server.conversation.ConversationKind;
@@ -1833,13 +1834,14 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			record = null;
 		}
 		AgentChatReporter.notice(manager, record, notice.severity(), notice.code(), notice.message());
-		if (record != null) latestAgentNotices.put(agentId, notice);
+		// An error lasts until the coordinator reconnects; a warning was about one moment, so players who join later don't get it.
+		if (record != null && notice.severity().equals("error")) latestAgentNotices.put(agentId, notice);
 		agentNoticeHook.accept(new AcceptedAgentNotice(agentId, record != null, notice));
 	}
 
 	public void replayAgentNotices(ServerPlayer player) {
 		Objects.requireNonNull(player, "player must not be null");
-		for (net.minecraft.network.chat.Component line : pendingAgentNoticeLines()) {
+		for (net.minecraft.network.chat.Component line : pendingAgentNoticeLines(GoalControl.mayControl(player.createCommandSourceStack()))) {
 			try {
 				player.sendSystemMessage(line);
 			} catch (RuntimeException exception) {
@@ -1848,7 +1850,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	List<net.minecraft.network.chat.Component> pendingAgentNoticeLines() {
+	List<net.minecraft.network.chat.Component> pendingAgentNoticeLines(boolean canControl) {
 		List<net.minecraft.network.chat.Component> lines = new java.util.ArrayList<>();
 		for (Map.Entry<AgentId, AgentNotice> entry : latestAgentNotices.entrySet()) {
 			AgentRecord record = null;
@@ -1862,7 +1864,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				continue;
 			}
 			AgentNotice notice = entry.getValue();
-			lines.add(AgentChatReporter.noticeLine(manager.displayName(record), record.profile().provider(), notice.severity(), notice.message()));
+			lines.add(AgentChatReporter.noticeFor(canControl, manager.displayName(record), record.profile().provider(), notice.severity(), notice.message()));
 		}
 		return lines;
 	}
@@ -3002,6 +3004,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		payload.addProperty("text", event.text());
 		payload.addProperty("goalRevision", event.goalRevision());
 		payload.addProperty("observedAtEpochMs", event.observedAtEpochMs());
+		// Sent only for a message the usual rule would let wake the bot and its sender's limit does not.
+		if (event.wake() == ConversationEvent.Wake.CONTEXT) payload.addProperty("wakes", false);
 		return payload;
 	}
 
@@ -3037,7 +3041,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			observationPublication.retainConversationSource(event.agentId(), event.sourceId());
 		}
 		// Public chat and others' nearby speech ride the next wake as context; they never wake the agent.
-		if (!ConversationWakePolicy.wakesRecipient(event.kind(), event.audience(), conversationRouter.isOperatorPlayer(event))) return;
+		if (!ConversationWakePolicy.wakes(event, conversationRouter.isOperatorPlayer(event))) return;
 		observationPublication.markAttention(event.agentId());
 		queueUrgentObservation(event.agentId());
 	}

@@ -159,20 +159,22 @@ async function missingPendingReceipt(damage) {
     const receipt=file(`${saved.generation}:sequence:1`);
     if(damage==='missing')await unlink(receipt);else await writeFile(receipt,'null');
     second=await fixture({memoryDirectory:directory,record:{...record(),state:'STARTING',goalRevision:1,currentGoal:'Retry this goal.'}});
-    await assert.rejects(second.bridge.deliver('conversation_event',event(1)),{code:'CONVERSATION_STORAGE_FAILED'});
-    assert.equal(second.calls.length,0);
-    assert.ok(second.bridge.sent.some(m=>m.type==='agent_error'&&m.payload.code==='CONVERSATION_STORAGE_FAILED'));
-    assert.deepEqual(JSON.parse(await readFile(file(`${saved.generation}:0`),'utf8')).entry,event(1));
+    await second.bridge.deliver('conversation_event',event(1));
+    await until(()=>second.calls.some(c=>c.accepted&&c.conversation.entries.length>0),'resent message delivered');await flush();
+    assert.deepEqual(second.calls.filter(c=>c.accepted).flatMap(c=>c.conversation.entries),[seen(1)]);
+    assert.deepEqual(second.bridge.sent.filter(m=>m.type==='agent_error'),[]);
   } finally {turn.resolve();await first?.coordinator.stop();await second?.coordinator.stop();await rm(directory,{recursive:true,force:true});}
 }
 async function failedAdmission() {
   const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
   const {tmpdir}=await import('node:os'); const {join}=await import('node:path');
   const directory=await mkdtemp(join(tmpdir(),'inbox-admission-fault-'));
-  const blocked=join(directory,'blocked'); await writeFile(blocked,'fixture');
+  const {createHash}=await import('node:crypto');
+  // A file where the mailbox folder belongs cannot be read as one on any system.
+  await writeFile(join(directory,`pending-${createHash('sha256').update('agent-a').digest('hex')}`),'fixture');
   let f;
   try {
-    f=await fixture({memoryDirectory:blocked});
+    f=await fixture({memoryDirectory:directory});
     await assert.rejects(f.bridge.deliver('conversation_event',event(1)),{code:'CONVERSATION_STORAGE_FAILED'});
     await assert.rejects(f.bridge.deliver('conversation_wake',{transactionId:'00000000-0000-0000-0000-000000000024',event:event(2),control:{operation:'start',goalRevision:1,updatedAtEpochMs:2,goal:'Respond.'}}),{code:'CONVERSATION_STORAGE_FAILED'});
     assert.equal(f.calls.length,0,'failed admission never starts the model');
