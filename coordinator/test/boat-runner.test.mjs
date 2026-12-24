@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -66,6 +67,45 @@ test('a refreshed sign-in is written back only over the copy that was sent', asy
 		assert.deepEqual(await writeBackSignIns(sent, [{ name: 'auth.json', content: Buffer.from('newer').toString('base64') }]), [{ provider: 'codex', written: false, reason: 'changed-locally' }]);
 		assert.equal(await readFile(local, 'utf8'), 'new');
 	} finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the coordinator has every mirror folder at spawn', async () => {
+	const root = mkdtempSync(path.join(os.tmpdir(), 'boat-start-'));
+	const sessionRoot = path.join(root, 'session');
+	let ready;
+	const session = coordinatorSession({ sessionRoot, coordinatorRoot: root, log: () => {}, spawnProcess: () => {
+		ready = ['out', 'trace/nested'].map(dir => statSync(path.join(sessionRoot, dir), { throwIfNoEntry: false })?.isDirectory() ?? false);
+		return Object.assign(new EventEmitter(), { pid: 2147483647, exitCode: 0 });
+	} });
+	try {
+		await session.start({ config: {}, mirror: [
+			{ name: 'audit', path: '${SESSION}/out/audit.jsonl' },
+			{ name: 'trace', path: 'trace/nested/trace.jsonl' },
+		] });
+		assert.deepEqual(ready, [true, true]);
+	} finally { await session.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the relay reports an immediate coordinator exit while the log closes', async () => {
+	const root = mkdtempSync(path.join(os.tmpdir(), 'boat-exit-'));
+	let observed;
+	const messages = [];
+	const session = coordinatorSession({ sessionRoot: path.join(root, 'session'), coordinatorRoot: root,
+		log: () => {}, send: text => messages.push(text), spawnProcess: () => {
+			const child = Object.assign(new EventEmitter(), { pid: 2147483647, exitCode: null });
+			// Run before start can resume from its first await after spawn.
+			queueMicrotask(() => {
+				child.exitCode = 7;
+				observed = child.emit('exit', 7, null);
+			});
+			return child;
+		} });
+	try {
+		await session.start({ config: {} });
+		assert.equal(observed, true, 'exit must already have a listener');
+		await until(() => messages.length);
+		assert.deepEqual(messages, ['exited:' + JSON.stringify({ code: 7, signal: null, tail: '' })]);
+	} finally { await session.stop(); rmSync(root, { recursive: true, force: true }); }
 });
 
 test('a session starts the coordinator on the machine, carries the bridge, copies a refreshed sign-in back and deletes the machine', { skip: onlyOnMachine }, async () => {

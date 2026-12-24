@@ -140,6 +140,13 @@ jobs:
         run: |
           node scripts/prepare-owned-job.mjs
           node scripts/run-public-suite.mjs --test-timeout=120000 --test-shard=${{ matrix.shard }}/2
+      # Last, because it adds the development-only checker to node_modules. It also runs when a test failed.
+      - name: Check for four sure mistakes
+        if: matrix.shard == 2 && !cancelled()
+        working-directory: coordinator
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefer-offline
+          npm run check:mistakes
 
   # Draft PRs and ready PRs that touch only bundled coordinator runtime files (no Java/build changes).
   # Ready Java PRs and main pushes run java-targets below, whose build task already runs verifyCore.

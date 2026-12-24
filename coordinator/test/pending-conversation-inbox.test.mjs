@@ -428,7 +428,7 @@ for (const refused of ['page', 'receipt', 'index']) for (const restart of [false
 		const { create, directory } = await fixture(t, (options) => {
 			const store = new AtomicAgentStore(options), write = store.write.bind(store);
 			store.write = async (key, value) => {
-				if (refuse && kind(key, value) === refused) { refuse = false; throw Object.assign(new Error('refused'), { code: 'EIO', syscall: 'write' }); }
+				if (refuse && kind(key, value) === refused) { refuse = false; throw Object.assign(new Error('refused'), { code: 'EIO' }); }
 				return write(key, value);
 			};
 			return store;
