@@ -99,6 +99,7 @@ export function quarterOf(args, at) {
  * same ground with as good a pickaxe, turned so that it lies to the last order as it did there. A side that ends an order the same way draws
  * the same next order. `last` is { type, code, done, order, start }, `body` is { at, dim, pickaxe } now. An order that asked
  * again for the same target in its game (`again`) asks again for ours, unless ours is reached and it was another kind of target.
+ * The caller draws another one when this one would be a free finish (freeFinish).
  */
 export function nextOrder({ links, id, position, last, body }) {
 	const random = randomFrom(`${id}/order/${position}`), pick = random(), spare = Math.floor(random() * 4), ground = groundOf(body);
@@ -174,15 +175,15 @@ export function rankSeen(seen, start, { dx, dz, dy }) {
 	return [...unique.values()].sort((a, b) => a.miss - b.miss);
 }
 
-/** A walk whose named spot is where the body already stands: it would end well without a step. */
+/** A walk that would end well without a step from there, by the body's own rule of arriving (ServerTravelController.arrived, heightTolerance). */
 export const beginsAtGoal = ({ x, y, z, tolerance }, at) => {
-	const reach = tolerance ?? 3;
-	return [x, z].every(Number.isFinite) && Math.hypot(x - at[0], z - at[2]) <= reach + 0.8 && (!Number.isFinite(y) || Math.abs(y - at[1]) <= reach + 1);
+	const reach = tolerance ?? 3, height = Math.max(reach <= 2 ? 1 : 3, reach);
+	return [x, z].every(Number.isFinite) && Math.hypot(x - at[0], z - at[2]) <= reach && (!Number.isFinite(y) || Math.abs(y - at[1]) <= height);
 };
 
 /**
  * Whether a walk moved to a new place would be a free finish: it begins at its goal, and the recorded one did not. Without this
- * about 3 in 100 orders got such a goal, nearly all of them finished, on every side alike (two rounds, 824 places).
+ * about 2 to 3 in 100 orders got such a goal, nearly all of them finished, on every side alike (two rounds, 824 places).
  */
 export const freeFinish = (from, order, start) => from.type === 'travel_to' && beginsAtGoal(order, start) && !beginsAtGoal(from.args, from.start.at);
 

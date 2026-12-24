@@ -334,13 +334,30 @@ test('a free server keeps to the side it is warm on, never far from the world be
 	assert.equal(nextPlay([{ world: 'a', side: 'new' }, { world: 'b', side: 'new' }, { world: 'c', side: 'main' }], new Set(), 'main'), 0);
 });
 
-test('a moved walk never ends where the body already stands, unless the recorded one did', () => {
-	const start = [10.5, 64, 10.5], far = { type: 'travel_to', args: { x: 0, y: 70, z: 0, tolerance: 2 }, start: { at: [0, 60, 0] } }, near = { ...far, start: { at: [1, 70, 0] } };
+test('a moved walk that would end without a step is told by the rule the body arrives by, on both ends', () => {
+	const start = [10.5, 64, 10.5], far = { type: 'travel_to', args: { x: 0, y: 70, z: 0, tolerance: 2 }, start: { at: [0, 60, 0] } };
+	const from = at => ({ ...far, start: { at } });
 	assert.equal(beginsAtGoal({ x: 12.5, y: 64, z: 10.5, tolerance: 2 }, start), true);
-	assert.equal(beginsAtGoal({ x: 14.5, z: 10.5 }, start), false, 'no tolerance is the 3 of the body');
+	assert.equal(beginsAtGoal({ x: 12.6, y: 64, z: 10.5, tolerance: 2 }, start), false);
+	assert.equal(beginsAtGoal({ x: 13.5, y: 67, z: 10.5 }, start), true, 'no tolerance is the 3 of the body');
+	assert.equal(beginsAtGoal({ x: 10.5, y: 65, z: 10.5, tolerance: 0.5 }, start), true, 'a cell may be a block higher');
+	assert.equal(beginsAtGoal({ x: 10.5, y: 66.5, z: 10.5, tolerance: 2 }, start), false);
 	assert.equal(beginsAtGoal({ yaw: 90, distance: 2 }, start), false, 'a walk that way names no spot');
-	const ranked = [{ x: 10, y: 63, z: 11 }, { x: 10, y: 60, z: 10 }, { x: 10, y: 59, z: 10 }, { x: 15, y: 63, z: 10 }];
-	assert.deepEqual(seenGoals(ranked, far, start).map(seen => [seen.x, seen.y]), [[10, 59], [15, 63]], 'the block at y 60 has its top 3 below');
-	assert.deepEqual(seenGoals(ranked, near, start), ranked, 'the game gave one like it');
-	assert.equal(freeFinish({ ...far, type: 'dig_to' }, { x: 10, y: 64, z: 10 }, start), false);
+	const here = { x: 11.5, y: 64, z: 10.5, tolerance: 2 };
+	assert.equal(freeFinish(far, here, start), true);
+	assert.equal(freeFinish(from([2.8, 70, 0]), here, start), true, 'nearly there in the game is not there');
+	assert.equal(freeFinish(from([1, 70, 0]), here, start), false, 'the game gave one like it');
+	assert.equal(freeFinish({ ...far, type: 'dig_to' }, here, start), false);
+	const ranked = [{ x: 10, y: 63, z: 11 }, { x: 10, y: 61, z: 10 }, { x: 10, y: 60, z: 10 }, { x: 15, y: 63, z: 10 }];
+	assert.deepEqual(seenGoals(ranked, far, start).map(seen => [seen.x, seen.y]), [[10, 60], [15, 63]], 'the block at y 61 has its top 2 below');
+	assert.deepEqual(seenGoals(ranked, from([1, 70, 0]), start), ranked);
+});
+
+test('the end of a dug way and a goal held above the bottom of the world can be free where the recorded walk was not', () => {
+	const place = { kind: 'tunnel', openWay: true, turn: 0, stairs: 0, from: { type: 'travel_to', args: { x: 2.4, y: 20, z: 0, tolerance: 2 }, start: { at: [0, 20, 0], dim: 'minecraft:overworld' } } }, at = [100.5, 20, 100.5];
+	const [x, y, z] = tunnelCells(place, at).end;
+	assert.equal(freeFinish(place.from, placedOrder(place, at, { x, y, z }), at), true);
+	assert.equal(freeFinish(place.from, placedOrder(place, at), at), false, 'the recorded offset is a real walk');
+	const down = { ...place, from: { ...place.from, args: { x: 0, y: 4, z: 0, tolerance: 2 } } }, deep = [100.5, -60, 100.5];
+	assert.equal(freeFinish(down.from, placedOrder(down, deep), deep), true, '16 down became 1 up');
 });

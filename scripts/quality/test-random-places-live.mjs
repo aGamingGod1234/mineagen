@@ -11,7 +11,8 @@
 //   PLACES.json OUT_DIR JAR --world wNNN
 //       plays the frozen places: every arm gets the same world, start, bag, health, food, hour, mobs and first order.
 //       Then three more orders (--orders at the draw) with nothing reset, each drawn as the games followed an order that
-//       ended that way, asking again for the same target as often as they did (nextOrder). row.finished counts them.
+//       ended that way, asking again for the same target about as often as they did (nextOrder), but never for one the body
+//       already stands at unless the recorded walk began at its goal too (freeFinish). row.finished counts them.
 //   --compare A/result.json B/result.json --planned PLACES.json
 //       orders finished, compared place by place: the place is the unit, however many orders it holds.
 // Launch the middle two under slot.sh live (SLOT_PORT_BASE) with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME.
@@ -375,7 +376,10 @@ async function survey(place) {
 		// The top of a floor block is where the body stands; a wall block or an ore is aimed at itself.
 		if (await passes(`execute in ${place.from.start.dim} if block ${target.x} ${target.y + 1} ${target.z} #minecraft:air`)) target = { ...target, y: target.y + 1 };
 	}
-	return { place: { start, target, order: placedOrder(place, start, target) } };
+	const at = goal => placedOrder(place, start, goal), free = order => freeFinish(place.from, order, start);
+	// The dug way goes by whole blocks, so its end can lie nearer than the recorded offset did.
+	if (target && free(at(target)) && place.kind === 'tunnel') target = null;
+	return free(at(target)) ? { dropped: 'its goal is where the body stands' } : { place: { start, target, order: at(target) } };
 }
 
 async function play(place, row) {
@@ -465,13 +469,21 @@ async function ask(type, order) {
 async function following(place, nth, last) {
 	const dim = place.from.start.dim;
 	// The pickaxe is the start's, also when it has broken since: the orders of games without one are nearly all walks, so a side would gain by losing its tool.
-	const next = nextOrder({ links: drawn.links, id: place.id, position: nth, last, body: { at: await position(), dim, pickaxe: pickaxeOf(place.from.start) } });
+	const draw = async id => nextOrder({ links: drawn.links, id, position: nth, last, body: { at: await position(), dim, pickaxe: pickaxeOf(place.from.start) } });
+	let next = await draw(place.id);
 	if (next.pauseS > 0) await s.idleSleep(next.pauseS * 1000);
-	const start = (await position()).map(v => round(v)), want = aim(next);
-	// The game gave this one again from farther off. Reached and still stood on, it would be a free finish, so it goes on by its offset.
-	const again = next.again && sameTarget(next.from.args, last);
-	if (again && !(last.done && freeFinish(next.from, again, start))) return { ...next, start, order: again };
-	next.again = false;
+	const { pauseS } = next, start = (await position()).map(v => round(v));
+	// A walk that would end where the body already stands is drawn again: most often a goal just reached, asked for once more.
+	for (let go = 1; ; go++) {
+		const order = await placedNext(next, start, last, dim);
+		if (go > 5 || !freeFinish(next.from, order, start)) return { ...next, pauseS, start, order };
+		next = await draw(`${place.id}/${go}`);
+	}
+}
+
+async function placedNext(next, start, last, dim) {
+	if (next.again) return sameTarget(next.from.args, last);
+	const want = aim(next);
 	let target = null;
 	if (next.from.type === 'travel_to' && aimsAtSeen(want)) {
 		// Something in view at about the recorded distance; with nothing like it in view, the recorded offset stands.
@@ -479,7 +491,7 @@ async function following(place, nth, last) {
 		target = seenGoals(rankSeen(await lookRound(start), start, want), next.from, start).find(seen => Math.abs(Math.hypot(seen.x + 0.5 - start[0], seen.z + 0.5 - start[2]) - flat) <= Math.max(2, flat / 2) && Math.abs(seen.y + 1 - start[1] - want.dy) <= 4) ?? null;
 		if (target && await passes(`execute in ${dim} if block ${target.x} ${target.y + 1} ${target.z} #minecraft:air`)) target = { ...target, y: target.y + 1 };
 	}
-	return { ...next, start, order: placedOrder(next, start, target) };
+	return placedOrder(next, start, target);
 }
 
 const results = path.join(out, 'result.json');
