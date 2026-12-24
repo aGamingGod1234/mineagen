@@ -96,7 +96,9 @@ export const ACTION_FIELDS = Object.freeze({
 // Fields the coordinator adds to its own legs. Nothing the AI reads names them.
 // keep: the stone and dirt an obtain order is collecting, which the body must not throw or leave.
 const KEEP = Object.freeze(['keep']);
-export const OWN_ACTION_FIELDS = Object.freeze({ dig_to: KEEP, travel_to: KEEP, mine_vein: KEEP, pick_up_item: KEEP });
+// build structure plan: the compiled plan (build-plan.mjs). The AI writes parts or layers, never these.
+export const PLAN_FIELDS = Object.freeze(['palette', 'layers', 'ground', 'offset', 'partial']);
+export const OWN_ACTION_FIELDS = Object.freeze({ build: PLAN_FIELDS, dig_to: KEEP, travel_to: KEEP, mine_vein: KEEP, pick_up_item: KEEP });
 
 export const OPTIONAL_ACTION_FIELDS = Object.freeze({
 	move_to: Object.freeze(['sprint']),

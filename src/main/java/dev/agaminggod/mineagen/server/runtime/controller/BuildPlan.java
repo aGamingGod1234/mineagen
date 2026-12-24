@@ -1,0 +1,130 @@
+package dev.agaminggod.mineagen.server.runtime.controller;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.server.runtime.DesiredBlockState;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.state.BlockState;
+
+/**
+ * build structure:"plan" as the body reads it (coordinator/src/build-plan.mjs writes it): one symbol a cell, layers bottom
+ * to top, rows north to south, "." for a cell to open and a space for one to leave. Offsets are from the plan's 0,0,0.
+ */
+final class BuildPlan {
+	static final String SYMBOLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+	static final int MAX_SIDE = 48;
+	static final int MAX_BLOCKS = 4_096;
+
+	/** One kind of block of the plan. {@code late}: 0 stands by itself, 1 hangs on or stands on the rest, 2 is a door. */
+	record Kind(String item, String block, DesiredBlockState desired, int late, Direction partner) {
+		boolean stands(BlockState state) { return state != null && desired.matches(state); }
+	}
+
+	/** {@code kind} null: the cell is to be open. */
+	record Cell(BlockPos offset, Kind kind) { }
+
+	final List<Cell> cells;
+	/** The corners of the plan, both inside it. */
+	final BlockPos low, high;
+	final int hash;
+
+	private BuildPlan(List<Cell> cells, BlockPos low, BlockPos high, int hash) {
+		this.cells = List.copyOf(cells);
+		this.low = low;
+		this.high = high;
+		this.hash = hash;
+	}
+
+	static BuildPlan parse(JsonObject arguments) {
+		List<Kind> palette = new ArrayList<>();
+		for (var entry : arguments.getAsJsonArray("palette")) palette.add(kind(entry.getAsString()));
+		if (palette.size() > SYMBOLS.length()) throw invalid("too many kinds of block");
+		JsonArray offset = arguments.getAsJsonArray("offset"), layers = arguments.getAsJsonArray("layers");
+		int fromX = offset.get(0).getAsInt(), fromZ = offset.get(1).getAsInt(), ground = arguments.get("ground").getAsInt();
+		List<Cell> cells = new ArrayList<>();
+		int blocks = 0, minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, minY = Integer.MAX_VALUE;
+		int maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE;
+		for (int y = 0; y < layers.size(); y++) {
+			JsonArray rows = layers.get(y).getAsJsonArray();
+			for (int z = 0; z < rows.size(); z++) {
+				String row = rows.get(z).getAsString();
+				for (int x = 0; x < row.length(); x++) {
+					char symbol = row.charAt(x);
+					if (symbol == ' ') continue;
+					int index = SYMBOLS.indexOf(symbol);
+					if (symbol != '.' && (index < 0 || index >= palette.size())) throw invalid("the symbol " + symbol + " names no block of the plan");
+					BlockPos at = new BlockPos(fromX + x, y - ground, fromZ + z);
+					cells.add(new Cell(at, symbol == '.' ? null : palette.get(index)));
+					if (symbol != '.') blocks++;
+					minX = Math.min(minX, at.getX()); maxX = Math.max(maxX, at.getX());
+					minY = Math.min(minY, at.getY()); maxY = Math.max(maxY, at.getY());
+					minZ = Math.min(minZ, at.getZ()); maxZ = Math.max(maxZ, at.getZ());
+				}
+			}
+		}
+		if (blocks == 0) throw invalid("the plan has no block to place");
+		if (blocks > MAX_BLOCKS || maxX - minX >= MAX_SIDE || maxY - minY >= MAX_SIDE || maxZ - minZ >= MAX_SIDE) throw invalid("the plan is too big for one order");
+		int hash = 31 * (31 * arguments.get("palette").toString().hashCode() + layers.toString().hashCode()) + offset.toString().hashCode() + ground;
+		return new BuildPlan(cells, new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ), hash);
+	}
+
+	/** Blocks of each item the plan is made of. */
+	Map<String, Integer> materials() {
+		Map<String, Integer> need = new TreeMap<>();
+		for (Cell cell : cells) if (cell.kind() != null) need.merge(cell.kind().item(), 1, Integer::sum);
+		return need;
+	}
+
+	private static Kind kind(String text) {
+		int open = text.indexOf('[');
+		String itemId = open < 0 ? text : text.substring(0, open), properties = open < 0 ? "" : text.substring(open + 1, Math.max(open + 1, text.length() - 1));
+		Identifier id = Identifier.tryParse(itemId);
+		if (id == null || !BuiltInRegistries.ITEM.containsKey(id) || !(BuiltInRegistries.ITEM.getValue(id) instanceof BlockItem item))
+			throw invalid(itemId + " is not an item that can be placed as a block");
+		Block block = item.getBlock();
+		String blockId = BuiltInRegistries.BLOCK.getKey(block).toString();
+		// A stair or slab without its half means the usual one, not whichever half the click gives.
+		if (block instanceof StairBlock && !properties.contains("half=")) properties += (properties.isEmpty() ? "" : ",") + "half=bottom";
+		if (block instanceof SlabBlock && !properties.contains("type=")) properties += (properties.isEmpty() ? "" : ",") + "type=bottom";
+		if (properties.contains("type=double")) throw invalid("a double slab is two blocks in one cell; use the full block");
+		if (block instanceof DoorBlock && properties.contains("half=upper")) throw invalid("name a door's lower half only; the upper half comes with it");
+		if (block instanceof BedBlock && properties.contains("part=head")) throw invalid("name a bed's foot only; the head comes with it");
+		DesiredBlockState desired;
+		try {
+			desired = DesiredBlockState.parse(properties.isEmpty() ? null : blockId + "[" + properties + "]", blockId);
+		} catch (AgentDomainException wrong) {
+			throw invalid(wrong.getMessage());
+		}
+		Direction partner = block instanceof DoorBlock ? Direction.UP
+				: block instanceof BedBlock ? Direction.byName(desired.properties().getOrDefault("facing", "north")) : null;
+		int late = block instanceof DoorBlock ? 2 : partner != null || leans(block) ? 1 : 0;
+		return new Kind(itemId.contains(":") ? itemId : "minecraft:" + itemId, blockId, desired, late, partner);
+	}
+
+	/** Whether the block goes in after the walls, floors and roof: it needs one of them, or stands in the way of the work. */
+	private static boolean leans(Block block) {
+		BlockState state = block.defaultBlockState();
+		return state.getCollisionShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty() || state.hasBlockEntity()
+				|| block instanceof net.minecraft.world.level.block.LanternBlock || block instanceof net.minecraft.world.level.block.TrapDoorBlock
+				|| block instanceof net.minecraft.world.level.block.FenceGateBlock || block instanceof net.minecraft.world.level.block.LadderBlock
+				|| block instanceof net.minecraft.world.level.block.CarpetBlock || block instanceof net.minecraft.world.level.block.CraftingTableBlock;
+	}
+
+	static AgentDomainException invalid(String why) {
+		return new AgentDomainException("INVALID_BUILD_PLAN", why);
+	}
+}

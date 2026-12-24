@@ -866,7 +866,8 @@ public final class ServerActionExecutor {
 						.makingRoom(KillDropCollector.junkRoom() ? protection::mayDropItem : null, KillDropCollector.kept(arguments)));
 			}
 			case BUILD_SHELTER -> ActiveAction.controller(request, player, shelterController(request, arguments));
-			case BUILD -> ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController(
+			case BUILD -> ActiveAction.controller(request, player, "plan".equals(string(arguments, "structure")) ? planController(request, arguments)
+					: new dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController(
 					dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.Structure.parse(string(arguments, "structure")),
 					arguments.has("x") ? blockPosition(arguments) : null, nullableString(arguments, "itemId"),
 					arguments.has("size") ? integer(arguments, "size") : null, integer(arguments, "timeoutMs"), GameClock.nowMs(), buildEnvironment(request)));
@@ -2157,6 +2158,44 @@ public final class ServerActionExecutor {
 				return null;
 			}
 		};
+	}
+
+	/** build structure plan (switch build.plan; the protocol refuses it while that is off). */
+	private ServerController planController(ServerActionRequest request, JsonObject arguments) {
+		return dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.of(arguments, arguments.has("x") ? blockPosition(arguments) : null,
+				integer(arguments, "timeoutMs"), GameClock.nowMs(), new dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.Hands() {
+					public dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.Click aim(ServerPlayer body, BlockPos at, String item, DesiredBlockState desired) {
+						return planClick(body, at, item, desired);
+					}
+					public String place(ServerPlayer body, BlockPos at, Direction face, String item, DesiredBlockState desired) {
+						return placeBlock(protection, body, at, face, item, desired, true).placed() ? null : "the click did not place it";
+					}
+					public ServerController clear(ServerPlayer body, BlockPos at, long timeoutMs) { return buildEnvironment(request).clear(body, at, timeoutMs); }
+					public dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.Environment building() { return buildEnvironment(request); }
+				});
+	}
+
+	private static final Direction[] PLAN_FACES = { Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST, Direction.DOWN };
+
+	/** The first face in sight on which the item goes in as {@code desired}, with the look that gives it that state. */
+	private static dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.Click planClick(ServerPlayer body, BlockPos at, String item, DesiredBlockState desired) {
+		AgentDomainException refusal = null;
+		try (PlacementSelection selection = selectPlacementItem(body, item)) {
+			ItemStack stack = body.getMainHandItem();
+			for (Direction face : PLAN_FACES) {
+				try {
+					BlockHitResult hit = placementHit(body, at, face, stack, true, desired);
+					AgentInputState aim = AgentInputStates.lookingAt(body, hit.getLocation(), 0, 0, false, false, false, false, false, InteractionHand.MAIN_HAND);
+					Look look = requiredPlacementLook(body, (BlockItem) stack.getItem(), stack, hit, desired, new Look(aim.yaw(), aim.pitch()));
+					return new dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.Click(face,
+							look == null ? hit.getLocation() : body.getEyePosition().add(Vec3.directionFromRotation(look.pitch(), look.yaw()).scale(4.0D)));
+				} catch (AgentDomainException refused) {
+					// A face that would give another state says more than one that is only hidden.
+					if (refusal == null || "PLACEMENT_STATE_MISMATCH".equals(refused.code())) refusal = refused;
+				}
+			}
+		}
+		throw refusal;
 	}
 
 	/** One break_block for mine_vein through break_block's admission gates and tool choice; refusals are thrown. */

@@ -1,0 +1,960 @@
+package dev.agaminggod.mineagen.server.runtime.controller;
+
+import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.server.WorldMemory;
+import dev.agaminggod.mineagen.server.perception.SeenTerrain;
+import dev.agaminggod.mineagen.server.perception.ThreatPerception;
+import dev.agaminggod.mineagen.server.runtime.DesiredBlockState;
+import dev.agaminggod.mineagen.server.runtime.TargetSightline;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+
+/**
+ * build structure:"plan": builds a whole {@link BuildPlan} from the bag. It looks round, picks level ground when no place
+ * is given, checks the material before it touches anything, opens what is to be open, then places what it can from where it
+ * stands, walks to the reachable spot that reaches most of the rest, and where none does steps up on a pillar it digs away
+ * again. What it has built it remembers, so the same order goes on where it was stopped. Switch build.plan.
+ */
+public final class ServerPlanController implements ServerController {
+	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(ServerPlanController.class);
+	/** How far from the body the plan's nearest side may lie; farther, the order says to walk there first. */
+	static final int MAX_START_DISTANCE = 24;
+	private static final int SITE_RADIUS = 10;
+	/** Ground this uneven under the plan, on average in blocks a column, is no site to choose unasked. */
+	private static final double MAX_SITE_COST = 1.5D;
+	private static final int WALKABLE_NODES = 2_500, NODES_A_TICK = 40, SIGHT_CHECKS_A_TICK = 24, COLUMNS_A_TICK = 120;
+	/** Layers above the lowest one unfinished that are built along with it. */
+	private static final int LAYERS_AT_ONCE = 2;
+	private static final int MAX_PILLAR = 12;
+	private static final int CELL_TRIES = 3;
+	private static final int CELLS_A_LOOK_TICK = 1_200, CELLS_A_WORK_TICK = 80;
+	private static final int MAX_BARREN_WALKS = 8;
+	private static final int SURVEY_AGAIN_TICKS = 300;
+	private static final float[][] LOOKS = looks();
+
+	/** Off unless -Dmineagen.build.plan=true. */
+	public static boolean enabled() {
+		return dev.agaminggod.mineagen.server.Switches.get("build.plan");
+	}
+
+	/** The face to click and the point to look at for it; refusals are thrown as {@link AgentDomainException}. */
+	public record Click(Direction face, Vec3 look) { }
+
+	public interface Hands {
+		Click aim(ServerPlayer body, BlockPos at, String item, DesiredBlockState desired);
+		/** One placement along the current look; null when the block stands, else why not. */
+		String place(ServerPlayer body, BlockPos at, Direction face, String item, DesiredBlockState desired);
+		ServerController clear(ServerPlayer body, BlockPos at, long timeoutMs);
+		ServerBuildController.Environment building();
+	}
+
+	private enum Phase { SURVEY, SITE, CHECK, WORK, SEARCH, CLIMB, DESCEND }
+
+	/** A plan cell in the world. */
+	private static final class Work {
+		final BlockPos at;
+		final BuildPlan.Kind kind;
+		int tries;
+		String why = "";
+		Work(BlockPos at, BuildPlan.Kind kind) { this.at = at; this.kind = kind; }
+	}
+
+	/** What a body has built of its last plan: the place, and the cells that stood as drawn. */
+	private static final class Note {
+		final ResourceKey<Level> dimension;
+		final int hash;
+		final BlockPos at;
+		final Set<BlockPos> done = ConcurrentHashMap.newKeySet();
+		volatile boolean finished;
+		Note(ResourceKey<Level> dimension, int hash, BlockPos at) { this.dimension = dimension; this.hash = hash; this.at = at; }
+	}
+	private static final Map<UUID, Note> NOTES = WorldMemory.perWorld(new ConcurrentHashMap<>());
+
+	private final BuildPlan plan;
+	private final boolean partial;
+	private final long deadline;
+	private final Hands hands;
+	private BlockPos origin;
+	private Phase phase = Phase.SURVEY;
+	private ResourceKey<Level> dimension;
+	private float lastHealth;
+	private Note note;
+
+	private List<Work> left = new ArrayList<>();
+	private final List<Work> failed = new ArrayList<>();
+	private final Set<BlockPos> solidPlan = new HashSet<>();
+	private int total, standing, placed, opened, retriedAt = -1;
+
+	private ServerController child;
+	private Work childFor;
+	private ServerNavigationController walk;
+	private BlockPos walkTo;
+	private int pause;
+
+	private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<BlockState> lastSeen = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+	private int glanced;
+	private int look, surveys;
+	private long surveyedAt = Long.MIN_VALUE / 2, tick;
+	private boolean lookOnly;
+
+	private Work current;
+	private Click click;
+	private int currentTicks;
+	/** Cells that did not work from this spot, and cells already looked at from it. */
+	private final Set<BlockPos> stuckHere = new HashSet<>(), lookedHere = new HashSet<>();
+	private BlockPos lookAt;
+	private int lookTicks;
+	/** Spots that gave nothing since the last block done. */
+	private final Set<BlockPos> triedSpots = new HashSet<>(), unreachable = new HashSet<>();
+	/** Walks since the last block done; past {@link #MAX_BARREN_WALKS} the nearest cell is given up. */
+	private int barren;
+
+	private Search search;
+	private Site site;
+	/** The pillar the body stands on: its foot, or null. */
+	private BlockPos pillarFoot;
+	private int descendTries;
+
+	ServerPlanController(BuildPlan plan, BlockPos at, boolean partial, long timeoutMs, long now, Hands hands) {
+		this.plan = plan;
+		this.origin = at == null ? null : at.immutable();
+		this.partial = partial;
+		this.deadline = now + timeoutMs;
+		this.hands = hands;
+	}
+
+	/** The order as the protocol checked it; what its block names mean is read here. */
+	public static ServerPlanController of(com.google.gson.JsonObject arguments, BlockPos at, long timeoutMs, long now, Hands hands) {
+		return new ServerPlanController(BuildPlan.parse(arguments), at, arguments.has("partial") && arguments.get("partial").getAsBoolean(), timeoutMs, now, hands);
+	}
+
+	@Override
+	public TickResult tick(ServerPlayer player, long now) {
+		tick++;
+		if (now >= deadline) return end(player, TickResult.timedOut("BUILD_TIMEOUT", facts() + "; the time limit ran out" + again(), progress()));
+		if (!player.isAlive()) return fail(player, "AGENT_DEAD", "The body died while building");
+		if (dimension == null) { dimension = player.level().dimension(); lastHealth = player.getHealth(); }
+		if (!player.level().dimension().equals(dimension)) return fail(player, "ACTION_DIMENSION_CHANGED", "The body changed dimension");
+		TickResult danger = danger(player);
+		if (danger != null) return danger;
+		if (phase != Phase.SURVEY) glance(player, CELLS_A_WORK_TICK);
+		if (child != null) return childTick(player, now);
+		if (walk != null) {
+			TickResult moved = walk.tick(player, now);
+			if (moved.state() == State.RUNNING) return running();
+			walk.cancel(player);
+			walk = null;
+			newSpot();
+			if (moved.state() != State.SUCCEEDED) {
+				triedSpots.add(walkTo);
+				unreachable.add(walkTo);
+				LOGGER.info("[plan] {} walk to {} failed: {} {}", name(player), xyz(walkTo), moved.reasonCode(), moved.message());
+			}
+			return running();
+		}
+		if (pause > 0) { pause--; return running(); }
+		return switch (phase) {
+			case SURVEY -> survey(player);
+			case SITE -> siteTick(player);
+			case CHECK -> check(player);
+			case WORK -> work(player, now);
+			case SEARCH -> searchTick(player, now);
+			case CLIMB, DESCEND -> descend(player, now);
+		};
+	}
+
+	@Override
+	public void cancel(ServerPlayer player) {
+		if (child != null) child.cancel(player);
+		child = null;
+		if (walk != null) walk.cancel(player);
+		walk = null;
+	}
+
+	// Looking round and the site
+
+	private static float[][] looks() {
+		List<float[]> out = new ArrayList<>();
+		for (int yaw = 0; yaw < 360; yaw += 45) out.add(new float[] { yaw, yaw % 90 == 0 ? 25.0F : 50.0F });
+		for (int yaw = 315; yaw >= 0; yaw -= 45) out.add(new float[] { yaw, yaw % 90 == 0 ? 55.0F : 15.0F });
+		return out.toArray(new float[0][]);
+	}
+
+	private TickResult survey(ServerPlayer player) {
+		if (look == 0 && surveys == 0 && origin == null) {
+			// An unfinished plan of this shape goes on where it stands.
+			Note last = NOTES.get(player.getUUID());
+			if (last != null && !last.finished && last.hash == plan.hash && last.dimension.equals(dimension) && distanceTo(player, last.at) <= MAX_START_DISTANCE) origin = last.at;
+			else {
+				TickResult missing = missing(player, plan.materials());
+				if (missing != null) return missing;
+			}
+		}
+		if (origin != null && distanceTo(player, origin) > MAX_START_DISTANCE) return fail(player, "BUILD_NO_SITE", String.format(Locale.ROOT,
+				"The place for the plan, %s to %s, is %.0f blocks away; travel_to within %d blocks of it first. Nothing was touched",
+				xyz(origin.offset(plan.low)), xyz(origin.offset(plan.high)), distanceTo(player, origin), MAX_START_DISTANCE));
+		if (look < LOOKS.length) {
+			float[] angles = LOOKS[look];
+			double yaw = Math.toRadians(angles[0]), pitch = Math.toRadians(angles[1]);
+			Vec3 point = player.getEyePosition().add(-Math.sin(yaw) * Math.cos(pitch) * 8.0D, -Math.sin(pitch) * 8.0D, Math.cos(yaw) * Math.cos(pitch) * 8.0D);
+			if (lookTicks < 16) {
+				if (!ServerLookController.turnToward(player, point) && ++lookTicks < 16) return running();
+				lookTicks = 16;
+				glanced = 0;
+			}
+			if (glance(player, CELLS_A_LOOK_TICK)) { look++; lookTicks = 0; }
+			return running();
+		}
+		surveys++;
+		surveyedAt = tick;
+		look = 0;
+		if (lookOnly) { lookOnly = false; phase = Phase.WORK; return running(); }
+		phase = origin == null ? Phase.SITE : Phase.CHECK;
+		return running();
+	}
+
+	/** Heights of the seen ground round the body, read a few columns a tick, then the place where the plan costs least. */
+	private static final class Site {
+		final Map<Long, Integer> height = new HashMap<>();
+		final Map<Long, Double> extra = new HashMap<>();
+		final List<long[]> columns = new ArrayList<>();
+		int next;
+	}
+	private static final int NO_GROUND = Integer.MIN_VALUE, FORBIDDEN = Integer.MIN_VALUE + 1;
+
+	private TickResult siteTick(ServerPlayer player) {
+		BlockPos feet = player.blockPosition();
+		int sizeX = plan.high.getX() - plan.low.getX() + 1, sizeZ = plan.high.getZ() - plan.low.getZ() + 1;
+		int reachX = SITE_RADIUS + (sizeX + 1) / 2, reachZ = SITE_RADIUS + (sizeZ + 1) / 2;
+		if (site == null) {
+			site = new Site();
+			for (int x = -reachX; x <= reachX; x++) for (int z = -reachZ; z <= reachZ; z++) site.columns.add(new long[] { feet.getX() + x, feet.getZ() + z });
+		}
+		for (int i = 0; i < COLUMNS_A_TICK && site.next < site.columns.size(); i++) {
+			long[] column = site.columns.get(site.next++);
+			column(player, feet.getY(), (int) column[0], (int) column[1]);
+		}
+		if (site.next < site.columns.size()) return running();
+		BlockPos best = null;
+		double bestCost = Double.MAX_VALUE;
+		int unseen = 0, uneven = 0, taken = 0;
+		int[] heights = new int[sizeX * sizeZ];
+		for (int dx = -SITE_RADIUS; dx <= SITE_RADIUS; dx++) for (int dz = -SITE_RADIUS; dz <= SITE_RADIUS; dz++) {
+			int westX = feet.getX() + dx - sizeX / 2, northZ = feet.getZ() + dz - sizeZ / 2;
+			int known = 0, blank = 0;
+			double extra = 0.0D;
+			boolean forbidden = false;
+			for (int x = 0; x < sizeX && !forbidden; x++) for (int z = 0; z < sizeZ; z++) {
+				long key = key(westX + x, northZ + z);
+				int height = site.height.getOrDefault(key, NO_GROUND);
+				if (height == FORBIDDEN) { forbidden = true; break; }
+				if (height == NO_GROUND) blank++;
+				else { heights[known++] = height; extra += site.extra.getOrDefault(key, 0.0D); }
+			}
+			if (forbidden) { taken++; continue; }
+			if (blank * 4 > sizeX * sizeZ) { unseen++; continue; }
+			Arrays.sort(heights, 0, known);
+			int ground = heights[known / 2];
+			double cost = extra + blank;
+			for (int i = 0; i < known; i++) cost += Math.abs(heights[i] - ground);
+			cost /= sizeX * sizeZ;
+			if (cost > MAX_SITE_COST) { uneven++; continue; }
+			cost += 0.03D * Math.hypot(dx, dz);
+			if (cost < bestCost) { bestCost = cost; best = new BlockPos(westX - plan.low.getX(), ground, northZ - plan.low.getZ()); }
+		}
+		site = null;
+		if (best == null) return fail(player, "BUILD_NO_SITE", String.format(Locale.ROOT,
+				"No level open ground of %d by %d blocks within %d blocks: of the places tried %d stood on water, lava or something built, %d were too uneven, %d were not in sight."
+						+ " Walk to open ground, or give at to build here anyway. Nothing was touched", sizeX, sizeZ, SITE_RADIUS, taken, uneven, unseen));
+		origin = best;
+		phase = Phase.CHECK;
+		return running();
+	}
+
+	/** The seen ground in this column near the body's height; trees count as work, water, lava and built blocks rule it out. */
+	private void column(ServerPlayer player, int feetY, int x, int z) {
+		double extra = 0.0D;
+		int height = NO_GROUND;
+		for (int y = feetY + 6; y >= feetY - 6; y--) {
+			BlockState state = known(player, new BlockPos(x, y, z));
+			if (state == null || state.isAir()) continue;
+			if (!state.getFluidState().isEmpty()) { height = FORBIDDEN; break; }
+			if (state.canBeReplaced() || state.is(BlockTags.FLOWERS) || state.is(BlockTags.SAPLINGS)) continue;
+			if (state.is(BlockTags.LEAVES)) { extra += 0.3D; continue; }
+			if (state.is(BlockTags.LOGS)) { extra += 1.0D; continue; }
+			height = natural(state) ? y : FORBIDDEN;
+			break;
+		}
+		if (height == NO_GROUND) return;
+		site.height.put(key(x, z), height);
+		if (extra > 0.0D) site.extra.put(key(x, z), extra);
+	}
+
+	private static boolean natural(BlockState state) {
+		return state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) || state.is(BlockTags.TERRACOTTA) || state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER)
+				|| state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.PODZOL) || state.is(Blocks.MYCELIUM) || state.is(Blocks.GRAVEL) || state.is(Blocks.SANDSTONE) || state.is(Blocks.RED_SANDSTONE)
+				|| state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.SNOW) || state.is(Blocks.CLAY) || state.is(Blocks.MOSS_BLOCK) || state.is(Blocks.CALCITE) || state.is(Blocks.END_STONE);
+	}
+
+	private static long key(int x, int z) { return (long) x << 32 | z & 0xFFFFFFFFL; }
+
+	/** The place is chosen: what stands already, and whether the bag holds the rest. */
+	private TickResult check(ServerPlayer player) {
+		Note last = NOTES.get(player.getUUID());
+		note = last != null && last.hash == plan.hash && last.dimension.equals(dimension) && last.at.equals(origin) ? last : new Note(dimension, plan.hash, origin);
+		note.finished = false;
+		left.clear();
+		solidPlan.clear();
+		Map<String, Integer> need = new TreeMap<>();
+		for (BuildPlan.Cell cell : plan.cells) {
+			BlockPos at = origin.offset(cell.offset());
+			if (cell.kind() != null) { total++; if (cell.kind().late() == 0) solidPlan.add(at); }
+			Work work = new Work(at, cell.kind());
+			if (done(player, work)) { if (cell.kind() != null) standing++; continue; }
+			left.add(work);
+			if (cell.kind() != null) need.merge(cell.kind().item(), 1, Integer::sum);
+		}
+		TickResult missing = missing(player, need);
+		if (missing != null) return missing;
+		// Only an order that goes ahead takes the place of the last one's memory.
+		NOTES.put(player.getUUID(), note);
+		LOGGER.info("[plan] {} builds {} blocks at {} ({} stand)", name(player), total, xyz(origin), standing);
+		phase = Phase.WORK;
+		return running();
+	}
+
+	/** Everything the bag is short of, in one answer; null when it holds it all or a part is asked for. */
+	private TickResult missing(ServerPlayer player, Map<String, Integer> need) {
+		if (partial || player.isCreative()) return null;
+		StringBuilder text = new StringBuilder();
+		need.forEach((item, count) -> {
+			int have = ServerBuildController.carried(player, item);
+			if (have < count) text.append(text.isEmpty() ? "" : ", ").append(count - have).append(" more ").append(shortName(item)).append(" (").append(have).append(" of ").append(count).append(')');
+		});
+		if (text.isEmpty()) return null;
+		StringBuilder all = new StringBuilder();
+		need.forEach((item, count) -> all.append(all.isEmpty() ? "" : ", ").append(count).append(' ').append(shortName(item)));
+		return fail(player, "BUILD_SHORT", "Short of " + text + ". It takes " + all + ". Nothing was touched; partial:true builds what the bag allows");
+	}
+
+	// The work from one spot
+
+	private TickResult work(ServerPlayer player, long now) {
+		if (current != null) return workCell(player, now);
+		if (lookAt != null) {
+			boolean on = ServerLookController.turnToward(player, Vec3.atCenterOf(lookAt));
+			if (on && ++lookTicks > 1 || ++currentTicks > 15) { lookAt = null; lookTicks = 0; currentTicks = 0; }
+			return running();
+		}
+		if (!player.onGround()) return running();
+		if (left.isEmpty()) {
+			if (pillarFoot != null) { phase = Phase.DESCEND; return running(); }
+			if (!failed.isEmpty() && retriedAt != placed + opened) {
+				// Blocks placed since may hold up what found no hold before.
+				retriedAt = placed + opened;
+				for (Work work : failed) work.tries = 0;
+				left.addAll(failed);
+				failed.clear();
+				triedSpots.clear();
+				newSpot();
+				return running();
+			}
+			return finish(player);
+		}
+		List<Work> active = active();
+		Vec3 eye = player.getEyePosition();
+		double reach = player.blockInteractionRange();
+		List<Work> near = new ArrayList<>();
+		boolean changed = false;
+		for (Work work : active) {
+			if (Vec3.atCenterOf(work.at).distanceTo(eye) > reach + 0.8D) continue;
+			if (done(player, work)) { finished(work, false); changed = true; continue; }
+			if (!stuckHere.contains(work.at)) near.add(work);
+		}
+		if (changed) { left.removeIf(work -> work.why == DONE); return running(); }
+		near.sort(Comparator.comparingDouble(work -> order(player, eye, work)));
+		int checks = 0;
+		for (Work work : near) {
+			BlockState state = known(player, work.at);
+			if (state == null) {
+				if (!lookedHere.add(work.at)) { stuckHere.add(work.at); continue; }
+				lookAt = work.at;
+				currentTicks = 0;
+				return running();
+			}
+			if (checks++ >= SIGHT_CHECKS_A_TICK) return running();
+			if (!workable(player, eye, work, state)) { stuckHere.add(work.at); continue; }
+			current = work;
+			click = null;
+			currentTicks = 0;
+			return running();
+		}
+		search = null;
+		phase = Phase.SEARCH;
+		return running();
+	}
+
+	/** Openings first, from the top; then what stands by itself, lowest layers first; then what hangs on it; doors last. */
+	private List<Work> active() {
+		int stage = Integer.MAX_VALUE, edge = 0;
+		for (Work work : left) {
+			int at = stage(work);
+			if (at > stage) continue;
+			int y = at == 0 ? -work.at.getY() : work.at.getY();
+			edge = at < stage ? y : Math.min(edge, y);
+			stage = at;
+		}
+		List<Work> out = new ArrayList<>();
+		for (Work work : left) if (stage(work) == stage && (stage == 0 ? -work.at.getY() : work.at.getY()) <= edge + LAYERS_AT_ONCE) out.add(work);
+		return out;
+	}
+
+	private static int stage(Work work) { return work.kind == null ? 0 : 1 + work.kind.late(); }
+
+	private double order(ServerPlayer player, Vec3 eye, Work work) {
+		Vec3 to = Vec3.atCenterOf(work.at).subtract(eye);
+		double turn = Math.abs(net.minecraft.util.Mth.wrapDegrees(Math.toDegrees(Math.atan2(-to.x, to.z)) - player.getYRot()));
+		return 3.0D * (work.kind == null ? -work.at.getY() : work.at.getY()) + turn / 30.0D + 0.2D * to.length();
+	}
+
+	/** Whether the hand can work this cell from {@code eye}: dig what is in it, or click a face beside it. */
+	private boolean workable(ServerPlayer player, Vec3 eye, Work work, BlockState state) {
+		if (underfoot(player, work.at)) return false;
+		boolean dig = work.kind == null || !state.canBeReplaced();
+		if (dig) return TargetSightline.block(player.level(), CollisionContext.of(player), eye, work.at, player.blockInteractionRange(), null) != null;
+		if (player.getBoundingBox().intersects(new AABB(work.at))) return false;
+		return sees(player, eye, work.at);
+	}
+
+	/** The block the body stands on, or one of the pillar under it. */
+	private boolean underfoot(ServerPlayer player, BlockPos at) {
+		if (at.equals(player.getOnPos())) return true;
+		return pillarFoot != null && at.getX() == pillarFoot.getX() && at.getZ() == pillarFoot.getZ() && at.getY() >= pillarFoot.getY() && at.getY() < player.getY();
+	}
+
+	private boolean sees(ServerPlayer player, Vec3 eye, BlockPos cell) {
+		double reach = player.blockInteractionRange() - 0.2D;
+		for (Direction side : Direction.values()) {
+			BlockPos support = cell.relative(side);
+			if (holds(player, support, null) && TargetSightline.block(player.level(), CollisionContext.of(player), eye, support, reach, side.getOpposite()) != null) return true;
+		}
+		return false;
+	}
+
+	/** A block to click against, as last seen. */
+	private boolean holds(ServerPlayer player, BlockPos at, Map<BlockPos, Boolean> cache) {
+		if (cache != null) return cache.computeIfAbsent(at, key -> holds(player, key, null));
+		BlockState state = known(player, at);
+		return state != null && !state.canBeReplaced() && state.getFluidState().isEmpty() && !state.getCollisionShape(player.level(), at).isEmpty();
+	}
+
+	private TickResult workCell(ServerPlayer player, long now) {
+		Work work = current;
+		BlockState state = known(player, work.at);
+		if (state != null && done(player, work)) { finished(work, false); left.remove(work); current = null; return running(); }
+		if (state == null) return giveUpHere(work, "it went out of sight");
+		if (work.kind == null ? !state.getFluidState().isEmpty() : false) {
+			// Water in a cell to open is left as it is: there is nothing to dig.
+			work.why = describe(state) + " stands in it";
+			return drop(work);
+		}
+		if (work.kind == null || !state.canBeReplaced()) {
+			String kept = TravelBuilder.unmineable(state);
+			if (kept != null) { work.why = "not taken away: " + kept; return drop(work); }
+			try {
+				childFor = work;
+				child = hands.clear(player, work.at, Math.min(20_000L, Math.max(1L, deadline - now)));
+			} catch (AgentDomainException refused) {
+				child = null;
+				if ("TARGET_NOT_VISIBLE".equals(refused.code()) && currentTicks++ < 10) { ServerLookController.turnToward(player, Vec3.atCenterOf(work.at)); return running(); }
+				return giveUpHere(work, refused.code() + " " + refused.getMessage());
+			}
+			return running();
+		}
+		if (!player.isCreative() && ServerBuildController.carried(player, work.kind.item()) == 0) { work.why = "no " + shortName(work.kind.item()) + " left"; return drop(work); }
+		if (player.getBoundingBox().intersects(new AABB(work.at))) return giveUpHere(work, "the body stands in it");
+		if (++currentTicks > 40) return giveUpHere(work, work.why.isEmpty() ? "the click never landed" : work.why);
+		if (click == null) {
+			try {
+				click = hands.aim(player, work.at, work.kind.item(), work.kind.desired());
+			} catch (AgentDomainException refused) {
+				return giveUpHere(work, refused.code() + " " + refused.getMessage());
+			}
+		}
+		if (!ServerLookController.turnToward(player, click.look())) return running();
+		String why;
+		try {
+			why = hands.place(player, work.at, click.face(), work.kind.item(), work.kind.desired());
+		} catch (AgentDomainException refused) {
+			why = refused.code() + " " + refused.getMessage();
+		}
+		click = null;
+		if (why == null) {
+			finished(work, true);
+			left.remove(work);
+			current = null;
+			pause = 2;
+			return running();
+		}
+		work.why = why;
+		pause = 3;
+		return running();
+	}
+
+	/** Not from this spot; after three spots the cell waits for the end. */
+	private TickResult giveUpHere(Work work, String why) {
+		work.why = why;
+		stuckHere.add(work.at);
+		current = null;
+		if (++work.tries >= CELL_TRIES) return drop(work);
+		return running();
+	}
+
+	private TickResult drop(Work work) {
+		current = null;
+		left.remove(work);
+		failed.add(work);
+		return running();
+	}
+
+	private static final String DONE = "done";
+
+	private void finished(Work work, boolean byHand) {
+		work.why = DONE;
+		if (work.kind != null) {
+			standing++;
+			if (byHand) placed++;
+			note.done.add(work.at);
+		}
+		triedSpots.clear();
+		unreachable.clear();
+		barren = 0;
+		// A block more may be the hold another cell lacked.
+		stuckHere.clear();
+	}
+
+	private void newSpot() {
+		stuckHere.clear();
+		lookedHere.clear();
+		current = null;
+		lookAt = null;
+	}
+
+	private boolean done(ServerPlayer player, Work work) {
+		BlockState state = known(player, work.at);
+		if (state == null) return work.kind != null && note.done.contains(work.at);
+		if (work.kind != null) {
+			boolean stands = work.kind.stands(state);
+			if (!stands) note.done.remove(work.at);
+			return stands;
+		}
+		if (state.isAir()) return true;
+		// The upper half of the plan's own door and the head of its bed belong there; so does what a plant or torch leaves open.
+		return partnerAt(player, work.at, state);
+	}
+
+	private boolean partnerAt(ServerPlayer player, BlockPos at, BlockState state) {
+		if (state.getCollisionShape(player.level(), at).isEmpty() && state.getFluidState().isEmpty()) return state.canBeReplaced();
+		for (BuildPlan.Cell cell : plan.cells) {
+			if (cell.kind() != null && cell.kind().partner() != null && origin.offset(cell.offset()).relative(cell.kind().partner()).equals(at)
+					&& BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().equals(cell.kind().block())) return true;
+		}
+		return false;
+	}
+
+	// Where to stand next
+
+	private record Node(BlockPos at, double walked) { }
+
+	private static final class Search {
+		final ArrayDeque<Node> open = new ArrayDeque<>();
+		final Set<BlockPos> seen = new HashSet<>();
+		final List<Node> spots = new ArrayList<>();
+		final Map<BlockPos, Boolean> holds = new HashMap<>();
+		List<Work> active = List.of();
+		BlockPos best;
+		double bestScore;
+		int next, pillarNext;
+		boolean pillars;
+		int bestHeight;
+	}
+
+	private TickResult searchTick(ServerPlayer player, long now) {
+		if (search == null) {
+			triedSpots.add(player.blockPosition().immutable());
+			search = new Search();
+			search.active = active();
+			BlockPos feet = player.blockPosition().immutable();
+			search.open.add(new Node(feet, 0.0D));
+			search.seen.add(feet);
+		}
+		Search s = search;
+		// The body stands on its pillar: the ground is searched once it is down again.
+		if (pillarFoot != null) { search = null; phase = Phase.DESCEND; return running(); }
+		for (int i = 0; i < NODES_A_TICK && !s.open.isEmpty(); i++) {
+			Node node = s.open.poll();
+			s.spots.add(node);
+			if (s.spots.size() >= WALKABLE_NODES) { s.open.clear(); break; }
+			for (Direction way : Direction.Plane.HORIZONTAL) {
+				BlockPos to = step(player, node.at(), way);
+				if (to != null && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 1.0D + 0.5D * Math.abs(to.getY() - node.at().getY())));
+			}
+		}
+		if (!s.open.isEmpty()) return running();
+		if (barren >= MAX_BARREN_WALKS) return giveUpNearest(player);
+		if (!s.pillars) {
+			for (int i = 0; i < NODES_A_TICK && s.next < s.spots.size(); i++) {
+				Node node = s.spots.get(s.next++);
+				if (triedSpots.contains(node.at())) continue;
+				// Nearest first: no farther spot can beat this score any more.
+				if (30.0D / (3.0D + node.walked()) <= s.bestScore) { s.next = s.spots.size(); break; }
+				double score = reached(player, node.at(), eyeAt(player, node.at()), s) / (3.0D + node.walked());
+				if (score > s.bestScore) { s.bestScore = score; s.best = node.at(); }
+			}
+			if (s.next < s.spots.size()) return running();
+			if (s.best != null) return walkTo(player, s.best, now);
+			s.pillars = true;
+		}
+		for (int i = 0; i < NODES_A_TICK / 4 && s.pillarNext < s.spots.size(); i++) pillarAt(player, s.spots.get(s.pillarNext++), s);
+		if (s.pillarNext < s.spots.size()) return running();
+		if (s.best != null) return climb(player, s, now);
+		// Nothing in reach of any known spot. Sight fades in half a minute: look round again before giving cells up.
+		if (tick - surveyedAt > SURVEY_AGAIN_TICKS) {
+			lookOnly = true;
+			look = 0;
+			search = null;
+			phase = Phase.SURVEY;
+			triedSpots.clear();
+			newSpot();
+			return running();
+		}
+		return giveUpNearest(player);
+	}
+
+	/** One cell a time: the rest may still have a spot once the tried ones are open again. */
+	private TickResult giveUpNearest(ServerPlayer player) {
+		List<Work> active = search.active;
+		search = null;
+		phase = Phase.WORK;
+		barren = Math.min(barren, MAX_BARREN_WALKS - 2);
+		Vec3 from = player.position();
+		Work nearest = active.stream().min(Comparator.comparingDouble(work -> Vec3.atCenterOf(work.at).distanceToSqr(from))).orElse(null);
+		if (nearest == null) return running();
+		if (nearest.why.isEmpty()) nearest.why = known(player, nearest.at) == null ? "never seen" : "no spot in reach has a face to click for it";
+		triedSpots.clear();
+		drop(nearest);
+		newSpot();
+		return running();
+	}
+
+	/** How many of the cells due an eye here could work, none unless one of them is truly in sight. */
+	private double reached(ServerPlayer player, BlockPos spot, Vec3 eye, Search s) {
+		double reach = player.blockInteractionRange() - 0.3D;
+		int count = 0, checked = 0, seen = 0;
+		for (Work work : s.active) {
+			if (Vec3.atCenterOf(work.at).distanceToSqr(eye) > (reach + 0.4D) * (reach + 0.4D)) continue;
+			if (work.at.equals(spot) || work.at.equals(spot.above()) || work.at.equals(spot.below())) continue;
+			BlockState state = known(player, work.at);
+			boolean dig = state != null && (work.kind == null || !state.canBeReplaced());
+			if (!dig && work.kind != null && !turnedTo(player, eye, work.at, reach, s.holds)) continue;
+			count++;
+			if (checked < 5) {
+				checked++;
+				if (state == null && work.kind == null || (dig ? TargetSightline.block(player.level(), CollisionContext.of(player), eye, work.at, reach, null) != null : sees(player, eye, work.at))) seen++;
+			}
+			if (count >= 30) break;
+		}
+		return count == 0 || seen == 0 ? 0.0D : count * (double) seen / checked;
+	}
+
+	/** Geometry only: the eye lies outside a face that borders the cell, in reach of it. */
+	private boolean turnedTo(ServerPlayer player, Vec3 eye, BlockPos cell, double reach, Map<BlockPos, Boolean> cache) {
+		for (Direction side : Direction.values()) {
+			double x = cell.getX() + 0.5D + side.getStepX() * 0.5D, y = cell.getY() + 0.5D + side.getStepY() * 0.5D, z = cell.getZ() + 0.5D + side.getStepZ() * 0.5D;
+			double outside = (x - eye.x) * side.getStepX() + (y - eye.y) * side.getStepY() + (z - eye.z) * side.getStepZ();
+			if (outside > 0.05D && eye.distanceToSqr(x, y, z) <= reach * reach && holds(player, cell.relative(side), cache)) return true;
+		}
+		return false;
+	}
+
+	/** The lowest pillar on this spot from which a cell due comes into reach. */
+	private void pillarAt(ServerPlayer player, Node node, Search s) {
+		BlockPos foot = node.at();
+		if (solidPlan.contains(foot) || unreachable.contains(foot)) return;
+		if (s.active.stream().noneMatch(work -> Math.abs(work.at.getX() - foot.getX()) <= 4 && Math.abs(work.at.getZ() - foot.getZ()) <= 4)) return;
+		for (int height = 1; height <= MAX_PILLAR; height++) {
+			BlockPos head = foot.above(height + 1);
+			// The sky over a pillar is often not looked at yet; the climb looks before it jumps.
+			if (known(player, head) != null && !open(player, head) || solidPlan.contains(foot.above(height - 1))) return;
+			if (triedSpots.contains(foot.above(height))) continue;
+			double score = reached(player, foot.above(height), eyeAt(player, foot.above(height)), s) / (6.0D + node.walked() + 2.0D * height);
+			if (score > s.bestScore) { s.bestScore = score; s.best = foot; s.bestHeight = height; }
+		}
+	}
+
+	private TickResult walkTo(ServerPlayer player, BlockPos spot, long now) {
+		search = null;
+		phase = Phase.WORK;
+		walkTo = spot;
+		barren++;
+		walk = new ServerNavigationController(Vec3.atBottomCenterOf(spot), 0.35D, false, now, 20_000L);
+		return running();
+	}
+
+	private TickResult climb(ServerPlayer player, Search s, long now) {
+		if (!s.best.equals(player.blockPosition())) {
+			BlockPos spot = s.best;
+			int height = s.bestHeight;
+			walkTo(player, spot, now);
+			// The same search runs again from there and finds this pillar first.
+			LOGGER.info("[plan] {} walks to {} to step up {}", name(player), xyz(spot), height);
+			return running();
+		}
+		String item = stepBlock(player, s.bestHeight);
+		if (item == null) {
+			for (Work work : new ArrayList<>(s.active)) { work.why = "too high to reach: needs " + s.bestHeight + " dirt or cobblestone to step up on"; drop(work); }
+			search = null;
+			phase = Phase.WORK;
+			return running();
+		}
+		pillarFoot = s.best;
+		triedSpots.add(pillarFoot.above(s.bestHeight));
+		childFor = null;
+		child = new ServerBuildController(ServerBuildController.Structure.PILLAR, null, item, s.bestHeight, Math.min(60_000L, Math.max(1L, deadline - now)), now, hands.building());
+		LOGGER.info("[plan] {} steps up {} at {} on {}", name(player), s.bestHeight, xyz(pillarFoot), item);
+		search = null;
+		phase = Phase.WORK;
+		return running();
+	}
+
+	/** A plain carried block for the pillar, one the plan does not need where there is one. */
+	private String stepBlock(ServerPlayer player, int height) {
+		Map<String, Integer> need = new HashMap<>();
+		for (Work work : left) if (work.kind != null) need.merge(work.kind.item(), 1, Integer::sum);
+		String best = null;
+		int bestSpare = Integer.MIN_VALUE;
+		for (int slot = 0; slot < 36; slot++) {
+			ItemStack stack = player.getInventory().getItem(slot);
+			if (!(stack.getItem() instanceof BlockItem) || !ServerBuildController.pillarFiller(stack)) continue;
+			String item = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+			int have = ServerBuildController.carried(player, item), spare = have - need.getOrDefault(item, 0);
+			if (have >= height && spare > bestSpare) { best = item; bestSpare = spare; }
+		}
+		return best;
+	}
+
+	/** Digs the pillar away under the feet, block by block, back to the ground. */
+	private TickResult descend(ServerPlayer player, long now) {
+		if (!player.onGround()) return running();
+		BlockPos feet = player.blockPosition();
+		if (feet.getX() != pillarFoot.getX() || feet.getZ() != pillarFoot.getZ() || feet.getY() <= pillarFoot.getY() || descendTries > 6) {
+			pillarFoot = null;
+			descendTries = 0;
+			newSpot();
+			phase = Phase.WORK;
+			return running();
+		}
+		descendTries++;
+		try {
+			childFor = null;
+			child = hands.clear(player, feet.below(), Math.min(20_000L, Math.max(1L, deadline - now)));
+		} catch (AgentDomainException refused) {
+			child = null;
+			ServerLookController.turnToward(player, Vec3.atCenterOf(feet.below()));
+			pause = 3;
+		}
+		return running();
+	}
+
+	private TickResult childTick(ServerPlayer player, long now) {
+		TickResult result = child.tick(player, now);
+		if (result.state() == State.RUNNING) return running();
+		child.cancel(player);
+		child = null;
+		if (childFor == null) {
+			if (phase == Phase.DESCEND) { if (result.state() == State.SUCCEEDED) descendTries = 0; return running(); }
+			newSpot();
+			if (result.state() != State.SUCCEEDED) {
+				LOGGER.info("[plan] {} pillar stopped: {} {}", name(player), result.reasonCode(), result.message());
+				phase = Phase.DESCEND;
+			}
+			return running();
+		}
+		Work work = childFor;
+		childFor = null;
+		currentTicks = 0;
+		click = null;
+		if (result.state() != State.SUCCEEDED && current == work) return giveUpHere(work, result.reasonCode() + " " + result.message());
+		opened++;
+		return running();
+	}
+
+	/** The spot one step {@code way} from {@code from}: level, one up with room to jump, or up to three down; null when none is known. */
+	private BlockPos step(ServerPlayer player, BlockPos from, Direction way) {
+		BlockPos level = from.relative(way);
+		if (standable(player, level)) return level;
+		if (standable(player, level.above()) && open(player, from.above(2))) return level.above();
+		if (!open(player, level) || !open(player, level.above())) return null;
+		for (int down = 1; down <= 3; down++) {
+			BlockPos at = level.below(down);
+			if (standable(player, at)) return at;
+			if (!open(player, at)) return null;
+		}
+		return null;
+	}
+
+	private boolean standable(ServerPlayer player, BlockPos at) {
+		BlockState below = known(player, at.below());
+		if (below == null || !below.getFluidState().isEmpty() || !below.isFaceSturdy(player.level(), at.below(), Direction.UP)) return false;
+		if (!open(player, at) || !open(player, at.above())) return false;
+		for (Direction side : Direction.Plane.HORIZONTAL) if (TravelBuilder.lava(known(player, at.relative(side)))) return false;
+		return true;
+	}
+
+	/** Known, with room for the body and nothing that hurts. */
+	private boolean open(ServerPlayer player, BlockPos at) {
+		BlockState state = known(player, at);
+		return state != null && state.getCollisionShape(player.level(), at).isEmpty() && state.getFluidState().isEmpty() && !TravelBuilder.fire(state);
+	}
+
+	private boolean inBounds(ServerPlayer player, BlockPos at) {
+		BlockPos low = origin.offset(plan.low), high = origin.offset(plan.high), feet = player.blockPosition();
+		return at.getX() >= Math.min(low.getX(), feet.getX()) - 6 && at.getX() <= Math.max(high.getX(), feet.getX()) + 6
+				&& at.getZ() >= Math.min(low.getZ(), feet.getZ()) - 6 && at.getZ() <= Math.max(high.getZ(), feet.getZ()) + 6;
+	}
+
+	private static Vec3 eyeAt(ServerPlayer player, BlockPos spot) {
+		return Vec3.atBottomCenterOf(spot).add(0.0D, player.getEyeHeight(), 0.0D);
+	}
+
+	// Ends
+
+	private TickResult finish(ServerPlayer player) {
+		if (failed.isEmpty()) {
+			note.finished = true;
+			return end(player, TickResult.succeeded("PLAN_BUILT", facts()));
+		}
+		Map<String, Integer> lacking = new TreeMap<>();
+		StringBuilder text = new StringBuilder();
+		int named = 0, other = 0;
+		for (Work work : failed) {
+			if (work.kind != null && work.why.endsWith(" left")) { lacking.merge(work.kind.item(), 1, Integer::sum); continue; }
+			other++;
+			if (named++ < 6) text.append(named > 1 ? "; " : "").append(work.kind == null ? "to open" : shortName(work.kind.item())).append(" at ").append(xyz(work.at)).append(": ").append(work.why);
+		}
+		StringBuilder items = new StringBuilder();
+		lacking.forEach((item, count) -> items.append(items.isEmpty() ? "" : ", ").append(count).append(" more ").append(shortName(item)));
+		if (other == 0) return fail(player, "BUILD_SHORT", "The rest needs " + items + again());
+		return fail(player, "BUILD_BLOCKED", other + " cell" + (other == 1 ? " is" : "s are") + " not as drawn: " + text + (other > 6 ? "; and " + (other - 6) + " more" : "")
+				+ (items.isEmpty() ? "" : "; also short of " + items) + again());
+	}
+
+	private String again() {
+		return origin == null || note == null ? "" : "; the same order with at " + xyz(origin) + " goes on from here";
+	}
+
+	private String facts() {
+		if (note == null) return "build plan";
+		return "build plan: " + standing + " of " + total + " blocks stand as drawn at " + xyz(origin) + " (the plan's 0,0,0; from " + xyz(origin.offset(plan.low)) + " to "
+				+ xyz(origin.offset(plan.high)) + "); placed " + placed + ", cleared " + opened + " cells";
+	}
+
+	private double progress() {
+		return total == 0 ? 0.0D : Math.min(0.99D, standing / (double) total);
+	}
+
+	private TickResult running() { return TickResult.running(progress()); }
+
+	private TickResult danger(ServerPlayer player) {
+		float health = player.getHealth();
+		if (health < lastHealth - 0.01F) {
+			String source = player.getLastDamageSource() == null ? "unknown" : player.getLastDamageSource().getMsgId();
+			return fail(player, "DAMAGE_TAKEN", String.format(Locale.ROOT, "Took %.1f damage (%s); health %.1f", lastHealth - health, source, health) + again());
+		}
+		lastHealth = health;
+		if (player.isInLava()) return fail(player, "IN_LAVA", "The body is in lava");
+		if (player.isOnFire()) return fail(player, "ON_FIRE", "The body is burning");
+		if (player.tickCount % 5 != 0) return null;
+		double range = ThreatPerception.BUILD_MOB_RANGE;
+		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(range), mob -> player.distanceTo(mob) <= range && ThreatPerception.isSensedThreat(player, mob))
+				.stream().min(Comparator.comparingDouble(player::distanceTo))
+				.map(nearest -> fail(player, "HOSTILE_NEAR", String.format(Locale.ROOT, "%s %s %.1f blocks away", BuiltInRegistries.ENTITY_TYPE.getKey(nearest.getType()),
+						nearest.getUUID(), player.distanceTo(nearest)) + again())).orElse(null);
+	}
+
+	private TickResult fail(ServerPlayer player, String code, String why) {
+		LOGGER.info("[plan] {} {} in {}: {}", name(player), code, phase, why);
+		return end(player, TickResult.failed(code, facts() + "; " + why, progress()));
+	}
+
+	private TickResult end(ServerPlayer player, TickResult result) {
+		cancel(player);
+		return result;
+	}
+
+	private double distanceTo(ServerPlayer player, BlockPos at) {
+		AABB box = AABB.encapsulatingFullBlocks(at.offset(plan.low), at.offset(plan.high));
+		return Math.sqrt(box.distanceToSqr(player.position()));
+	}
+
+	/** The cell as last seen: sight memory fades in ten seconds, a builder remembers the place it builds on. */
+	private BlockState known(ServerPlayer player, BlockPos at) {
+		BlockState state = SeenTerrain.of(player).known(at.getX(), at.getY(), at.getZ());
+		if (state == null) return lastSeen.get(at.asLong());
+		lastSeen.put(at.asLong(), state);
+		return state;
+	}
+
+	/** Reads the next {@code cells} of the place against the eye, so what comes into view while working is noticed; true at the end of a round. */
+	private boolean glance(ServerPlayer player, int cells) {
+		BlockPos feet = player.blockPosition(), low, high;
+		if (origin == null) {
+			int x = SITE_RADIUS + (plan.high.getX() - plan.low.getX() + 2) / 2, z = SITE_RADIUS + (plan.high.getZ() - plan.low.getZ() + 2) / 2;
+			low = feet.offset(-x, -6, -z);
+			high = feet.offset(x, 6, z);
+		} else {
+			BlockPos a = origin.offset(plan.low), b = origin.offset(plan.high);
+			low = new BlockPos(Math.min(a.getX(), feet.getX()) - 6, Math.min(a.getY(), feet.getY()) - 3, Math.min(a.getZ(), feet.getZ()) - 6);
+			high = new BlockPos(Math.max(b.getX(), feet.getX()) + 6, Math.max(b.getY(), feet.getY()) + 2, Math.max(b.getZ(), feet.getZ()) + 6);
+		}
+		int sizeX = high.getX() - low.getX() + 1, sizeY = high.getY() - low.getY() + 1, sizeZ = high.getZ() - low.getZ() + 1, all = sizeX * sizeY * sizeZ;
+		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+		for (int i = 0; i < cells; i++) {
+			if (glanced >= all) { glanced = 0; return true; }
+			int n = glanced++;
+			known(player, at.set(low.getX() + n % sizeX, low.getY() + n / sizeX % sizeY, low.getZ() + n / sizeX / sizeY));
+		}
+		return false;
+	}
+
+	private static String describe(BlockState state) { return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath(); }
+	private static String shortName(String item) { return item.startsWith("minecraft:") ? item.substring(10) : item; }
+	private static String name(ServerPlayer player) { return player.getGameProfile().name(); }
+	private static String xyz(BlockPos at) { return at.getX() + "," + at.getY() + "," + at.getZ(); }
+}

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { BUILD_PLAN_TOPIC, buildPlanEnabled } from './build-plan.mjs';
 
 // The full control reference stays byte-for-byte available here. Topics expose reference, never gameplay.
 const CONTROL_REFERENCE = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/control-reference.md', import.meta.url), 'utf8');
@@ -29,6 +30,7 @@ for (const [prefix, start, end] of [['tool', overviewEnd, actionsStart], ['actio
 }
 TOPICS.set('tool:taskPlan', TOPICS.get('plan'));
 TOPICS.set('routines', { title: 'Construction and combat facts', text: readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/routine-examples.md', import.meta.url), 'utf8') });
+if (buildPlanEnabled()) TOPICS.set('action:build plan', { title: 'build plan', text: BUILD_PLAN_TOPIC });
 
 export const CONTROL_REFERENCE_TOPICS = Object.freeze([...TOPICS.keys()]);
 

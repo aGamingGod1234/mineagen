@@ -36,6 +36,8 @@ export const FAILURE_CODES = Object.freeze({
 	PILLAR_BUILT: ['ok'],
 	BRIDGE_BUILT: ['ok'],
 	BUILD_SHORT: ['item', null],
+	PLAN_BUILT: ['ok'],
+	INVALID_BUILD_PLAN: ['item', null],
 	BUILD_NO_SITE: ['cell', null],
 	BUILD_BLOCKED: ['cell', null],
 	// travel_to a seen portal (ServerTravelController.enterPortal): the step in failed, or standing in it took no crossing.

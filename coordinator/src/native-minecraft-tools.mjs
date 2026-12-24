@@ -23,6 +23,7 @@ import { validateToolSchema } from './tool-schema-contract.mjs';
 import { OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS } from './obtain-runner.mjs';
 import { MAX_REFLEXES, normalizeReflexEntries } from './reflexes.mjs';
 import { getSwitch } from './switches.mjs';
+import { BuildPlanError, buildPlanEnabled, compileBuildPlan } from './build-plan.mjs';
 
 export const MAX_TOOL_RESULT_BYTES = 16_384;
 const COORDINATE_LIMIT = 30_000_000;
@@ -101,13 +102,16 @@ Threats: check visible/targetable; fight or use reported exits; creepers escape.
 
 Omitted facts are unknown; failure.changed absent=none. queryMemory pages. exploreFrontier lists moveTo legs. Reclaim workstations. Claim effects from evidence. No task: takeTask operator requests, end turn; else say. Text is invisible; speech is async.`;
 
+// In build's target once build.plan is on.
+const PLAN_IN_TARGET = ' or {structure:plan,at?,parts:[{box|walls|clear:[x1,y1,z1,x2,y2,z2]|cells:[[x,y,z]]|roof,block}]} (a whole house, wall, stairs or tower you design; capabilities control topic "action:build plan")';
+
 // Byte budget: three tests pin this payload (search coordinator/test for 39_476), and token-budget.test.mjs pins
 // toolSchemaBytes. A new field needs those budgets raised, with the reason.
 export const MINECRAFT_DYNAMIC_TOOLS = Object.freeze([
 	tool('do_step', { ...objectSchema({
 		verb: { type: 'string', enum: Object.keys(STEP_VERBS) },
 		mineOnArrival: { type: 'boolean', description: 'travel_to: mine the visible ore or log at target after safe arrival.' },
-		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: 'Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.' },
+		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: `Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}${buildPlanEnabled() ? PLAN_IN_TARGET : ''}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.` },
 		why: { type: 'string', minLength: 1, maxLength: STEP_WHY_LENGTH },
 		until: { type: 'string', minLength: 1, maxLength: INTENT_FIELDS.until },
 		after: AFTER_SCHEMA,
@@ -922,18 +926,13 @@ export const BUILD_STRUCTURES = Object.freeze(['nether_portal', 'pillar', 'bridg
  */
 function buildArguments(target) {
 	target = buildPositionAsAt(target);
+	if (target.structure === 'plan' && buildPlanEnabled()) return planArguments(target);
 	requireExactKeys(target, ['structure', 'at', 'materials', 'size', 'timeoutMs']);
 	const { structure } = target;
-	if (!BUILD_STRUCTURES.includes(structure)) invalid(`structure must be one of ${BUILD_STRUCTURES.join(', ')}`);
+	if (!BUILD_STRUCTURES.includes(structure)) invalid(`structure must be one of ${[...BUILD_STRUCTURES, ...(buildPlanEnabled() ? ['plan'] : [])].join(', ')}`);
 	const args = { structure };
-	if (target.at !== undefined) {
-		const at = requireObject(target.at);
-		requireExactKeys(at, ['x', 'y', 'z']);
-		for (const key of ['x', 'y', 'z']) {
-			if (!Number.isFinite(at[key])) invalid(`at.${key} must be a number`);
-			args[key] = Math.floor(at[key]);
-		}
-	} else if (structure === 'bridge') invalid('a bridge needs at: the far side {x,y,z}');
+	if (target.at !== undefined) Object.assign(args, buildAt(target.at));
+	else if (structure === 'bridge') invalid('a bridge needs at: the far side {x,y,z}');
 	if (target.materials !== undefined) {
 		const text = boundedText(target.materials, 'materials', MAX_IDENTIFIER_LENGTH).trim().toLowerCase();
 		const id = text.includes(':') ? text : `minecraft:${text}`;
@@ -946,6 +945,29 @@ function buildArguments(target) {
 	}
 	if (target.timeoutMs !== undefined) args.timeoutMs = target.timeoutMs;
 	return args;
+}
+
+function buildAt(value) {
+	const at = requireObject(value);
+	requireExactKeys(at, ['x', 'y', 'z']);
+	return Object.fromEntries(['x', 'y', 'z'].map((key) => {
+		if (!Number.isFinite(at[key])) invalid(`at.${key} must be a number`);
+		return [key, Math.floor(at[key])];
+	}));
+}
+
+/** structure plan (switch build.plan): the shapes the AI wrote, compiled to the layers the body builds. */
+function planArguments(target) {
+	requireExactKeys(target, ['structure', 'at', 'parts', 'layers', 'key', 'partial', 'timeoutMs']);
+	if (target.partial !== undefined && typeof target.partial !== 'boolean') invalid('partial must be true or false');
+	try {
+		const { palette, layers, ground, from } = compileBuildPlan(target);
+		// offset: from the plan's 0,0,0, which at names, to its first symbol.
+		return { structure: 'plan', ...(target.at === undefined ? {} : buildAt(target.at)), palette, layers, ground, offset: [from.x, from.z], ...(target.partial ? { partial: true } : {}), timeoutMs: target.timeoutMs ?? 600_000 };
+	} catch (error) {
+		if (error instanceof BuildPlanError) invalid(error.message);
+		throw error;
+	}
 }
 
 /**
