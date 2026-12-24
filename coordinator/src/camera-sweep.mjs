@@ -86,6 +86,10 @@ export function sweepView(facts, { yaw, pitch }) {
 	const dimension = observation.world?.dimension ?? null;
 	const sources = SWEEP_SECTIONS.map((section) => observation.continuity?.rememberedSections?.includes(section) ? []
 		: (section === 'landmarks' ? observation.world?.landmarks ?? observation.landmarks : observation[section]) ?? []);
+	// The compact history has no perception field. Do not turn a warning about a
+	// hidden mob into a visual sighting at an exact position.
+	sources[0] = sources[0].filter(row => row?.perceivedBy !== 'sound' && row?.visible !== false
+		&& row?.alive !== false && !row?.remembered && !row?.stale);
 	const sections = sources.map((entries, sectionIndex) => entries.filter(Boolean).map((entry, index) => {
 			const section = SWEEP_SECTIONS[sectionIndex];
 			const compact = Object.fromEntries(['uuid', 'stableId', 'type', 'entityType', 'itemId', 'blockId', 'kind', 'position', 'x', 'y', 'z', 'distance', 'parentId', 'partName']
