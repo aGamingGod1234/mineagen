@@ -3,8 +3,8 @@
 // One server, one body, N places drawn from the seed (a draw on water, lava, ice or a tree top is thrown again and counted). At
 // each place, in this order: a new wheat field of 8 from a hoe, 8 seeds and a water bucket; a second visit once it is ripe; one
 // herd job (breed sheep, cows, chickens or pigs, shear, milk, by turns) with four animals put down within 9 blocks; and, where
-// the biome is woods, two trees felled and replanted with carried saplings. --rooms first plays three built rooms: a fenced
-// pen with a gate, a fenced field beside a melon stem, a raised bed. Results are read from the world and the bag, not from the order's words:
+// the biome is woods, two trees felled and replanted with carried saplings. --rooms first plays five built rooms: a fenced
+// pen with a gate, a fenced field beside a melon stem, a raised bed, leaning acacias, an oak beside a hedge. Results are read from the world and the bag, not from the order's words:
 // wheat standing, animals counted, wool, milk and saplings. Peaceful by day: it tests the work, not fights.
 // Needs ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, SLOT_PORT_BASE. FIXTURE_TICK_RATE runs the orders faster.
 // Exit: 0 every order did its work, 1 one did not, 2 something could not be measured.
@@ -97,6 +97,37 @@ try {
 		row.pass = pass; results.rows.push(row); results.deaths = row.deathsSoFar; await save();
 		console.log(`${row.place} ${row.order} ${pass ? 'DONE' : 'MISSED'} ${row.code} ${row.seconds}s hurt ${row.hurt} ${JSON.stringify(row.world)} | ${row.message.slice(0, 330)}`);
 	};
+	const SOILS = ['grass_block', 'dirt', 'podzol', 'coarse_dirt', 'rooted_dirt', 'moss_block', 'mud', 'mycelium'];
+	/** Groups of logs round a felled tree's place that no log joins to the ground: what a careless cut leaves in the air. A group that goes on past the box is not judged. */
+	const floating = async (x, y, z) => {
+		const logs = new Map(), far = 4;
+		for (let up = -2; up <= 18; up++) {
+			if (!await cloned(`${x - far} ${y + up} ${z - far} ${x + far} ${y + up} ${z + far}`, x - far, z - far, '#minecraft:logs')) continue;
+			const cells = [];
+			for (let dx = -far; dx <= far; dx++) for (let dz = -far; dz <= far; dz++) cells.push([dx, up, dz]);
+			await Promise.all(cells.map(async cell => { if (await passed(`block ${x + cell[0]} ${y + up} ${z + cell[2]} #minecraft:logs`)) logs.set(cell.join(), cell); }));
+		}
+		let groups = 0;
+		while (logs.size) {
+			const [first] = logs.values(), group = [first];
+			logs.delete(first.join());
+			for (const [cx, cy, cz] of group) for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+				const next = logs.get([cx + dx, cy + dy, cz + dz].join());
+				if (next) { logs.delete(next.join()); group.push(next); }
+			}
+			if (group.some(([dx, dy, dz]) => Math.max(Math.abs(dx), Math.abs(dz)) === far || dy === -2)) continue;
+			const stands = await Promise.all(group.flatMap(([dx, dy, dz]) => SOILS.map(soil => passed(`block ${x + dx} ${y + dy - 1} ${z + dz} minecraft:${soil}`))));
+			if (!stands.includes(true)) groups++;
+		}
+		return groups;
+	};
+	/** The places the bot says it felled a tree, each with the log groups left hanging there. */
+	const felledPlaces = async message => {
+		const places = [.../felled \d+ tree\(s\) at ([^;]*?)(?:, planted|, in| in |;|$)/.exec(message)?.[1].matchAll(/(-?\d+),(-?\d+),(-?\d+)/g) ?? []].map(found => found.slice(1).map(Number));
+		let hanging = 0;
+		for (const [tx, ty, tz] of places) hanging += await floating(tx, ty, tz);
+		return { trees: places.length, hanging };
+	};
 	if (args.includes('--rooms')) {
 		const { x, z } = await place();
 		await join1(x, z);
@@ -107,7 +138,7 @@ try {
 			const row = { place: 'room', order: `room-${name}` };
 			try {
 				await run('kill @e[type=!player]');
-				await run(`fill ${at(-12, 0, -12)} ${at(12, 8, 12)} minecraft:air`);
+				await run(`fill ${at(-12, 0, -12)} ${at(12, 18, 12)} minecraft:air`);
 				await run(`fill ${at(-12, -3, -12)} ${at(12, -2, 12)} minecraft:dirt`);
 				await run(`fill ${at(-12, -1, -12)} ${at(12, -1, 12)} minecraft:grass_block`);
 				await run(`tp Probe ${x + 0.5} ${y} ${z - 7.5} 0 20`);
@@ -150,6 +181,25 @@ try {
 			await push(row, done && row.world.gateShut);
 		});
 		await room('raised', async () => { await run(`fill ${at(-5, 0, -5)} ${at(5, 0, 5)} minecraft:dirt`); await field(1); }, async row => push(row, await tended(row, 1, 80)));
+		const grown = async (kind, spots) => {
+			for (const [dx, dz] of spots) {
+				for (let i = 0; i < 20 && !await holds(at(dx, 0, dz), `${kind}_log`); i++) await run(`place feature minecraft:${kind} ${at(dx, 0, dz)}`);
+				if (!await holds(at(dx, 0, dz), `${kind}_log`)) throw new Error(`no ${kind} tree could be placed`);
+			}
+		};
+		// Acacia trunks lean over: their tops hang beside the shaft.
+		await room('acacias', async () => { await grown('acacia', [[-7, -3], [7, -3], [-7, 7], [7, 7], [0, 2]]); await kit(['stone_axe 1', 'acacia_sapling 5']); }, async row => {
+			await order(row, { job: 'trees', what: 'acacia', count: 4 });
+			row.world = { logs: await held('acacia_log'), ...await felledPlaces(row.message) };
+			await push(row, row.state === 'SUCCEEDED' && row.world.trees >= 4 && row.world.hanging === 0);
+		});
+		// A hedge somebody set beside the tree is not cut for a sapling.
+		const hedge = `${at(-3, 0, 2)} ${at(3, 1, 2)}`;
+		await room('hedge', async () => { await grown('oak', [[0, 0]]); await run(`fill ${hedge} minecraft:oak_leaves[persistent=true]`); await kit(['stone_axe 1']); }, async row => {
+			await order(row, { job: 'trees', what: 'oak', count: 1 });
+			row.world = { hedge: await changed(`fill ${hedge} minecraft:stone replace minecraft:oak_leaves[persistent=true]`), ...await felledPlaces(row.message) };
+			await push(row, row.world.hedge === 14 && row.world.trees === 1 && row.world.hanging === 0);
+		});
 		await run('gamerule minecraft:random_tick_speed 3');
 		await run('forceload remove all');
 	}
@@ -213,7 +263,7 @@ try {
 		});
 		let woods = false;
 		const pale = /time is/i.test(await run(`execute if biome ${x} ${feet} ${z} minecraft:dark_forest run time query gametime`)) || /time is/i.test(await run(`execute if biome ${x} ${feet} ${z} minecraft:pale_garden run time query gametime`));
-		for (const tag of ['is_forest', 'is_taiga', 'is_jungle']) woods ||= /time is/i.test(await run(`execute if biome ${x} ${feet} ${z} #minecraft:${tag} run time query gametime`));
+		for (const tag of ['is_forest', 'is_taiga', 'is_jungle', 'is_savanna']) woods ||= /time is/i.test(await run(`execute if biome ${x} ${feet} ${z} #minecraft:${tag} run time query gametime`));
 		if (woods && !pale && land.logs >= 12) await guarded('two-trees', async row => {
 			await back(); await kit(['stone_axe 1', ...SAPLINGS.slice(0, 6).map(kind => `${kind}_sapling 2`)]);
 			await order(row, { job: 'trees', count: 2 });
@@ -221,12 +271,10 @@ try {
 			for (const kind of SAPLINGS) saplings += await changed(`fill ${box()} minecraft:${kind}_sapling[stage=1] replace minecraft:${kind}_sapling`);
 			let logs = 0;
 			for (const kind of SAPLINGS) logs += await held(`${kind}_log`);
-			// Each tree it says it felled: no log may still hang in its place.
-			let hanging = 0;
-			const felled = [.../felled \d+ tree\(s\) at ([^;]*?)(?:, planted|, in| in |;|$)/.exec(row.message)?.[1].matchAll(/(-?\d+),(-?\d+),(-?\d+)/g) ?? []];
-			for (const [, tx, ty, tz] of felled) for (let up = 0; up <= 20; up++) if (await passed(`block ${tx} ${Number(ty) + up} ${tz} #minecraft:logs`)) { hanging++; break; }
-			row.world = { logs, saplings, trees: felled.length, hanging };
-			await push(row, row.state === 'SUCCEEDED' && logs >= 6 && saplings >= 2 && felled.length >= 2 && hanging === 0);
+			// Each tree it says it felled: no log may still hang in the air there.
+			const { trees, hanging } = await felledPlaces(row.message);
+			row.world = { logs, saplings, trees, hanging };
+			await push(row, row.state === 'SUCCEEDED' && logs >= 6 && saplings >= 2 && trees >= 2 && hanging === 0);
 		});
 		await run('forceload remove all');
 	}

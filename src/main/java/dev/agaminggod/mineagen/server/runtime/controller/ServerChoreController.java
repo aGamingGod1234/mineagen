@@ -137,8 +137,10 @@ abstract class ServerChoreController implements ServerController {
 		if (!player.isAlive()) return stop(player, "AGENT_DEAD", "Agent player died");
 		if (Float.isNaN(lastHealth)) lastHealth = player.getHealth();
 		if (now >= deadline) {
+			// Said before the cancel, which forgets a tree cut half through.
+			String text = withFacts(player, "timeoutMs ran out");
 			cancel(player);
-			return TickResult.timedOut("FARM_TIMEOUT", withFacts(player, "timeoutMs ran out"), progress());
+			return TickResult.timedOut("FARM_TIMEOUT", text, progress());
 		}
 		TickResult danger = danger(player);
 		if (danger != null) return danger;
@@ -496,8 +498,9 @@ abstract class ServerChoreController implements ServerController {
 	}
 
 	protected final TickResult stop(ServerPlayer player, String code, String why) {
+		String text = withFacts(player, why);
 		cancel(player);
-		return TickResult.failed(code, withFacts(player, why), progress());
+		return TickResult.failed(code, text, progress());
 	}
 
 	private String withFacts(ServerPlayer player, String why) {
