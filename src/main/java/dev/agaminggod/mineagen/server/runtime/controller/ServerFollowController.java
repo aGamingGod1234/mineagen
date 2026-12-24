@@ -65,6 +65,8 @@ public final class ServerFollowController implements ServerController {
 	static final int MAX_FAILURES = 3;
 	/** A follower shut out waits this long for the player to come where it can walk. */
 	static final long SHUT_OUT_MS = 30_000L;
+	/** A player who crouches is off the bar for as long as they do: out of sight as well, the body waits this long before it says it lost them. */
+	static final long OFF_BAR_MS = 20_000L;
 	static final long TAKE_MS = 6_000L;
 	static final int THROW_EVERY = 5;
 	/** A drop nearer than this would come back into the thrower's own bag. */
@@ -95,6 +97,7 @@ public final class ServerFollowController implements ServerController {
 	private double failedDistance;
 	private long retryAt;
 	private long shutOutSince = -1L;
+	private long offBarSince = -1L;
 	private long besideMs;
 	private long lastElapsed;
 
@@ -158,6 +161,7 @@ public final class ServerFollowController implements ServerController {
 		if (seen) {
 			lastSeen = mate.position();
 			lastSeenReached = false;
+			offBarSince = -1L;
 			if (lastGround == null || mate.onGround() || mate.isInWater() || mate.onClimbable()) lastGround = mate.position();
 		}
 		double away = player.position().distanceTo(mate.position());
@@ -345,7 +349,14 @@ public final class ServerFollowController implements ServerController {
 				return TickResult.running(progress(elapsed));
 			}
 		}
-		if (!onBar(player, mate)) {
+		if (onBar(player, mate)) {
+			offBarSince = -1L;
+		} else {
+			if (offBarSince < 0L) offBarSince = elapsed;
+			if (elapsed - offBarSince < OFF_BAR_MS) {
+				stand(player, false);
+				return TickResult.running(progress(elapsed));
+			}
 			return end(player, partly(TickResult.failed("PLAYER_NOT_SEEN", mateName + " is out of sight and not on your locator bar" + lastSeenText()
 					+ "; ask where they are, or travel_to a place they named and try again", progress(elapsed))));
 		}
