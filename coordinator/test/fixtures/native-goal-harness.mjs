@@ -472,7 +472,6 @@ export function immutableGoalSpec(originalRequest, predicate, createdAtTick = 1)
 function normalizeScenario(value) {
 	return {
 		goal: DEFAULT_GOAL,
-		turns: [['observe'], ['finish']],
 		stopWhenScriptExhausted: true,
 		timeoutMs: 2_000,
 		...value,
