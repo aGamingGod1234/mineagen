@@ -35,7 +35,7 @@ import { ProviderService } from './provider-service.mjs';
 import { ProviderTurnRecorder } from './provider-turn-recorder.mjs';
 import { DangerSteerCoalescer } from './danger-steer-coalescer.mjs';
 import { owedWakeEvents, protectedNativeWake, waitedWakeEvents, withWaitedSightings } from './native-wake-events.mjs';
-import { DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP, defaultServiceTier } from './constants.mjs';
+import { DEFAULT_AGENT_CAP, DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP, defaultServiceTier } from './constants.mjs';
 import { PlanningScheduler } from './planning-scheduler.mjs';
 import { MAX_VERBOSE_MESSAGE_LENGTH, MultiplexedServerBridge, ProtocolV2Error, VERBOSE_STAGES } from './protocol-v2.mjs';
 import { adaptObservation } from './observation-adapter.mjs';
@@ -85,7 +85,7 @@ import { ownThrows } from './find-search.mjs';
 import { killTraceFields } from './kill-trace.mjs';
 import { TaskRequests } from './task-requests.mjs';
 import { DeathRecorder } from './death-record.mjs';
-import { codedRuntimeError, loadDynamicConfig, normalizeDynamicConfig, parseDynamicCliArguments, positiveInteger, resolveDynamicCliRuntime } from './dynamic-config.mjs';
+import { SETTINGS_INVALID, SETTINGS_INVALID_EXIT_CODE, codedRuntimeError, loadDynamicConfig, normalizeDynamicConfig, parseDynamicCliArguments, positiveInteger, resolveDynamicCliRuntime } from './dynamic-config.mjs';
 import { createVoiceSupervisor } from './voice-worker.mjs';
 import { blockPosition, classifyObservationTrigger, dangerWakeRank, dangerWakeTrigger, DIMENSION_CHANGED_TRIGGER, factualProgressDetails, factualProgressSignature, finiteOrNull, imminentLavaFlow, inHazardContact, isHazardContactRequest, isSelfPreservationTool, isSurvivalReissueTool, KNOCKBACK_LEAD_MS, KNOCKBACK_SETTLE_MS, knockbackHurt, lavaFlowWakeDue, mergeAttentionTrigger, mergePlannerRequest, movementEvidence, nativeBlockPositionKey, nativeObservationSignature, NO_TASK_WAKE_TRIGGERS, rememberResources, routinePerceptionChange, agentLineNames, sampleMovement, settleOwnBreak, startOwnBreak, SURVIVAL_EPISODE_QUIET_MS, SURVIVAL_RESTART_MIN_CALL_AGE_MS, survivalDangerShown, survivalFactKeys, withdrawShovedSteps, withoutOwnSightings } from './observation-facts.mjs';
 import { burnFacts, DANGER_DECISION_TRIGGERS, fightSteerDecision, HEALING_EVENT_TRIGGERS, healingFacts, healNudgeVerdict, healWakeVerdict, isConfirmationContextTool, LOW_HEALTH_RECOVERY_TRIGGERS, rejectionTraceFields } from './danger-lines.mjs';
@@ -4120,13 +4120,14 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 			config.voice.provider === 'openai' ? { speechApiKeyEnvironmentVariable: config.voice.openaiApiKeyEnvironmentVariable } : {}),
 	]));
 	const registry = dependencies.registry ?? new AgentRegistry({
-		agentCap: config.limits.agentCap,
+		// limits.agentCap is kept where agents are made, in the mod. Agents already in the world above it still get their turns.
+		agentCap: DEFAULT_AGENT_CAP,
 		queueCap: config.limits.goalQueueCap,
 		now: dependencies.now ?? Date.now,
 	});
 	const scheduler = dependencies.scheduler ?? new PlanningScheduler({
 		maxConcurrent: config.limits.planningConcurrency,
-		maxPending: Math.max(0, config.limits.agentCap - config.limits.planningConcurrency),
+		maxPending: DEFAULT_AGENT_CAP - config.limits.planningConcurrency,
 		planningMode: config.limits.planningMode,
 		minConcurrency: 4,
 		maxConcurrency: config.limits.agentCap,
@@ -4578,7 +4579,7 @@ if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLTo
 		: runCli(reporter);
 	entry.catch((error) => {
 		reporter.report(error, { phase: 'startup' });
-		process.exitCode = 1;
+		process.exitCode = error?.code === SETTINGS_INVALID ? SETTINGS_INVALID_EXIT_CODE : 1;
 	});
 }
 

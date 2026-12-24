@@ -160,6 +160,9 @@ public final class CommandAnswersVerification {
 		}
 		says("Your agents can't think right now, because Minecraft is set not to start their AI.", CommandVoice.refusal("AUTOMATION_UNAVAILABLE",
 				"Automation is offline. Minecraft is set not to start the coordinator, and none is connected.", working));
+		says("Your agents can't think, because Mineagen's settings file has a mistake: limits.agentCap must not exceed 16. Correct it in"
+				+ " mineagen-runtime/runtime/dynamic-agents.json. They wake up by themselves once it's saved.", CommandVoice.refusal("AUTOMATION_UNAVAILABLE",
+				AgentServerRuntime.settingsMistakeStatus("limits.agentCap must not exceed 16"), working));
 		says("Rook 2's list is full, with 16 tasks waiting. Let it finish one first.", CommandVoice.refusal("QUEUE_FULL", "Agent queue limit reached: 16", working));
 		says("Your world is full of agents already (8 is the most). Remove one to make room.", CommandVoice.refusal("AGENT_LIMIT_REACHED", "Agent limit reached: 8", null));
 		says("That's too long. Keep it to 64 characters.", CommandVoice.refusal("VALUE_TOO_LONG", "name must not exceed 64 characters", null));

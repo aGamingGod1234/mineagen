@@ -43,6 +43,14 @@ public final class CoordinatorExhaustedStatusSnapshotVerification {
 			assertTrue(snapshot.automationStatus().equals(failure), code + " status survives publication");
 			assertions++;
 		}
+		for (String reason : List.of("limits.agentCap must not exceed 16", "Unknown dynamic coordinator config key '" + "x".repeat(200) + "'", "")) {
+			String mistake = AgentServerRuntime.settingsMistakeStatus(reason);
+			AgentControlSnapshot snapshot = AgentControlSnapshot.fromRecords(
+					true, false, mistake, 1L, List.of(), List.of(), List.of(), ignored -> false);
+			assertTrue(snapshot.automationStatus().equals(mistake) && mistake.endsWith("runtime/dynamic-agents.json"),
+					"a settings mistake of any length still names the file: " + mistake);
+			assertions++;
+		}
 		String node = (String) statusMethod.invoke(null, "NODE_RUNTIME_NOT_FOUND");
 		assertTrue(node.contains("Node.js 22+") && node.contains("mineagen.nodePath"), "Node status keeps its fix");
 		assertions++;

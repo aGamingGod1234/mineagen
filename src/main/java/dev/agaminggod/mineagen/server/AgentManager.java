@@ -232,7 +232,10 @@ public final class AgentManager {
 				.map(player -> player.getGameProfile().name())
 				.toList();
 		AgentRecord created;
+		int allowed = AgentServerRuntime.agentLimit(server);
 		synchronized (registry) {
+			// The owner's limit holds for new agents only; the ones already here stay.
+			if (registry.records().size() >= allowed) throw new AgentDomainException("AGENT_LIMIT_REACHED", "Agent limit reached: " + allowed);
 			created = allocatePlayerName(livePlayerNames, unavailableNames ->
 					runtimeHooks.withinPublicationBoundary(() -> {
 					AgentRecord record = registry.create(
