@@ -153,7 +153,6 @@ function gathered(agentId, goalRevision) {
 }
 
 // Wait for a first-person view, taken after this call, that holds the block, so every order starts from the same state.
-// The gather order once ended with NO_TARGET without this, for a reason not known: it looks for itself before giving up.
 async function seen({ agentId, goalRevision }, wanted, label) {
 	const since = await gameTick();
 	let found = false;
