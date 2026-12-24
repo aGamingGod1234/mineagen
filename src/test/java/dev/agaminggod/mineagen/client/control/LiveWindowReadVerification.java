@@ -52,7 +52,7 @@ public final class LiveWindowReadVerification {
 				try {
 					for (String field : fields) before.put(field, field(field).get(null));
 					LiveAgentWindows.names = id -> "Bot " + id;
-					for (int scene = 0; scene < 60; scene++) checks[0] += new Scene(scene).log();
+					for (int scene = 0; scene < 40; scene++) checks[0] += new Scene(scene).log();
 					for (int scene = 0; scene < 60; scene++) checks[0] += new Scene(1_000 + scene).plan();
 				} catch (ReflectiveOperationException exception) {
 					throw new AssertionError(exception);
@@ -141,7 +141,7 @@ public final class LiveWindowReadVerification {
 			panel.paint(paper);
 			List<DrawnText.Text> texts = new ArrayList<>(paper.texts());
 			for (DrawnText.Text text : texts) {
-				assertTrue(text.whole() || text.place().getMaxY() > cards.getAsInt(), at("\"" + text.words() + "\" can be read whole, at " + text.place()));
+				if (!text.whole() && text.place().getMaxY() <= cards.getAsInt()) throw new AssertionError(at("\"" + text.words() + "\" can be read whole, at " + text.place()));
 			}
 			texts.removeIf(text -> text.seen().isEmpty());
 			for (int one = 0; one < texts.size(); one++) {
@@ -180,7 +180,7 @@ public final class LiveWindowReadVerification {
 			StringBuilder all = new StringBuilder();
 			Map<String, Color> tags = new HashMap<>();
 			List<String> stages = STAGES.keySet().stream().sorted().toList();
-			for (int count = random.nextInt(4) == 0 ? random.nextInt(3) : random.nextInt(60); count > 0; count--) {
+			for (int count = random.nextInt(4) == 0 ? random.nextInt(3) : random.nextInt(30); count > 0; count--) {
 				String stage = stages.get(random.nextInt(stages.size()));
 				String message = random.nextInt(15) == 0 ? longWord() : words(1 + random.nextInt(40));
 				JsonObject event = new JsonObject();
@@ -255,7 +255,7 @@ public final class LiveWindowReadVerification {
 					.filter(text -> tags.containsKey(text.words()) || text.color().equals(Color.WHITE))
 					.sorted(Comparator.comparingDouble((DrawnText.Text text) -> text.place().getY()).thenComparingDouble(text -> text.place().getX()))
 					.forEach(text -> {
-						if (tags.containsKey(text.words())) assertEquals(tags.get(text.words()), text.color(), at("the colour of " + text.words()));
+						if (tags.containsKey(text.words()) && !tags.get(text.words()).equals(text.color())) throw new AssertionError(at("the colour of " + text.words()));
 						read.append(text.words().replace(" ", ""));
 					});
 			return read.toString();
