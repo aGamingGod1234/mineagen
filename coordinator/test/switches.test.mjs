@@ -278,15 +278,14 @@ test('every reader reads its switch through the registry, and no switch variable
 		const files = code.filter(({ text }) => text.includes(`getSwitch('${item.name}'`) || text.includes(`Switches.get("${item.name}")`));
 		assert.ok(files.length > 0, `nothing reads ${item.name}`);
 		for (const file of files) {
-			assert.ok(![item.env, item.property].some((name) => name && file.text.includes(name)), `${file.path} names ${item.name}'s variable itself`);
 			if (item.side !== 'both') assert.equal(file.path.endsWith('.java'), item.side === 'server', `${item.name} is a ${item.side} switch but ${file.path} reads it`);
 		}
 	}
 	// No other source names a switch's variable or property in a read (the registry and its tests aside).
 	const names = SWITCHES.flatMap((item) => [item.env, item.property].filter(Boolean));
 	const reads = /(?:process\.env|environment\??|env)\??\.?\[?['"]?(MINEAGEN_[A-Z_]+)|System\.(?:getenv|getProperty)\("([^"]+)"|Boolean\.getBoolean\("([^"]+)"/g;
-	for (const path of new Set(READS.map(([, file]) => file))) {
-		for (const match of source(path).matchAll(reads)) {
+	for (const { path, text } of code) {
+		for (const match of text.matchAll(reads)) {
 			const found = match[1] ?? match[2] ?? match[3];
 			assert.ok(!names.includes(found), `${path} still reads ${found} itself`);
 		}
