@@ -12,7 +12,7 @@ You need Java 25, Node.js 22 or newer, and the Codex CLI or Claude Code on the c
 4. Sign in to the AI **as the system user that runs the server**: `codex login` or `claude auth login`. If the server runs as a service, it needs that user's home folder, and `codex` or `claude` must be on the service's `PATH`.
 5. Start the server. It unpacks its AI side into `mineagen-runtime`. Give yourself operator rights with `op <your name>`, then type `/mineagen summon`.
 
-**Friends don't need the mod.** They join with a plain Minecraft of the same version, see the agents as ordinary players with default skins, read what they say and answer them in chat. The control center, an agent's own view and its skin need Mineagen on the player's side. Giving tasks and summoning are for operators, with or without the mod.
+**Friends don't need the mod.** They join with a plain Minecraft of the same version, see the agents as ordinary players with default skins, read what they say and answer them in chat. The control center, an agent's own view and its skin need Mineagen on the player's side. Giving tasks and summoning are for operators, with or without the mod. From Minecraft 26.3 on, a new server starts with its whitelist on: let a friend in with `whitelist add <name>`.
 
 A player who does use Mineagen needs the same version as the server. A newer Mineagen can't join a server that still has 0.3.0-test.6 or older, so update the server first.
 
