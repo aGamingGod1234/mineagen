@@ -46,6 +46,8 @@ public final class CorneredStandVerification {
 			verifyWaiting(fixture);
 			verifyWalls(fixture);
 			verifyWallsGivenUp(fixture);
+			verifyShots(fixture);
+			verifyWhomItFaces(fixture);
 			verifyFight(fixture);
 		} finally {
 			SpawnerHoldTickVerification.unbind(bare);
@@ -145,6 +147,47 @@ public final class CorneredStandVerification {
 		check(!CorneredStand.standing(fixture.player), "and stands its ground no longer");
 		stand.cancel(fixture.player);
 		check(walls.cancels == 1, "once");
+	}
+
+	/** Two hits from out of reach are an archer's: walls. Two from a mob in reach are fought out. */
+	private static void verifyShots(EndermanHuntTickVerification.Fixture fixture) throws Exception {
+		for (double distance : new double[] {7.0D, 3.0D}) {
+			var walls = new Walls();
+			scene(fixture, 20.0F, true, distance);
+			var shooter = (net.minecraft.world.entity.LivingEntity) fixture.level.entities.getLast();
+			var stand = new CorneredStand(null, walls, fixture.player, fixture.now).holdGround();
+			running(tick(fixture, stand), "before any hit");
+			fixture.player.setLastHurtByMob(shooter);
+			fixture.body.health(17.0F);
+			running(tick(fixture, stand), "hit once");
+			for (int tick = 0; tick < 10; tick++) running(tick(fixture, stand), "after one hit");
+			check(walls.built.isEmpty(), "one hit is no reason for walls");
+			fixture.body.health(14.0F);
+			running(tick(fixture, stand), "hit twice");
+			check(walls.built.size() == (distance > 3.5D ? 1 : 0), "hit twice from " + distance + " blocks away: " + walls.built);
+			if (distance > 3.5D) {
+				walls.next = ServerController.TickResult.succeeded("BUILT", "four walls and a roof");
+				ended(fixture, tick(fixture, stand), ServerController.State.SUCCEEDED, "WALLED_IN",
+						"shot while no threat was in reach, so walled in where it stood: four walls and a roof; 0 fight(s), 0 kill(s); health 20.0 -> 14.0; shield up 0.6 s while waiting");
+			} else {
+				stand.cancel(fixture.player);
+			}
+			fixture.player.setLastHurtByMob(null);
+		}
+	}
+
+	/** The nearest mob, or the one the stand is about even when another is nearer: one is east of the body, one south. */
+	private static void verifyWhomItFaces(EndermanHuntTickVerification.Fixture fixture) throws Exception {
+		for (boolean named : new boolean[] {false, true}) {
+			scene(fixture, 20.0F, true, 7.0D);
+			Entity east = fixture.level.entities.getLast();
+			fixture.enderman(SPOT.add(0.0D, 0.0D, 5.0D), fixture.player);
+			var stand = new CorneredStand(named ? east : null, null, fixture.player, fixture.now).holdGround();
+			running(tick(fixture, stand), "two mobs out of reach");
+			float yaw = keys(fixture).orElseThrow().yaw();
+			check(named ? yaw < -5.0F : Math.abs(yaw) < 1.0F, "faces the " + (named ? "one it stands against" : "nearest") + ": " + yaw);
+			stand.cancel(fixture.player);
+		}
 	}
 
 	private static void verifyFight(EndermanHuntTickVerification.Fixture fixture) throws Exception {
