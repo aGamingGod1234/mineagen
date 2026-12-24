@@ -208,10 +208,11 @@ export function netherFoodNeed(o, tried = 0) {
 	return { item, count: count(item) + short, portions, points };
 }
 // Use the same prepared-food accounting for advice and the fresh check before dispatch.
-// A failed hunt with no animal left in view (foodReleased) lets the food go, as it does at every other gate.
-export function crossingPlan(o, environment = process.env, foodReleased = false) {
+// A failed hunt with no animal left in view (foodReleased) lets the food go, as it does at every other gate; a piece
+// given up this life goes back to the ordinary route, which no longer asks for it.
+export function crossingPlan(o, environment = process.env, { foodReleased = false, givenUp } = {}) {
 	if (!crossingEnabled(environment) || !completeInventory(o)) return null;
-	return portalReadiness(o, foodReleased ? null : netherFoodNeed(o));
+	return portalReadiness(o, { foodNeed: foodReleased ? null : netherFoodNeed(o), foodHeld: o.inventory.items.some(i => i.count > 0 && EDIBLE.test(i.itemId)), givenUp });
 }
 
 // Adult meat animals in view within 32 blocks, per meat: each drops at least one.
@@ -609,7 +610,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 			?? ownPortal(o, 'minecraft:the_nether');
 		return line(home ? `return home through the portal at ${home.x},${home.y},${home.z}` : 'return home through the portal', planFacts);
 	}
-	const crossing = crossingPlan(o, environment, facts.foodHandedBack && facts.nearbyMeat === null);
+	const crossing = crossingPlan(o, environment, { foodReleased: facts.foodHandedBack && facts.nearbyMeat === null, givenUp: kitHandedBack });
 	const atPortal = () => {
 		if (!crossing) return null;
 		if (!crossing.ready) return line(crossing.next, crossing.reason);

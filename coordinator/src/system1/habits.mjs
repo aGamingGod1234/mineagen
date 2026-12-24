@@ -6,7 +6,7 @@ import { bucketHotbarMove } from '../end-readiness.mjs';
 import { normalizeMinecraftToolCall } from '../native-minecraft-tools.mjs';
 import { missingNetherEquipment, netherKitEnabled } from '../kit-habit.mjs';
 import { nightFor, restsFirst } from '../night-cover.mjs';
-import { leavingPortal } from '../portal-readiness.mjs';
+import { crossingEnabled, leavingPortal } from '../portal-readiness.mjs';
 import { completeInventory } from '../order-evidence.mjs';
 import { crossingPlan, doorOn, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
 
@@ -67,7 +67,8 @@ function nearPortal(p, target) {
 
 // Keep the requested landing when both ends of a single walk stay on the same side
 // of every nearby portal. Portal memory never supplies a destination or proves readiness.
-function sameSideApproach(tool, o, portals) {
+function sameSideApproach(tool, o, portals, environment) {
+	if (!crossingEnabled(environment)) return false;
 	const target = tool.arguments;
 	if (tool.actionType !== 'travel_to' || !Number.isFinite(target?.y) || (target.dimension && target.dimension !== 'minecraft:overworld')
 		|| o?.ready !== true || o.world?.dimension !== 'minecraft:overworld' || ![o.position?.x, o.position?.z].every(Number.isFinite)
@@ -288,7 +289,7 @@ export class Habits {
 		if (sample.world?.dimension !== 'minecraft:overworld') return null;
 		const moves = tool.kind === 'sequence' ? tool.actions : [tool];
 		if (leavingPortal(sample, moves, this.#environment)) return KEEP_WALK;
-		if (tool.actionType === 'travel_to' && sameSideApproach(tool, sample, this.#knownPortals(record, sample))) return null;
+		if (tool.actionType === 'travel_to' && sameSideApproach(tool, sample, this.#knownPortals(record, sample), this.#environment)) return null;
 		const plan = crossingPlan(sample, this.#environment);
 		if (plan?.ready && plan.targets(crossing.arguments)) {
 			this.#body.trace('native_portal_ready', { agentId: record.agentId, goalRevision: record.goalRevision, reason: plan.reason });
@@ -400,7 +401,7 @@ export class Habits {
 		if (!move) return null;
 		const latest = this.#body.latest(record.agentId);
 		if (latest?.goalRevision === record.goalRevision && stock.worldId === observationWorldId(latest.observation)
-			&& sameSideApproach(tool, latest.observation, stock.portals)) return null;
+			&& sameSideApproach(tool, latest.observation, stock.portals, this.#environment)) return null;
 		const life = `${record.agentId}|${stock.worldId}|${stock.deaths}`;
 		const turns = this.#portalStockTurns.get(life) ?? 0;
 		// portal.door: one turned walk per life, then the crossing.
