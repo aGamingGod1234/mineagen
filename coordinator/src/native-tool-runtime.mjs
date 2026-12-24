@@ -23,8 +23,10 @@ import { manualTableDrop, recoveredBreak, recoverTable } from './table-recovery.
 import { getSwitch } from './switches.mjs';
 import { firstStepWake, noteTold, takesOver } from './newer-order.mjs';
 import { Habits } from './system1/habits.mjs';
-import { matchesAction, serverTimingTraceFields, modelActionObservation, terminalReceipt } from './action-feedback.mjs';
-import { OrderLedger } from './order-ledger.mjs';
+import { ActionFeedback, matchesAction, serverTimingTraceFields, modelActionObservation, terminalReceipt } from './action-feedback.mjs';
+import { OrderRecovery } from './order-recovery.mjs';
+import { verifyOrder } from './order-evidence.mjs';
+import { OrderLedger, stoppedBy } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent, UNSEARCHABLE_BLOCKS } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
 import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget, gatherSide, refusedGatherFloor } from './gather-targets.mjs';
@@ -157,6 +159,7 @@ export class NativeToolRuntime {
 	#planNeeds;
 	/** System 1 habits that run before the model's order (system1/habits.mjs). */
 	#habits;
+	#feedback;
 	#orders = new OrderLedger({ now: () => this.#stepNow() });
 	#onRuntimeEvent;
 	#onWorkStarted;
@@ -234,7 +237,7 @@ export class NativeToolRuntime {
 	constructor({
 		// { now(), sleep(ms), setTimeout?, clearTimeout?, observe? } (game-clock.mjs); it is fed every stored sample.
 		clock = WALL_CLOCK,
-		environment = process.env,
+		environment = process.env, orderRecovery = getSwitch('orders.recovery', environment).value, orderDirectory = null,
 		bridge,
 		registry = null,
 		onFinish = async () => ({ state: 'FINISH_REQUESTED' }),
@@ -302,6 +305,8 @@ export class NativeToolRuntime {
 			} catch { /* diagnostics cannot interrupt gameplay */ }
 		};
 		this.#environment = environment;
+		if (orderRecovery) this.#feedback = new ActionFeedback(this.#trace);
+		if (orderRecovery) this.#orders.recovery = new OrderRecovery({ directory: orderDirectory, trace: this.#trace });
 		this.#decorateObservation = decorateObservation;
 		this.#requestObservation = requestObservation;
 		this.#inspectObservation = inspectObservation;
@@ -492,6 +497,7 @@ export class NativeToolRuntime {
 			observation: storedObservation,
 			...(conversation === undefined ? {} : { conversation: structuredClone(conversation) }),
 		});
+		this.#orders.recovery?.observe(record, storedObservation, eventSequence);
 		this.#considerReflexes(record, storedObservation);
 		this.#habits.onSample(record.agentId, { dead, observation: storedObservation, goalRevision: record.goalRevision,
 			nether: storedObservation.world?.dimension === 'minecraft:the_nether',
@@ -851,6 +857,20 @@ export class NativeToolRuntime {
 		const latest = this.#observations.get(record.agentId);
 		return latest?.goalRevision === record.goalRevision;
 	}
+	ordersReady(record) { return this.#orders.recovery?.ready(record.agentId); }
+
+	needsContinuation(record) {
+		const { agentId } = record;
+		return !this.#reflexes.firing(agentId) && !this.#blockingToolRuns.has(agentId) && !this.#actions.has(agentId)
+			&& this.#orders.recovery?.needsContinuation(record, this.#observations.get(agentId)?.observation);
+	}
+
+	reserveOrders(record, { includeActions = false } = {}) {
+		const latest = this.#observations.get(record.agentId);
+		if (latest?.goalRevision !== record.goalRevision || !this.#orders.recovery) return null;
+		const orders = this.#orders.recovery.reserve(record, latest.observation, this.#actions.get(record.agentId));
+		return includeActions ? this.#feedback.reserve(record, latest.observation, orders) : orders;
+	}
 
 	latestObservation(record) {
 		validateRecord(record);
@@ -1051,7 +1071,7 @@ export class NativeToolRuntime {
 			this.#armedDangerInterrupts.delete(record.agentId);
 			this.#takeovers.set(record.agentId, swap);
 			try {
-				const stopped = await this.#cancelAction(record, { actionId: older.actionId, goalRevision: record.goalRevision }, { by: 'model' });
+				const stopped = await this.#cancelAction(record, { actionId: older.actionId, goalRevision: record.goalRevision }, { by: this.#replacementCause(record, request.tool) });
 				if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while the newer order took over');
 				if (!TERMINAL_ACTION_STATES.has(stopped.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'The running order must stop before the newer one starts');
 				this.#trace('native_newer_order', { agentId: record.agentId, goalRevision: record.goalRevision, actionId: older.actionId, replaced: older.actionType, by: request.tool.actionType ?? request.tool.kind });
@@ -1151,10 +1171,16 @@ export class NativeToolRuntime {
 			if (!TERMINAL_ACTION_STATES.has(cancelled.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'escape needs the running step to be stopped first');
 			replaced = replacementReceipt(cancelled, running.actionId);
 		}
-		entry.orderId = this.#orders.beginStep(record.agentId, { goalRevision: record.goalRevision, verb: step.verb, target: tool.arguments ?? null, why: step.why });
+		const order = { goalRevision: record.goalRevision, verb: step.verb, target: tool.arguments ?? null, why: step.why, until: step.until };
+		entry.orderId = this.#orders.beginStep(record.agentId, order);
 		let result;
 		try { result = await this.#executeTool({ ...request, tool }, record, lifecycleGeneration); }
-		catch (error) { this.#orders.end(record.agentId, entry.orderId, { error }); throw reflexes === null ? error : Object.assign(error, { reflexes }); }
+		catch (error) {
+			const receipt = this.#orders.recovery && background && error?.actionId ? this.#actionStatus(record, error.actionId) : null;
+			const uncertain = receipt?.reasonCode === 'DISPATCH_RESULT_UNKNOWN' || receipt?.source === 'server_action_result';
+			this.#orders.end(record.agentId, entry.orderId, { error, result: uncertain ? receipt : null });
+			throw reflexes === null ? error : Object.assign(error, { reflexes });
+		}
 		finally { if (this.#steps.get(record.agentId) === entry && !this.#jobs.holds(entry)) this.#steps.delete(record.agentId); }
 		// A background job keeps this entry and ends its order itself (skill-jobs.mjs).
 		const job = this.#jobs.holds(entry);
@@ -1162,7 +1188,9 @@ export class NativeToolRuntime {
 		if (result === null || typeof result !== 'object') return result;
 		if (admitted && !job) await this.#beginStep(record, entry, result.actionId, step);
 		const { seen: _seen, ...shown } = step;
-		return { ...result, step: { ...shown, ...(admitted ? { started: true, next: STEP_RUNNING_NOTE } : {}) }, ...(reflexes === null ? {} : { reflexes }), ...(replaced === null ? {} : { replacedAction: replaced }) };
+		const inventory = this.#orders.recovery && entry.orderId !== null && !admitted && !RUNNING_ACTION_STATES.has(result.state) && result.state !== 'NOT_STARTED'
+			? verifyOrder(order, result, null) : null;
+		return { ...result, step: { ...shown, ...(inventory ? { inventory } : {}), ...(admitted ? { started: true, next: STEP_RUNNING_NOTE } : {}) }, ...(reflexes === null ? {} : { reflexes }), ...(replaced === null ? {} : { replacedAction: replaced }) };
 	}
 
 	async #beginStep(record, entry, actionId, step) {
@@ -1196,7 +1224,7 @@ export class NativeToolRuntime {
 
 	async #retireStep(record, entry, ended = {}) {
 		if (this.#stepRuns.get(record.agentId) === entry) this.#stepRuns.delete(record.agentId);
-		this.#orders.end(record.agentId, entry.orderId, ended);
+		this.#orders.end(record.agentId, entry.orderId, { ...ended, actionId: entry.actionId });
 		if (this.#taskPlan === null || entry.intentId === null) return;
 		try { await this.#taskPlan(record, { kind: 'task_plan', operation: 'retire_intent', actionId: entry.intentId }); }
 		catch { /* a changed goal already retired it */ }
@@ -1480,9 +1508,13 @@ export class NativeToolRuntime {
 		return cancelled;
 	}
 
+	#replacementCause(record, tool) {
+		return this.#orders.recovery?.replacementCause(tool, action => this.#consumesHeldItem(record, action)) ?? 'model';
+	}
+
 	async #replaceAction(request, record, blockingRun, yieldFiring = null) {
 		const expectedEpoch = this.#executionEpoch(record.agentId) + 1;
-		const cancelled = await this.#cancelWithYield(record, request.tool, yieldFiring, { blockingRun, by: 'model' });
+		const cancelled = await this.#cancelWithYield(record, request.tool, yieldFiring, { blockingRun, by: this.#replacementCause(record, request.tool) });
 		if (cancelled.interruptedBy !== undefined) return cancelled;
 		if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while cancelling the replaced action');
 		// Any authoritative terminal result releases the old action, even if it beat the cancel to the server.
@@ -1766,13 +1798,14 @@ export class NativeToolRuntime {
 		const receipt = { actionId: active.actionId, goalRevision: active.goalRevision, actionType: active.actionType, ...result };
 		if (result.state === 'UNKNOWN') this.#receiptRequests.set(receipt, {
 			arguments: structuredClone(active.arguments), startPosition: structuredClone(active.startPosition),
-			inSequence: active.inSequence,
+			inSequence: active.inSequence, dimension: active.dimension, startedAtMs: active.startedAtMs,
 		});
 		// Correct history in place. A delayed result must never become the
 		// latest body action or authorize a follow-up to a superseded trip.
 		if (index < 0) receipts.push(receipt);
 		else receipts[index] = receipt;
 		this.#receipts.set(record.agentId, receipts.slice(-64));
+		this.#feedback?.record(record, active, receipt);
 		return receipt;
 	}
 
@@ -1812,7 +1845,7 @@ export class NativeToolRuntime {
 		if (rejected !== null) throw codedError(rejected.code, rejected.message);
 		// The cancel goes on from here, with no await before it is sent: a replace's yield starts now and reaches the bridge first.
 		beforeCancel?.();
-		this.#orders.cancelling(record.agentId, this.#stepRuns.get(record.agentId), tool.actionId, by);
+		this.#orders.cancelling(record.agentId, active.orderId != null ? active : this.#stepRuns.get(record.agentId), tool.actionId, by);
 		this.#answerLegChain(record, tool.actionId);
 		active.cancelling = true;
 		active.cancellationUncertain = false;
@@ -2743,6 +2776,9 @@ export class NativeToolRuntime {
 				throw codedError('STALE_PLAN', 'Native action became stale before bridge send');
 			}
 			active.dispatched = true;
+			if (this.#orders.recovery && this.#replacementCause(record, tool) === 'temporary') this.#orders.recovery.interrupt(record, active);
+			if (sequenceIndex === null && PLAN_COUNT_ACTIONS.has(tool.actionType) && tool.arguments.untilItem)
+				this.#orders.trackCountedFight(record, active, result, () => this.#actionStatus(record, actionId));
 			const sendStartedAt = performance.now();
 			publication = Promise.resolve(this.#bridge.send('action_command', record.agentId, payload)).then(() => {
 				active.dispatchPending = false;
@@ -2779,6 +2815,7 @@ export class NativeToolRuntime {
 			if (settled.type === 'interruption') {
 				const status = this.#actionStatus(record, actionId);
 				if (status.state === 'RUNNING' || status.state === 'PREPARING') {
+					if (this.#feedback) active.handedBack = true;
 					blockingRun?.retainAction(actionLeaseTimeoutMs(requestedActionTimeoutMs(tool)));
 					// Needed ore in reach of a blocking walk (dynamic-main.mjs): the call ends with the ore line, the walk runs on.
 					if (blockingRun.interruptedBy === 'fork' && blockingRun.forkStop?.reasonCode === ORE_LEAD_STOP_CODE) {
@@ -2996,6 +3033,7 @@ export class NativeToolRuntime {
 		const endedAt = observationPosition(observation);
 		if (!historical && endedAt !== null && active.actionType !== 'chat') this.#bodyEnds.set(record.agentId, { goalRevision: record.goalRevision, position: endedAt,
 			at: this.#clock.at(observation) ?? this.#clock.now() });
+		this.#orders.recovery?.receipt(record, payload, stoppedBy(result));
 		this.#retainReceipt(record, active, { ...result, source: 'server_action_result' });
 		// The receipt's cell is in the world and dimension the action was dispatched in, even if the body has moved since.
 		const latest = this.#observations.get(record.agentId)?.observation;
@@ -3064,9 +3102,11 @@ export class NativeToolRuntime {
 			.catch(error => this.#trace('native_receipt_persistence_failed', { agentId, actionId: active.actionId, reasonCode: error?.code ?? 'MEMORY_WRITE_FAILED' }));
 	}
 
-	async dispose(agentId, reason = 'disposed', next = null) {
+	async dispose(agentId, reason = 'disposed', next = null, previous = null) {
 		const pending = this.#pendingRespawns.get(agentId);
 		if (pending) this.#expireRespawn(agentId, pending);
+		this.#feedback?.dispose(agentId);
+		this.#orders.recovery?.dispose(agentId, reason, next, previous);
 		// A latch that never rejects, so disposeAll can wait for this run without handling its failure for the caller.
 		let settle;
 		const settled = new Promise((resolve) => { settle = resolve; });
@@ -3196,6 +3236,7 @@ export class NativeToolRuntime {
 		// A dispose started earlier without a waiter (a lease expiry) has already cleared the maps above but may still be
 		// writing spatial memory; shutdown must not report done while it writes.
 		await Promise.allSettled([...this.#disposals]);
+		if (this.#orders.recovery) await this.#orders.recovery.flush();
 		if (FORGET_REASONS.test(String(reason))) this.#recovery.clear();
 	}
 

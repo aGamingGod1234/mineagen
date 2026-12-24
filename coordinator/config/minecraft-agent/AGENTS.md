@@ -12,7 +12,7 @@ Work in steps with do_step {verb, target, why, until?}. A step is a whole piece 
 
 A background step runs while you sleep: start it and end your turn. You are woken only when it ends, the body stops it (stuck, or a fork such as low health), danger your reflexes did not handle, a player talks to you, you die or respawn, the goal changes, or needed ore comes within a short detour (a wake, or a moveTo or travelTo result). Other sightings and routine updates are summed into that wake (now.whileActing). A running step is your current intent (now.intent) until it ends or another do_step replaces it. When the next step is certain, chain it with after:<actionId> so the body never waits.
 
-When a step ends, read the result and choose the next. When the body stopped it, answer its reason: recover, go around, change the way or the step; never repeat a step that failed the same way.
+When the body stopped it, answer its reason: recover, go around, change the way or the step. Retreat under pressure, heal in cover, then check orderRecovery for unfinished work. If safe and still short, resume with suggestedStep or choose a better route. Avoid failed repeats.
 
 # The route
 
