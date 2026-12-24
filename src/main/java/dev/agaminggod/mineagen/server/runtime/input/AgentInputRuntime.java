@@ -9,14 +9,60 @@ import java.util.Optional;
 import java.util.WeakHashMap;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ShieldItem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public final class AgentInputRuntime {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AgentInputRuntime.class);
 	private static final Map<MinecraftServer, LeasedServerInputController> CONTROLLERS = WorldMemory.perWorld(new WeakHashMap<>());
+	private static final Map<ServerPlayer, ShieldHold> SHIELDS = WorldMemory.perBody();
 
 	private AgentInputRuntime() {
+	}
+
+	/** The explicit shield command owns one continuous vanilla use, including while a reflex aims it. */
+	public static final class ShieldHold {
+		private final ItemStack stack;
+		private final InteractionHand hand;
+		private final int started;
+
+		private ShieldHold(ServerPlayer player, InteractionHand hand, ItemStack stack) {
+			this.hand = hand;
+			this.stack = stack;
+			started = player.tickCount - player.getTicksUsingItem();
+		}
+
+		public boolean active(ServerPlayer player) {
+			return SHIELDS.get(player) == this && player.isAlive() && player.isUsingItem()
+					&& player.getUsedItemHand() == hand && player.getUseItem() == stack
+					&& player.getItemInHand(hand) == stack && stack.getItem() instanceof ShieldItem
+					&& player.tickCount - player.getTicksUsingItem() == started;
+		}
+
+		public void release(ServerPlayer player) {
+			boolean held = active(player);
+			SHIELDS.remove(player, this);
+			if (held) player.stopUsingItem();
+		}
+	}
+
+	public static ShieldHold holdShield(ServerPlayer player, InteractionHand hand, ItemStack stack) {
+		ShieldHold hold = new ShieldHold(player, hand, stack);
+		SHIELDS.put(player, hold);
+		return hold;
+	}
+
+	static boolean shieldHeld(ServerPlayer player) {
+		ShieldHold hold = SHIELDS.get(player);
+		return hold != null && hold.active(player);
+	}
+
+	static void revokeShield(ServerPlayer player) {
+		ShieldHold hold = SHIELDS.get(player);
+		if (hold != null) hold.release(player);
 	}
 
 	public static synchronized LeasedServerInputController controller(MinecraftServer server) {

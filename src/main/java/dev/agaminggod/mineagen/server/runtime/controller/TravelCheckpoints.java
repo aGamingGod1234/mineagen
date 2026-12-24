@@ -1,6 +1,8 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
+import dev.agaminggod.mineagen.client.navigation.PathNode;
+import dev.agaminggod.mineagen.client.navigation.TraversalType;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import java.util.function.Predicate;
 
@@ -24,8 +26,8 @@ final class TravelCheckpoints {
 	static final ThreadLocal<int[]> LAST_PICK = ThreadLocal.withInitial(() -> new int[4]);
 
 	/** A chosen standing spot (feet cell) and how far it leaves the body from the target, horizontally. */
-	record Checkpoint(GridPosition feet, double left, boolean finalApproach, double backtrack) {
-		Checkpoint(GridPosition feet, double left, boolean finalApproach) { this(feet, left, finalApproach, 0); }
+	record Checkpoint(GridPosition feet, double left, boolean finalApproach, double backtrack, boolean stairsOnly) {
+		Checkpoint(GridPosition feet, double left, boolean finalApproach) { this(feet, left, finalApproach, 0, false); }
 	}
 
 	/** The best seen spot toward {@code target} (y NaN: any height), or null; {@code refused}: spots a leg failed to reach. */
@@ -112,7 +114,27 @@ final class TravelCheckpoints {
 
 	static WalkingSearch beginWalkingPick(WalkabilityView world, double x, double y, double z, double targetX, double targetY,
 			double targetZ, double reach, Predicate<GridPosition> refused, java.util.List<GridPosition> sighted) {
+		return beginWalkingPick(world, x, y, z, targetX, targetY, targetZ, reach, refused, sighted, 0);
+	}
+
+	/** For a vertical approach, search for a walkable landing before spending a block underfoot. */
+	static WalkingSearch beginWalkingPick(WalkabilityView world, double x, double y, double z, double targetX, double targetY,
+			double targetZ, double reach, Predicate<GridPosition> blocked, java.util.List<GridPosition> sighted, double ascentTolerance) {
 		var candidates = new java.util.ArrayList<Checkpoint>();
+		// A final approach normally allows zero gain. The floor below a vertical goal is never a landing.
+		int floor = ServerTravelController.standingCellY(y);
+		Predicate<GridPosition> refused = ascentTolerance > 0 ? cell -> cell.y() <= floor || blocked.test(cell) : blocked;
+		if (ascentTolerance > 0) {
+			// The usual bearing samples skip the last few blocks, including a stair that ends beside the target.
+			int radius = Math.min(SCAN_UP, (int) Math.ceil(ascentTolerance));
+			for (int dx = -radius; dx <= radius; dx++) for (int dz = -radius; dz <= radius; dz++) {
+				int cx = (int) Math.floor(targetX) + dx, cz = (int) Math.floor(targetZ) + dz;
+				if (Math.hypot(cx + 0.5D - targetX, cz + 0.5D - targetZ) > ascentTolerance) continue;
+				GridPosition at = standing(world, cx, (int) Math.floor(targetY), cz, refused);
+				if (at != null && Math.abs(at.y() - targetY) <= ServerTravelController.heightTolerance(false, ascentTolerance))
+					candidates.add(new Checkpoint(at, left(at, targetX, targetY, targetZ), true));
+			}
+		}
 		for (int i = 0; i < 8; i++) {
 			Checkpoint next = pick(world, x, y, z, targetX, targetY, targetZ, reach,
 					cell -> refused.test(cell) || candidates.stream().anyMatch(p -> Math.abs(p.feet().x() - cell.x()) <= 4
@@ -170,8 +192,19 @@ final class TravelCheckpoints {
 			if (!finalApproach && before - after < MIN_GAIN || refused.test(end)) return null;
 			double backtrack = route.nodes().stream().mapToDouble(n -> left(n.position().x() + 0.5D, n.position().y(),
 					n.position().z() + 0.5D, targetX, targetY, targetZ, Y_BAND) - before).max().orElse(0);
-			return new Checkpoint(end, after, finalApproach, Math.max(0, backtrack));
+			return new Checkpoint(end, after, finalApproach, Math.max(0, backtrack), stairsOnly(route.nodes()));
 		}
+	}
+
+	/** Consecutive one-block jumps can be taken crouched. A gap or a drop cannot. */
+	static boolean stairsOnly(java.util.List<PathNode> nodes) {
+		int steps = 0;
+		for (PathNode node : nodes) {
+			if (node.traversal() == TraversalType.START) continue;
+			if (node.traversal() != TraversalType.JUMP_UP) return false;
+			steps++;
+		}
+		return steps >= 2;
 	}
 
 	/** A short sideways route around a blocked bearing, over acquired ground only, before returning NO_ROUTE. */

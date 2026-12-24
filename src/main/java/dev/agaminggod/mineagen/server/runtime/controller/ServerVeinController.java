@@ -6,6 +6,7 @@ import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import dev.agaminggod.mineagen.server.runtime.InventoryRoom;
 import dev.agaminggod.mineagen.server.runtime.TargetSightline;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
+import dev.agaminggod.mineagen.server.runtime.input.AgentInputStates;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -44,6 +45,8 @@ public final class ServerVeinController implements ServerController {
 	static final double HOSTILE_RANGE = ThreatPerception.VEIN_MOB_RANGE;
 	static final long BLOCK_TIMEOUT_MS = 15_000L;
 	static final int ENTER_TICKS = 40;
+	/** One eased half-turn plus two ticks for the view to settle. No walking or digging during the check. */
+	static final int LOOK_TICKS = 8;
 	/** Stances a vein may step to for blocks under the body; each needs a new block broken since the last. */
 	static final int STEP_OFFS = 3;
 	/** Ticks the head rests on the last opened face: an unseen cell is re-tested only once a second ({@link SeenTerrain}). */
@@ -67,7 +70,7 @@ public final class ServerVeinController implements ServerController {
 	private String blockName;
 	private BlockPos base, stance;
 	private boolean column;
-	private int enterTicks;
+	private int enterTicks, lookTicks;
 	private float lastHealth = Float.NaN;
 	private final java.util.Map<java.util.UUID, double[]> hostileDistances = new java.util.HashMap<>();
 	private ServerNavigationController approach;
@@ -149,9 +152,32 @@ public final class ServerVeinController implements ServerController {
 	}
 
 
+	/** A retreat can leave the named block behind the player after its sight memory expires. */
+	static AgentInputState turnToTarget(Vec3 eye, BlockPos target, double range, float yaw, float pitch, int slot, int ticks) {
+		if (ticks >= LOOK_TICKS || !VeinPlan.reachable(eye, target, range)) return null;
+		Vec3 delta = Vec3.atCenterOf(target).subtract(eye);
+		float heading = delta.horizontalDistanceSqr() < 1.0E-8D ? yaw : (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
+		float vertical = (float) -Math.toDegrees(Math.atan2(delta.y, delta.horizontalDistance()));
+		return AgentInputState.idle(AgentInputStates.turnYaw(yaw, heading), AgentInputStates.turnPitch(pitch, vertical), slot);
+	}
+
 	private TickResult plan(ServerPlayer player, long now) {
 		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
-		BlockState state = seen.known(target.getX(), target.getY(), target.getZ());
+		// A coordinate is permission to look, never proof of ore. After turning require fresh sight, even
+		// when the view on the previous tick was cached. All ordinary break and danger checks still apply.
+		int x = target.getX(), y = target.getY(), z = target.getZ();
+		BlockState state = lookTicks == 0 || seen.eyeSeesNow(x, y, z) ? seen.known(x, y, z) : null;
+		if (state == null) {
+			AgentInputState look = turnToTarget(player.getEyePosition(), target, player.blockInteractionRange(),
+					player.getYRot(), player.getXRot(), player.getInventory().getSelectedSlot(), lookTicks);
+			if (look != null) {
+				lookTicks++;
+				float pitch = EndermanGaze.clearStepPitch(player, look.yaw(), look.pitch());
+				input.apply(player, AgentInputState.idle(look.yaw(), pitch, look.selectedSlot()));
+				return TickResult.running(progress());
+			}
+		}
+		input.release();
 		family = VeinPlan.family(state == null ? null : blockId(state));
 		kind = VeinPlan.kind(family);
 		if (kind == null) return fail(player, "INVALID_VEIN_TARGET", (state == null

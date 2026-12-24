@@ -37,6 +37,9 @@ public final class ServerItemPickupController implements ServerController {
 	private ServerNavigationController navigation;
 	private Vec3 navigationTarget;
 	private final boolean keepLevel;
+	private RodPickupStep step;
+	/** pickup.rodStep: off never leaves the deck level for a landed rod. */
+	static boolean ROD_STEP = dev.agaminggod.mineagen.server.Switches.get("pickup.rodStep");
 	private boolean crouched;
 	private final double startingY;
 	/** pick_up_item's own walks keep the knockback margin and share these holds; null on a fight's or barter's pickup. */
@@ -111,7 +114,6 @@ public final class ServerItemPickupController implements ServerController {
 		if (!remainsInDimension(startingDimension, item.level().dimension())) {
 			return fail(player, "ITEM_UNAVAILABLE", "The dropped item left its starting dimension");
 		}
-		BrinkGuard.keepLevel(player, this, keepLevel, false);
 		long elapsedMs = elapsedTime.advance(nowEpochMs);
 		int currentCount = countMatching(player, identity);
 		boolean alive = item.isAlive() && !item.isRemoved() && !item.getItem().isEmpty();
@@ -149,11 +151,28 @@ public final class ServerItemPickupController implements ServerController {
 	private TickResult approach(ServerPlayer player, long nowEpochMs, long elapsedMs) {
 		Vec3 seenTarget = dev.agaminggod.mineagen.server.perception.ObservedDrops.position(player, item);
 		if (seenTarget == null) return fail(player, "ITEM_UNAVAILABLE", "Item is out of view and has no recent witnessed drop position");
-		// Approach the column on this deck while a witnessed rod falls; its real collision still owns collection.
-		Vec3 currentTarget = keepLevel ? new Vec3(seenTarget.x, startingY, seenTarget.z) : seenTarget;
-		AABB knownBounds = new AABB(currentTarget.x - 0.125D, currentTarget.y, currentTarget.z - 0.125D,
-				currentTarget.x + 0.125D, currentTarget.y + 0.25D, currentTarget.z + 0.125D);
-		AABB pickupRegion = pickupStandingRegion(player.getBoundingBox(), player.position(), knownBounds);
+		// Only an explicit order has its own knockback holds. Fight and barter walks keep their original stance.
+		MinecraftNavigationWorld terrain = null;
+		if (ROD_STEP && keepLevel && knockbackHolds != null && (step != null || seenTarget.y < startingY - 0.75D && item.onGround())) {
+			terrain = new MinecraftNavigationWorld(player.level(), player);
+			if (step == null) {
+				if (crouched || !player.onGround() || !RodPickupStep.inRange(player.position(), seenTarget)
+						|| Math.abs(player.getY() - startingY) > 1.0E-4D) {
+					return fail(player, "NO_SEEN_ROUTE", "Only a short, one-block step down to a landed rod is allowed");
+				}
+				stopNavigation(player);
+				step = new RodPickupStep(player.position(), seenTarget, terrain, pickupRegion(player, seenTarget));
+			}
+			if (!step.stillSafe(player, item, terrain)) {
+				return fail(player, "NO_SEEN_ROUTE", "The rod must stay visible and still, with safe footing and no nearby threat");
+			}
+		}
+		// While a witnessed rod falls, approach its column on this deck. Vanilla collision owns collection.
+		boolean onDeck = keepLevel && (step == null || step.approaching());
+		BrinkGuard.keepLevel(player, this, onDeck, false);
+		Vec3 currentTarget = step != null ? step.target()
+				: keepLevel ? new Vec3(seenTarget.x, startingY, seenTarget.z) : seenTarget;
+		AABB pickupRegion = step != null ? step.pickupRegion() : pickupRegion(player, currentTarget);
 		if (player.getBoundingBox().inflate(1.0D, 0.5D, 1.0D).intersects(item.getBoundingBox())) {
 			return atDrop(player);
 		}
@@ -168,13 +187,21 @@ public final class ServerItemPickupController implements ServerController {
 					// to the call's timeout.
 					() -> {
 						ServerNavigationController move = walk(currentTarget, pickupRegion, nowEpochMs, remainingNavigationTimeout(timeoutMs, elapsedMs), replansSpent, crouched,
-								keepLevel, startingY, knockbackHolds);
-						return refuseLavaGapJumps ? move.refusesLavaGapJumps() : move;
+								onDeck, startingY, knockbackHolds);
+						return refuseLavaGapJumps || step != null ? move.refusesLavaGapJumps() : move;
 					}
 			);
 			navigationTarget = currentTarget;
 		}
 		TickResult result = navigation.tick(player, nowEpochMs);
+		if (step != null && result.state() == State.RUNNING && !step.permits(player, terrain, navigation.plannedRoute())) {
+			return fail(player, "NO_SEEN_ROUTE", "The rod route needs more than a seen, safe step down");
+		}
+		if (step != null && step.approaching() && result.state() == State.SUCCEEDED) {
+			stopNavigation(player);
+			step.reachedLookout();
+			return TickResult.running(0.0D);
+		}
 		if (!routeKnown && !navigation.plannedRoute().isEmpty()) {
 			routeKnown = true;
 			double routeBlocks = PickupBudget.routeBlocks(player.getX(), player.getY(), player.getZ(), navigation.plannedRoute());
@@ -267,6 +294,12 @@ public final class ServerItemPickupController implements ServerController {
 	static boolean awaitingDropLanding(TickResult result, boolean onGround, boolean noGravity, boolean inFluid) {
 		return result.state() == State.FAILED && result.reasonCode().equals("NO_STANDABLE_PATH")
 				&& !onGround && !noGravity && !inFluid;
+	}
+
+	private static AABB pickupRegion(ServerPlayer player, Vec3 currentTarget) {
+		AABB knownBounds = new AABB(currentTarget.x - 0.125D, currentTarget.y, currentTarget.z - 0.125D,
+				currentTarget.x + 0.125D, currentTarget.y + 0.25D, currentTarget.z + 0.125D);
+		return pickupStandingRegion(player.getBoundingBox(), player.position(), knownBounds);
 	}
 
 	static AABB pickupStandingRegion(AABB playerBounds, Vec3 playerPosition, AABB itemBounds) {

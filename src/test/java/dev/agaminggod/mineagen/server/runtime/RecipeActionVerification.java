@@ -73,8 +73,14 @@ public final class RecipeActionVerification {
 				"a stack that exactly fills the cell is one pickup and one placing click");
 		assertEquals(4, AdvancedInteractionService.craftIngredientClicks(List.of(10, 6), 1, 16),
 				"two stacks that together fill the cell are whole-stack clicks");
-		assertEquals(10, AdvancedInteractionService.craftIngredientClicks(List.of(10, 10), 1, 16),
-				"a stack longer than the remaining need is counted out one item per click and the rest put back");
+		assertEquals(7, AdvancedInteractionService.craftIngredientClicks(List.of(10, 10), 1, 16),
+				"take ten, then five, then one from a split of the remaining five and return two");
+		assertEquals(8, AdvancedInteractionService.craftIngredientClicks(List.of(17), 1, 16),
+				"take nine, four, two and one, leaving the last log in its slot");
+		assertEquals(2, AdvancedInteractionService.craftIngredientClicks(List.of(31), 1, 16),
+				"a rounded-up half can exactly fill a cell");
+		assertEquals(4, AdvancedInteractionService.craftIngredientClicks(List.of(3), 3, 1),
+				"all three cells together consume the stack so a single pickup is enough");
 		assertEquals(18, AdvancedInteractionService.craftIngredientClicks(List.of(64), 1, 16),
 				"a 64 stack for sixteen is a pickup, sixteen single placings and the put-back");
 		assertEquals(4, AdvancedInteractionService.craftIngredientClicks(List.of(64, 64), 2, 64),
@@ -103,7 +109,7 @@ public final class RecipeActionVerification {
 		assertEquals("RECIPE_PLACEMENT_REJECTED", AdvancedInteractionService.craftPlacementFailureReason(
 				net.minecraft.world.inventory.RecipeBookMenu.PostPlaceAction.NOTHING),
 				"successful placement has no missing-input diagnostic");
-		return 22;
+		return 25;
 	}
 
 	private static void expectFailure(String expectedCode, Runnable action, String label) {
