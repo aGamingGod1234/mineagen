@@ -88,6 +88,9 @@ export class TaskRequests {
 
 	async #submit(work, tool, asked, requesterId) {
 		const requestId = randomUUID();
+		// Minecraft starts the goal before it answers, and by then the turn has let go of its messages.
+		const { inbox, token } = work.request.nativeConversationDelivery ?? {};
+		const settle = (result) => this.#settle(work, requesterId, result, () => inbox?.acted(token));
 		const outcome = new Promise((resolve) => {
 			const timer = setTimeout(() => this.#fail(requestId, 'TASK_REQUEST_TIMEOUT',
 				'Minecraft did not answer in time. The task status is unknown. Do not resubmit: takeTask for the same message only reads a late answer. End this turn and check the current goal on your next turn.',
@@ -105,13 +108,13 @@ export class TaskRequests {
 			throw error;
 		}
 		const result = await outcome;
-		if (result.status !== 'timed_out') return this.#settle(work, requesterId, result);
+		if (result.status !== 'timed_out') return settle(result);
 		this.#traceResult(work, result);
 		const timeout = { state: 'PENDING', reasonCode: result.reasonCode, requesterId, message: result.message };
 		work.timedOutTaskRequests ??= new Map();
 		work.timedOutTaskRequests.set(asked.sequence, timeout);
 		this.#late.set(requestId, { agentId: work.agentId,
-			settle: (late) => work.timedOutTaskRequests.set(asked.sequence, this.#settle(work, requesterId, late)) });
+			settle: (late) => work.timedOutTaskRequests.set(asked.sequence, settle(late)) });
 		if (this.#late.size > MAX_LATE) this.#late.delete(this.#late.keys().next().value);
 		return timeout;
 	}
@@ -120,7 +123,7 @@ export class TaskRequests {
 		this.#trace('native_task_request', { agentId: work.agentId, goalRevision: work.goalRevision, status: result.status, reasonCode: result.reasonCode });
 	}
 
-	#settle(work, requesterId, result) {
+	#settle(work, requesterId, result, read) {
 		this.#traceResult(work, result);
 		if (result.status === 'rejected') {
 			return { state: 'REJECTED', reasonCode: result.reasonCode, executed: false,
@@ -132,8 +135,7 @@ export class TaskRequests {
 			: { state: 'SUCCEEDED', reasonCode: result.reasonCode, goalRevision: result.goalRevision, requesterId,
 				message: 'Minecraft accepted this as your task. End this turn now: your task turn starts immediately with every tool.' };
 		// Minecraft has the task, so nobody has to say it again.
-		const delivery = work.request.nativeConversationDelivery;
-		delivery?.inbox.acted(delivery.token);
+		read();
 		return work.taskAdopted;
 	}
 

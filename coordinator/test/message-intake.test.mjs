@@ -114,6 +114,8 @@ for (const answer of ['accepted', null]) test(`the game closes after the bot ask
 	await say(1);
 	const asked = () => bridge.sent.find(({ type }) => type === 'task_request');
 	await until(asked, 'the task');
+	// The order the game sends them in: the goal starts before the answer.
+	if (answer) await bridge.deliver('goal_control', { operation: 'start', goalRevision: 1, updatedAtEpochMs: 100, goal: 'Build a fence.' });
 	if (answer) bridge.emit('task_request_result', { agentId: 'agent-a', payload: { requestId: asked().payload.requestId, status: answer, reasonCode: 'TASK_STARTED', message: 'Started.', goalRevision: 1 } });
 	await pause(50);
 	assert.equal(calls[0].accepted, false, 'the turn still runs');
