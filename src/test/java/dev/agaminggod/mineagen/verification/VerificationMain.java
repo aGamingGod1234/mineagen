@@ -285,6 +285,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.SafeStepSearchVerification.class, dev.agaminggod.mineagen.server.runtime.controller.SafeStepSearchVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.CorneredStandVerification.class, dev.agaminggod.mineagen.server.runtime.controller.CorneredStandVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.DigOrderVerification.class, dev.agaminggod.mineagen.server.runtime.controller.DigOrderVerification::verify);
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.EdgeWalkVerification.class, dev.agaminggod.mineagen.server.runtime.controller.EdgeWalkVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.LavaStepVerification.verify();
 		passedAssertions += runSuite(VeinPickupLavaGapVerification.class, VeinPickupLavaGapVerification::verify);
 		passedAssertions += runSuite(GoalControlVerification.class, GoalControlVerification::verify);

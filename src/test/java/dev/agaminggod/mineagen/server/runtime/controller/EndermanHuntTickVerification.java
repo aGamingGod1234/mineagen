@@ -379,6 +379,8 @@ public final class EndermanHuntTickVerification {
 		List<Entity> entities;
 		/** Blocks other than the forest floor. */
 		Map<BlockPos, BlockState> blocks;
+		/** What the world is made of where nothing is set, or null for the forest floor. */
+		java.util.function.Function<BlockPos, BlockState> terrain;
 		long time = 1_000L;
 
 		private ForestLevel() {
@@ -410,7 +412,7 @@ public final class EndermanHuntTickVerification {
 		}
 		@Override public BlockState getBlockState(BlockPos position) {
 			BlockState set = blocks.get(position);
-			return set != null ? set : position.getY() < 64 ? Blocks.WARPED_NYLIUM.defaultBlockState() : Blocks.AIR.defaultBlockState();
+			return set != null ? set : terrain != null ? terrain.apply(position) : position.getY() < 64 ? Blocks.WARPED_NYLIUM.defaultBlockState() : Blocks.AIR.defaultBlockState();
 		}
 	}
 
