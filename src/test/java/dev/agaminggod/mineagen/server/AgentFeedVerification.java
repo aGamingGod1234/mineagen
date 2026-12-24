@@ -219,7 +219,8 @@ public final class AgentFeedVerification {
 		FeedPlayer operator, other;
 		private FeedPlayers() { super(null, null, null); }
 		@Override public java.util.List<net.minecraft.server.level.ServerPlayer> getPlayers() { return java.util.List.of(operator, other); }
-		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message, boolean overlay) {
+		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message,
+				java.util.function.Function<net.minecraft.server.level.ServerPlayer, net.minecraft.network.chat.Component> perPlayer, boolean overlay) {
 			lines.add(message.getString());
 		}
 	}

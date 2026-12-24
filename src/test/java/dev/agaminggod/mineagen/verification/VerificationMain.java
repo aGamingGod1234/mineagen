@@ -320,6 +320,7 @@ public final class VerificationMain {
 		passedAssertions += AgentActivityPresentationVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.FailureChatThrottleVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.AgentFeedVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.AgentChatSplitVerification.verify();
 		passedAssertions += runSuite(AgentDeathCaptureVerification.class, AgentDeathCaptureVerification::verify);
 		passedAssertions += runSuite(AgentControlSyncVerification.class, AgentControlSyncVerification::verify);
 		passedAssertions += VoiceConsentCommandVerification.verify();

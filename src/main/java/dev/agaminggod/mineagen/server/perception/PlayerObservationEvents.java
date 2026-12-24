@@ -55,8 +55,13 @@ public final class PlayerObservationEvents {
 		}
 	}
 
+	/** True for the agent activity line this thread is broadcasting right now. */
+	public static boolean isActivityLine(Component message) {
+		return message != null && message == ACTIVITY_LINE.get();
+	}
+
 	public static void capture(ServerPlayer player, Packet<?> packet) {
-		capture(player, packet, packet instanceof ClientboundSystemChatPacket message && message.content() == ACTIVITY_LINE.get());
+		capture(player, packet, packet instanceof ClientboundSystemChatPacket message && isActivityLine(message.content()));
 	}
 
 	private static void capture(ServerPlayer player, Packet<?> packet, boolean activityLine) {
