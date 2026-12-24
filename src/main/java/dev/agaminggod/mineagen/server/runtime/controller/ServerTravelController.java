@@ -189,6 +189,7 @@ public final class ServerTravelController implements ServerController {
 	private boolean centred, stepSneak;
 	private int stepSpan = 1;
 	private int tunnelWatch, tunnelReach;
+	private final TunnelPace pace = new TunnelPace();
 	private BlockPos handPassageBase;
 	// A basalt block takes 125 ticks by hand; slower conditions (mining in midair) are refused.
 	private static final int HAND_PASSAGE_TICKS = 130;
@@ -1851,11 +1852,30 @@ public final class ServerTravelController implements ServerController {
 			stepSneak = move.kind() == TravelBuilder.Kind.CROSS
 					|| move.count() == 0 && Math.abs(lateral) > STEP_LINE && (edgeBeside(world, moveFeet) || edgeBeside(world, goal))
 					|| !world.isStandable(past) && !wallRunout || world.exposureCost(past) > 0;
+			pace.walksTo(TunnelPace.enabled() && tunnelGoesOn(player, world, goal, direction) ? new BlockPos(past.x(), past.y() + 1, past.z()) : null);
+		}
+		BlockPos ahead = pace.mineAhead(player);
+		if (ahead != null) {
+			float[] look = TravelBuilder.lookAt(player.getEyePosition(), TravelBuilder.miningAim(player.getEyePosition(), ahead));
+			apply(player, new AgentInputStates.MotorTarget(look[0], look[1], true, false, stepSpan >= 4 && dx * dx + dz * dz > 4.0D && !stepSneak
+					&& player.getFoodData().getFoodLevel() > SPRINT_FOOD, (float) Math.toDegrees(Math.atan2(-dx, dz))), stepSneak, TunnelPace.aimedAt(player, ahead), false, nowEpochMs);
+			return null;
 		}
 		float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
 		boolean jump = goal.y() > moveFeet.y() && player.onGround() && dx * dx + dz * dz < 1.44D && feet(player).y() < goal.y();
 		apply(player, new AgentInputStates.MotorTarget(yaw, 30.0F, true, jump, stepSpan >= 4 && dx * dx + dz * dz > 4.0D && !stepSneak && player.getFoodData().getFoodLevel() > SPRINT_FOOD), stepSneak, false, false, nowEpochMs);
 		return null;
+	}
+
+	/** Whether this level run is still a tunnel past {@code goal}, by the same questions {@link #moveDone} asks on arrival there. */
+	private boolean tunnelGoesOn(ServerPlayer player, MinecraftNavigationWorld world, GridPosition goal, Direction direction) {
+		if (move.kind() != TravelBuilder.Kind.STEP || move.count() != 0 || routeLeg || retreatCode != null || direction != buildDirection
+				|| buildRun + marchedCells(moveFeet, goal) >= BUILD_RUN) return false;
+		Vec3 there = new Vec3(goal.x() + 0.5D, player.getY(), goal.z() + 0.5D);
+		if (left(there.add(direction.getStepX(), 0.0D, direction.getStepZ())) >= left(there)) return false;
+		TravelBuilder.Plan next = TravelBuilder.decide(world, states(world), goal, direction, TravelBuilder.blockSlot(player) >= 0,
+				Double.isFinite(targetY) ? (int) Math.floor(targetY) - goal.y() : 0);
+		return next.possible() && next.kind() == TravelBuilder.Kind.TUNNEL && tunnelRefusal(player, world, goal, direction) == null;
 	}
 
 	/** A batched step spends its actual cells; a stationary mining or fire-clearing move spends none. */
@@ -2114,7 +2134,7 @@ public final class ServerTravelController implements ServerController {
 		}
 		if (target == null) {
 			// The watch window follows the last mining input in the batch; no freshly mined cell is entered while it runs.
-			if (tunnelWatch++ < TUNNEL_WATCH_TICKS) {
+			if (!(TunnelPace.enabled() && TunnelPace.closedIn(player, body.relative(direction.getOpposite()), direction, tunnelReach)) && tunnelWatch++ < TUNNEL_WATCH_TICKS) {
 				BlockPos end = body.relative(direction, Math.max(0, tunnelReach - 1));
 				float[] into = TravelBuilder.lookAt(player.getEyePosition(), Vec3.atCenterOf(end).add(direction.getStepX() * 0.5D, 0, direction.getStepZ() * 0.5D));
 				apply(player, new AgentInputStates.MotorTarget(into[0], into[1], false, false, false), true, false, false, nowEpochMs);

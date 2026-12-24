@@ -264,6 +264,8 @@ const READS = [
 	['dig.roundOre', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/DigRoundOre.java', 'Switches.get("dig.roundOre")'],
 	['body.carryOnTool', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("body.carryOnTool")'],
 	['body.carryOnMob', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("body.carryOnMob")'],
+	['body.fasterHands', 'src/main/java/dev/agaminggod/mineagen/server/runtime/input/HeldDigKey.java', 'Switches.get("body.fasterHands")'],
+	['travel.tunnelPace', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TunnelPace.java', 'Switches.get("travel.tunnelPace")'],
 ];
 
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {
@@ -340,6 +342,10 @@ test('every reader reads its switch through the registry, and no switch variable
 		'body.carryOnTool': { env: 'MINEAGEN_CARRY_ON_TOOL', property: 'mineagen.body.carryOnTool', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'body.carryOnMob': { env: 'MINEAGEN_CARRY_ON_MOB', property: 'mineagen.body.carryOnMob', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'body.fasterHands': { env: 'MINEAGEN_BODY_FASTER_HANDS', property: 'mineagen.body.fasterHands', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'travel.tunnelPace': { env: 'MINEAGEN_TRAVEL_TUNNEL_PACE', property: 'mineagen.travel.tunnelPace', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'reflex.defaultRearm': { env: 'MINEAGEN_REFLEX_DEFAULT_REARM', property: 'mineagen.reflex.defaultRearm', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
@@ -559,9 +565,12 @@ public class SwitchesParity {
 				"true".equalsIgnoreCase(p.get("mineagen.dig.roundOre")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_ROUND_ORE")).trim()),
 				// body.carryOnTool and body.carryOnMob are new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.body.carryOnTool")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_CARRY_ON_TOOL")).trim()),
-				"true".equalsIgnoreCase(p.get("mineagen.body.carryOnMob")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_CARRY_ON_MOB")).trim()) };
+				"true".equalsIgnoreCase(p.get("mineagen.body.carryOnMob")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_CARRY_ON_MOB")).trim()),
+				// body.fasterHands and travel.tunnelPace are new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.body.fasterHands")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_BODY_FASTER_HANDS")).trim()),
+				"true".equalsIgnoreCase(p.get("mineagen.travel.tunnelPace")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_TUNNEL_PACE")).trim()) };
 		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob", "body.fasterHands", "travel.tunnelPace" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

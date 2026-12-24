@@ -5,6 +5,7 @@ import carpet.patches.EntityPlayerMPFake;
 import dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard;
 import dev.agaminggod.mineagen.server.runtime.input.CarpetActionArbitration;
 import dev.agaminggod.mineagen.server.runtime.input.CarpetInputStateSink;
+import dev.agaminggod.mineagen.server.runtime.input.HeldDigKey;
 import dev.agaminggod.mineagen.server.runtime.input.ModelPlayerInputBridge;
 import dev.agaminggod.mineagen.server.runtime.input.VanillaMoveInput;
 import dev.agaminggod.mineagen.server.runtime.input.VanillaSprint;
@@ -13,6 +14,7 @@ import net.minecraft.server.level.ServerPlayer;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -43,6 +45,16 @@ abstract class EntityPlayerActionPackMixin {
 	@Shadow
 	private boolean sneaking;
 
+	@Shadow
+	@Final
+	private java.util.Map<EntityPlayerActionPack.ActionType, EntityPlayerActionPack.Action> actions;
+
+	@Shadow
+	private int blockHitDelay;
+
+	@Unique
+	private final HeldDigKey mineagen$heldDigKey = new HeldDigKey();
+
 	@Inject(method = "onUpdate", at = @At("TAIL"))
 	private void mineagen$applyAuthoredVehicleInputs(CallbackInfo callback) {
 		// Replaces Carpet's sneak-only 0.3 with the client's item-use, crouch/crawl and Swift Sneak scaling.
@@ -63,6 +75,8 @@ abstract class EntityPlayerActionPackMixin {
 			if (player.isSprinting() != keep) player.setSprinting(keep);
 		}
 		ModelPlayerInputBridge.tickPlayer(player);
+		if (player instanceof EntityPlayerMPFake)
+			blockHitDelay = mineagen$heldDigKey.tick(player, blockHitDelay, actions.containsKey(EntityPlayerActionPack.ActionType.ATTACK));
 	}
 
 	@Redirect(
