@@ -11,13 +11,13 @@ const before = { ready: true, observedAtEpochMs: 1000, world: { worldId: 'w', di
 const POOL = [0, 1, 2, 3].flatMap(x => [0, 1, 2].map(z => ({ blockId: 'minecraft:lava', x: 6 + x, y: -41, z: 4 + z, state: { level: '0' }, visible: true, distance: 8 })));
 
 // The production runtime with only the body's replies made up: the first leg of the search brings the pool into view.
-async function order(tool, environment) {
+async function order(tool, environment, far = 0) {
 	const keep = process.env.MINEAGEN_PORTAL_BAG_READY;
 	if (environment === undefined) delete process.env.MINEAGEN_PORTAL_BAG_READY; else process.env.MINEAGEN_PORTAL_BAG_READY = environment;
 	const record = { agentId: 'errand', goalRevision: 1, provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low' };
 	let sequence = 0, seen = false;
 	const sent = [];
-	const sample = () => ({ ...structuredClone(before), observedAtEpochMs: 1000 + sequence, blocks: seen ? structuredClone(POOL) : [] });
+	const sample = () => ({ ...structuredClone(before), observedAtEpochMs: 1000 + sequence, blocks: seen ? POOL.map(b => ({ ...b, x: b.x + far, distance: b.distance + far })) : [] });
 	const runtime = new NativeToolRuntime({
 		requestObservation: async () => ({ eventSequence: ++sequence, observation: sample() }),
 		inspectObservation: async () => ({ survey: {} }),
@@ -53,6 +53,15 @@ test('build nether_portal with no lava in sight digs for lava and then builds, i
 	assert.notEqual(sent[0].actionType, 'build');
 	assert.equal(sent.at(-1).actionType, 'build');
 	assert.equal(sent.at(-1).structure, 'nether_portal');
+});
+
+test('lava seen 100 blocks off is walked to before the build', async () => {
+	const { result, sent } = await order(step(), 'on', 100);
+	assert.equal(result.reasonCode, 'PORTAL_LIT');
+	const types = sent.map(row => row.actionType);
+	assert.equal(types.at(-1), 'build');
+	assert.equal(types.at(-2), 'travel_to');
+	assert.ok(sent.at(-2).x > 100);
 });
 
 test('off, the build order goes to the body as before', async () => {

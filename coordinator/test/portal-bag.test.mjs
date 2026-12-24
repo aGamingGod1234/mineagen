@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bagReadyInstructions, bagReadyStep, canBuildPortal, portalErrand, runErrand } from '../src/portal-bag.mjs';
+import { bagReadyInstructions, bagReadyStep, canBuildPortal, errandOrder, portalErrand, runErrand, skipsIronTrip } from '../src/portal-bag.mjs';
 import { routeLine } from '../src/skill-fits.mjs';
 import { emptyKnown, evaluatePlanCheck } from '../src/plan-checks.mjs';
 
@@ -39,6 +39,13 @@ test('a missing piece is asked for only where it is quick', () => {
 	assert.match(line(sample(without('shield'))), /build nether_portal/);
 	assert.match(line(sample([...READY, item('iron_ingot', 8)])), /obtain iron_chestplate/);
 	assert.match(line(sample([...READY, item('iron_ingot', 7)])), /build nether_portal/);
+	// Raw iron is iron held.
+	assert.match(line(sample([...READY, item('raw_iron', 8)])), /obtain iron_chestplate/);
+	assert.match(line(sample([...without('bucket'), item('raw_iron', 3)])), /obtain bucket count 1 /);
+	// Down a mine a shield without a table takes a third log, and nothing climbs for it.
+	const two = [...without('shield', 'oak_log'), item('oak_log', 2), item('iron_ingot', 1)];
+	assert.match(line(sample(two, { y: 12 })), /build nether_portal/);
+	assert.match(line(sample([...two, item('crafting_table')], { y: 12 })), /obtain shield/);
 	assert.match(line(sample([...READY, item('iron_ingot', 8), item('iron_chestplate', 1, 'chest')])), /build nether_portal/);
 	assert.match(line(sample(without('stone_pickaxe'))), /obtain stone_pickaxe count 1/);
 	// Short of wood down a mine, no craft that would climb for it.
@@ -59,6 +66,23 @@ test('food and logs only on the surface by day, and only from what is there', ()
 	for (const bag of [READY, without('oak_log')]) assert.doesNotMatch(line(sample(bag, { entities: [cow] })), /before going down/);
 });
 
+test('hungry or hurt with next to nothing to eat, food comes first by the ordinary route', () => {
+	const o = sample(READY, { foodLevel: 4 });
+	assert.equal(line(o), line(o, { environment: {} }));
+	assert.match(line(o, { foodHandedBack: true }), /build nether_portal.*no food held/);
+	assert.match(line(sample([...READY, item('cooked_beef', 3)], { foodLevel: 4 })), /build nether_portal.*eat first/);
+	assert.match(line(sample(READY, { foodLevel: 4, y: 12 })), /build nether_portal/);
+});
+
+test('a whole frame that stands unlit is lit, not built again', () => {
+	const known = emptyKnown(), frame = { dimension: 'minecraft:overworld', x: 20, y: 60, z: 5, axis: 'x', obsidian: 10, needed: 10, lit: false };
+	known.frames.push(frame);
+	assert.match(line(sample(), { known }), /light the frame at 20,60,5/);
+	assert.match(line(sample([item('flint_and_steel'), item('stone_pickaxe')]), { known }), /light the frame at 20,60,5/);
+	frame.obsidian = 7;
+	assert.doesNotMatch(line(sample(), { known }), /light the frame/);
+});
+
 test('at a lit portal the rule sets only the food asked for, and it says nothing in the Nether', () => {
 	const lit = emptyKnown();
 	lit.frames.push({ dimension: 'minecraft:overworld', x: 0, y: 60, z: 0, axis: 'x', obsidian: 10, needed: 10, lit: true });
@@ -66,39 +90,63 @@ test('at a lit portal the rule sets only the food asked for, and it says nothing
 	assert.equal(bagReadyStep({}, sample(READY, { dimension: 'minecraft:the_nether' }), ON), null);
 });
 
-test('build nether_portal with no lava at hand looks for lava first, as one order', () => {
-	const errand = portalErrand(build({ timeoutMs: 200000 }), sample(), null, ON);
-	assert.deepEqual(errand, { kind: 'find', arguments: { block: 'minecraft:lava', within: 512, timeoutMs: 540000 }, thenBuild: { structure: 'nether_portal', timeoutMs: 200000 } });
-	const lava = { blockId: 'minecraft:lava', x: 10, y: 60, z: 0 };
-	assert.equal(portalErrand(build(), sample(READY, { blocks: [lava] }), null, ON), null);
-	assert.equal(portalErrand(build(), sample(), { sightings: [{ kind: 'lava', what: 'minecraft:lava', x: 30, y: 40, z: 0 }] }, ON), null);
-	// Too small to cast from, or too far for the build itself: still a search.
-	assert.notEqual(portalErrand(build(), sample(READY, { blocks: [{ ...lava, small: true }] }), null, ON), null);
-	assert.notEqual(portalErrand(build(), sample(), { blocks: [{ ...lava, x: 90 }] }, ON), null);
+const pool = (x, y, z = 0) => [0, 1, 2, 3].map(i => ({ blockId: 'minecraft:lava', x: x + i, y, z, state: { level: '0' }, visible: true }));
+
+test('build nether_portal with no pool in view and in reach looks for lava first, as one order', () => {
+	const errand = portalErrand(build({ timeoutMs: 200000 }), sample(), ON);
+	assert.deepEqual(errand, { kind: 'find', arguments: { block: 'minecraft:lava', within: 512, timeoutMs: 420000 }, thenBuild: { structure: 'nether_portal', timeoutMs: 200000 } });
+	assert.equal(portalErrand(build({ timeoutMs: 900000 }), sample(), ON).thenBuild.timeoutMs, 300000);
+	const with_ = blocks => portalErrand(build(), sample(READY, { blocks }), ON);
+	assert.equal(with_(pool(10, 60)), null);
+	// What the build itself cannot start from: too far, too deep, a spill, one source, a pocket, or only remembered.
+	for (const blocks of [pool(100, 60), pool(10, 40), pool(10, 60).map(b => ({ ...b, state: { level: '3' } })), pool(10, 60).slice(0, 1), pool(10, 60).map(b => ({ ...b, small: true })), pool(10, 60).map(b => ({ ...b, remembered: true }))])
+		assert.notEqual(with_(blocks), null);
 });
 
 test('any other build order is left as it was given', () => {
-	for (const [tool, o, env] of [[build(), sample(), {}], [build({ x: 1, y: 2, z: 3 }), sample(), ON], [{ ...build(), after: 'a' }, sample(), ON],
+	for (const [tool, o, env] of [[build(), sample(), {}], [build({ x: 1, y: 2, z: 3 }), sample(), ON],
 		[build({ structure: 'bridge' }), sample(), ON], [build(), sample([...READY, item('obsidian', 10)]), ON], [build(), sample(without('water_bucket')), ON],
-		[build(), sample(READY, { dimension: 'minecraft:the_nether' }), ON], [build(), undefined, ON]]) assert.equal(portalErrand(tool, o, null, env), null);
+		[build(), sample([...without('bucket'), item('iron_ingot', 3)]), ON], [build(), sample(READY, { dimension: 'minecraft:the_nether' }), ON], [build(), undefined, ON]]) assert.equal(portalErrand(tool, o, env), null);
+	assert.equal(errandOrder(build(), ON), true);
+	assert.equal(errandOrder(build(), {}), false);
+	assert.equal(errandOrder(build({ structure: 'bridge' }), ON), false);
 });
 
-test('the build follows a lava sighting, and a search that found none hands back its own result', async () => {
-	const calls = [], tool = portalErrand(build(), sample(), null, ON), seen = { state: 'SUCCEEDED', reasonCode: 'FIND_SEEN' };
-	const deps = found => ({ find: async () => { calls.push('find'); return found; }, build: async args => { calls.push(args); return { state: 'SUCCEEDED', reasonCode: 'PORTAL_LIT', message: 'lit' }; }, extendLease: ms => calls.push(ms) });
-	assert.equal((await runErrand(tool, deps(seen))).reasonCode, 'PORTAL_LIT');
-	assert.deepEqual(calls.splice(0), [540000, 'find', 300000, { structure: 'nether_portal' }]);
+test('the errand walks to lava seen far off, builds there, and hands back a miss, a failed walk or a danger', async () => {
+	const tool = portalErrand(build(), sample(), ON);
+	const run = async ({ found, walk = { state: 'SUCCEEDED' }, reaches = true, dangerAfter = Infinity }) => {
+		const calls = []; let at = { x: 0, y: 64, z: 0 };
+		const result = await runErrand(tool, { find: async () => { calls.push('find'); return found; }, observe: async () => ({ position: at }), interrupted: () => calls.length >= dangerAfter,
+			act: async (type, args) => { calls.push(type); if (type === 'travel_to') { if (reaches) at = { x: args.x - 4, y: args.y, z: args.z }; return walk; } return { state: 'SUCCEEDED', reasonCode: 'PORTAL_LIT', message: 'lit' }; } });
+		return { result, calls };
+	};
+	const seen = (x, y) => ({ state: 'SUCCEEDED', reasonCode: 'FIND_SEEN', find: { seen: { x, y, z: 0 } } });
+	let r = await run({ found: seen(20, 60) });
+	assert.equal(r.result.reasonCode, 'PORTAL_LIT'); assert.deepEqual(r.calls, ['find', 'build']);
+	r = await run({ found: seen(100, 60) });
+	assert.equal(r.result.reasonCode, 'PORTAL_LIT'); assert.deepEqual(r.calls, ['find', 'travel_to', 'build']);
+	r = await run({ found: seen(20, 30), walk: { state: 'FAILED', reasonCode: 'NO_PATH' }, reaches: false });
+	assert.equal(r.result.reasonCode, 'NO_PATH'); assert.match(r.result.message, /Lava seen at 20,30,0, but the walk/); assert.deepEqual(r.calls, ['find', 'travel_to']);
 	const missed = { state: 'FAILED', reasonCode: 'FIND_NOT_FOUND' };
-	assert.equal(await runErrand(tool, deps(missed)), missed);
-	assert.deepEqual(calls.splice(0), [540000, 'find']);
-	// An ordinary find is untouched.
-	assert.equal(await runErrand({ kind: 'find', arguments: {} }, deps(seen)), seen);
-	assert.deepEqual(calls, ['find']);
+	r = await run({ found: missed }); assert.equal(r.result, missed); assert.deepEqual(r.calls, ['find']);
+	r = await run({ found: seen(20, 60), dangerAfter: 1 }); assert.equal(r.result.state, 'INTERRUPTED'); assert.deepEqual(r.calls, ['find']);
+	r = await run({ found: seen(100, 60), dangerAfter: 2 }); assert.equal(r.result.state, 'INTERRUPTED'); assert.deepEqual(r.calls, ['find', 'travel_to']);
+	// An ordinary find is untouched, and the three parts fit one turn's 15 minutes.
+	assert.equal(await runErrand({ kind: 'find', arguments: {} }, { find: async () => missed }), missed);
+	assert.ok(420_000 + 90_000 + 300_000 < 840_000);
+});
+
+test('with a ready bag an item order adds no iron trip', () => {
+	assert.equal(skipsIronTrip(sample(), ON), true);
+	assert.equal(skipsIronTrip(sample(), {}), false);
+	assert.equal(skipsIronTrip(sample(without('flint_and_steel')), ON), false);
 });
 
 test('the in-game instructions change only with the switch on', () => {
 	const text = readFileSync(new URL('../config/minecraft-agent/AGENTS.md', import.meta.url), 'utf8');
 	assert.equal(bagReadyInstructions(text, {}), text);
+	// portal.door and prep.rulesOff have their own sentence there.
+	assert.equal(bagReadyInstructions(text, { ...ON, MINEAGEN_PORTAL_DOOR: 'on' }), text);
 	const on = bagReadyInstructions(text, ON);
 	assert.match(on, /order build nether_portal next/);
 	assert.doesNotMatch(on, /Aim for full iron and a shield before lighting/);
