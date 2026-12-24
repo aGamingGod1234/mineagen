@@ -34,6 +34,9 @@ public final class PovViewRedirectVerification {
 
 		ChunkPos chunk = new ChunkPos(3, -7);
 		passed += same(chunk, PovViewRedirect.chunkAnchor(null, chunk), "chunk view stays on the body without an anchor");
+		passed += check(!PovViewRedirect.chunkViewFollows(), "the chunk view does not follow until the chunk map asks");
+		passed += same(chunk, PovViewRedirect.chunkViewAnchor(null, chunk), "the chunk map's view stays on the body without an anchor");
+		passed += check(PovViewRedirect.chunkViewFollows(), "the chunk map asking shows its hook is in place");
 		Vec3 position = new Vec3(1.5, 64.0, -2.25);
 		passed += same(position, PovViewRedirect.positionAnchor(null, position), "entity range stays on the body without an anchor");
 		BlockPos block = new BlockPos(1, 64, -3);
