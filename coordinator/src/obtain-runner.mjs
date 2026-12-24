@@ -1541,6 +1541,14 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	};
 	// Everything the current plan still needs, the visit's own first: an open chest gives what any of them asks for.
 	const planWanted = (need) => [...new Set([...need.accept, ...(lastPlan?.needs ?? []).flatMap((n) => n.accept), ...(lastPlan?.ops ?? []).flatMap((op) => op.outputs), ...target.ids].map(bare))];
+	// A chest left with stacks that found no room is worth another trip only for a stack wanted now, or once the bag has
+	// more room than it had there. Until then it counts as opened.
+	const notWorthReturning = (o) => {
+		const wantedNow = planWanted({ accept: [] }), room = freeSlots(o) ?? 0;
+		return Object.entries(looted.leftover ?? {}).filter(([, left]) => room <= left.room && !left.items.some((id) => wantedNow.includes(id))).map(([cell]) => cell);
+	};
+	const lootInSight = (o) => lootSources(o, { opened: new Set([...looted.opened, ...budget.failed, ...notWorthReturning(o)]),
+		searched: new Set([...looted.searched, ...budget.passed]), structures: looted.structures, partial: new Set(looted.partial ?? []) });
 	const lootOnce = async (need) => {
 		const source = need.sources?.[0];
 		if (!source) return `no chest left for ${need.accept[0]}`;
@@ -1559,7 +1567,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (chest === null) {
 			step(`look for chests in the ${source.name} at ${source.x},${source.y},${source.z}`);
 			if (source.distance > 24 && !(await walk(source, 8)) && (body.interrupted() || body.stopped())) return 'stopped';
-			const inSight = lootSources(await body.observe(), { opened: new Set([...looted.opened, ...budget.failed]), searched: new Set([...looted.searched, ...budget.passed]), structures: looted.structures, partial: new Set(looted.partial ?? []) })
+			const inSight = lootInSight(await body.observe())
 				.find((row) => row.kind === 'chest');
 			chest = inSight ?? null;
 			// A village's chests stand inside its houses, out of sight from the street: look in through the doors, nearest first.
@@ -1607,7 +1615,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				if (inDoorway?.state === 'SUCCEEDED') looted.doors.push(doorAt);
 				if (body.interrupted() || body.stopped()) return 'stopped';
 				// From the doorway a small house is in view already; a step further in only when it shows no chest.
-				const seenFromDoor = lootSources(await body.observe(), { opened: new Set([...looted.opened, ...budget.failed]), searched: new Set([...looted.searched, ...budget.passed]), structures: looted.structures, partial: new Set(looted.partial ?? []) })
+				const seenFromDoor = lootInSight(await body.observe())
 					.find((row) => row.kind === 'chest');
 				// The door's facing is not in the rows: the far side from the body first, the other side when that is no room.
 				if (!seenFromDoor) {
@@ -1618,7 +1626,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					}
 				}
 				if (body.interrupted() || body.stopped()) return 'stopped';
-				chest = lootSources(await body.observe(), { opened: new Set([...looted.opened, ...budget.failed]), searched: new Set([...looted.searched, ...budget.passed]), structures: looted.structures, partial: new Set(looted.partial ?? []) })
+				chest = lootInSight(await body.observe())
 					.find((row) => row.kind === 'chest') ?? null;
 				// Shut behind: now when the house holds nothing, after the loot when it does.
 				if (chest === null) await act('set_door', { x: door.x, y: door.y, z: door.z, open: false });
@@ -1681,6 +1689,9 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			: { ok: false, read: false, taken: {}, why: 'this body cannot read an open chest' };
 		// A take a stop cut short leaves the chest a source to come back to; one fully read and taken from is done.
 		looted.partial ??= [];
+		looted.leftover ??= {};
+		delete looted.leftover[cellKey(chest)];
+		if (result.noRoom) looted.leftover[cellKey(chest)] = { items: [...new Set(result.leftWanted)], room: freeSlots(await body.observe()) ?? 0 };
 		if (result.read && result.stopped) {
 			budget.failed.add(cellKey(chest));
 			if (!looted.partial.includes(cellKey(chest))) looted.partial.push(cellKey(chest));
@@ -2059,7 +2070,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		try {
 			rememberStructures(looted, o);
 			// Three loot steps that came to nothing: chests drop out of this call's plans, so the other ways are planned again.
-			const loot = !OBTAIN_COSTS || (failures.get('loot') ?? 0) >= 3 ? [] : lootSources(o, { opened: new Set([...looted.opened, ...budget.failed]), searched: new Set([...looted.searched, ...budget.passed]), structures: looted.structures, partial: new Set(looted.partial ?? []) });
+			const loot = !OBTAIN_COSTS || (failures.get('loot') ?? 0) >= 3 ? [] : lootInSight(o);
 			const places = OBTAIN_COSTS ? seenPlaces(o) : null;
 			// The food the trip down still lacks: a village's bread is then worth the visit before the trip, not after.
 			const foodShort = OBTAIN_COSTS ? tripFoodShort(counts) : 0;
