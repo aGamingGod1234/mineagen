@@ -59,13 +59,13 @@ public final class AgentControlLayoutVerification {
 			assertEquals("gpt-future", normalized.model(), "catalog refresh replaces a removed model");
 			assertEquals("medium", normalized.reasoning(), "catalog refresh replaces removed reasoning");
 			assertEquals("default", normalized.serviceTier(), "catalog refresh replaces removed speed mode");
-			assertEquals("Create an agent, scanning for providers", AgentControlScreen.createNarration("", ""),
+			assertEquals("New agent, still looking for Codex and Claude Code", AgentControlScreen.createNarration("", ""),
 					"create narration before the provider scan names no provider instead of throwing");
-			assertEquals("Create an agent, scanning for providers", AgentControlScreen.createNarration(null, null),
+			assertEquals("New agent, still looking for Codex and Claude Code", AgentControlScreen.createNarration(null, null),
 					"create narration with no remembered choice does not throw");
-			assertEquals("Create an agent, Codex, GPT Future", AgentControlScreen.createNarration("codex", "gpt-future"),
+			assertEquals("New agent, Codex, GPT Future", AgentControlScreen.createNarration("codex", "gpt-future"),
 					"create narration names a discovered provider and model");
-			assertEquals("Create an agent, Codex", AgentControlScreen.createNarration("codex", "gpt-removed"),
+			assertEquals("New agent, Codex", AgentControlScreen.createNarration("codex", "gpt-removed"),
 					"create narration survives a model the catalog no longer offers");
 		} finally {
 			dev.agaminggod.mineagen.control.TestCatalog.install();
@@ -300,6 +300,14 @@ public final class AgentControlLayoutVerification {
 		assertEquals("Get iron", BoardNews.read(onTheWay).doing().message(), "a look or a plan on the way does not hide the walk");
 		assertEquals("-96, 22", BoardNews.read(onTheWay).doing().spot(), "nor where it goes");
 		assertEquals("Planning the task", BoardNews.read(onTheWay).events().getFirst().message(), "the list still opens with the plan");
+		BoardNews going = BoardNews.read(onTheWay);
+		assertEquals(List.of("Planning the task", "Looking around"), BoardLiveView.before(going, new BoardState(null, "Walking", "Get iron")).stream().map(BoardLiveView.Event::message).toList(),
+				"the list leaves out what the line under the name says");
+		assertEquals(going.events(), BoardLiveView.before(going, new BoardState(null, "Paused", "")), "with another line under the name the list tells it all");
+		assertEquals("Carry the iron back", ConsoleText.atWord("Carry the iron back to the furnace", 21), "a long line ends at a whole word");
+		assertEquals("Carry the iron back", ConsoleText.atWord("Carry the iron back, then rest", 20), "with no comma before the dots");
+		assertEquals("Carry the iron", ConsoleText.atWord("Carry the iron back", 14), "a cut that falls between words loses none");
+		assertEquals("Superlongbotna", ConsoleText.atWord("Superlongbotname", 14), "one long word is cut inside");
 		onTheWay.getAsJsonObject("decision").addProperty("action", "task_plan {}");
 		assertEquals("Planning the task", BoardNews.read(onTheWay).doing().message(), "once the walk is over, the plan is what it is at");
 		assertTrue(BoardNews.read(null).doing() == null, "no live view means nothing is known");
@@ -307,7 +315,7 @@ public final class AgentControlLayoutVerification {
 		assertEquals("12.4k", BoardLiveView.tokens(12_400), "token counts read in thousands");
 		assertEquals("Nether", AgentBody.dimensionLabel("minecraft:the_nether"), "dimensions read by name");
 		assertEquals("Deep dark", AgentBody.dimensionLabel("mod:deep_dark"), "a modded dimension reads in title case");
-		return 23 + ActivityTextVerification.verify();
+		return 29 + ActivityTextVerification.verify();
 	}
 
 	/** Pending feedback is neutral, and a long offline reason gets a measured banner that the Now card stays below. */
