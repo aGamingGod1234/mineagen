@@ -647,6 +647,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A travel_to or dig_to goes on past a mob that cannot get at the body from where it is: one that comes on foot (zombies, creepers, piglins, hoglins, vindicators) and whose own path search finds no way here, on any level, and on a walk any walker more than 12 blocks off. It still stops for a mob within 4 blocks (a creeper within 5), a shooter, one that hit the body in the last 10 s, more than three mobs after the body, health under 10, and every flyer, spider near by, enderman and warden. Looked at again every few ticks, so a mob that finds a way stops the order then. In the third look at 151 practice places a near mob ended 37 orders a player would have gone on with.',
 		readers: ['TravelStops.java passes (per mob a walk, dig or carried-on order looks at)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths; then default on and drop the switch.' } }),
+	// ServerActionExecutor.java carriesOn() and TravelStops.java lone(): per walk or dig, per mob.
+	entry({ name: 'body.loneMob', env: 'MINEAGEN_LONE_MOB', property: 'mineagen.body.loneMob', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'One weak melee mob (a zombie, a spider and their kin) no longer ends a dig_to: the dig goes on until the mob is within 4 blocks, the body fights it there and goes on with the same order. A travel_to does the same for one within 6 blocks when the sword or axe is not on the hotbar. Only with nobody else near who can get at the body, a sword or axe in the bag, 12 health and three of its hits to spare, out of water; a second mob joining hands the stop back, and so does fightThrough:false. At most four fights an order, broken off at 9 health. Never chased: in the third look at 151 practice places most fights that went out to a mob ended unable to get at it, and 2 of 14 such orders finished.',
+		readers: ['ServerActionExecutor.java carriesOn (per travel_to and dig_to)', 'TravelStops.java lone (per mob near a dig or a carried-on order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

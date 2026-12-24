@@ -120,6 +120,22 @@ public final class TravelStops {
 		return health >= PASS_HEALTH && !ranged && !hit && distance > (type.equals("minecraft:creeper") ? PASS_CREEPER : PASS_CLOSE);
 	}
 
+	/** With body.loneMob, how near one weak mob comes before the order turns to it: in reach of a sword within a step, so it is never chased. */
+	static final double LONE_FIGHT = 4.0D;
+
+	/**
+	 * With body.loneMob, one weak melee mob the body beats where it stands: nobody else near who can get here, a sword or axe
+	 * anywhere in the bag, 12 health and {@link #SAFE_HITS} of its hits to spare. The order goes on until it is here, fights it and goes on.
+	 */
+	public static boolean lone(net.minecraft.server.level.ServerPlayer player, net.minecraft.world.entity.Mob mob, float minHealth) {
+		if (!dev.agaminggod.mineagen.server.Switches.get("body.loneMob")) return false;
+		String type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
+		float health = player.getHealth() + player.getAbsorptionAmount();
+		if (health < CarryOnRules.FIGHT_HEALTH || ThreatPerception.isRanged(mob) || player.isInWater()
+				|| !beatable(type, 0, CarryOnController.weaponSlot(player) >= 0, health, minHealth, dev.agaminggod.mineagen.server.perception.ThreatDamage.expectedHit(mob, player).damage())) return false;
+		return CarryOnController.pack(player, mob).size() == 1;
+	}
+
 	static boolean farOff(String type, double distance, boolean walk) {
 		return walk && distance > PASS_FAR && FAR_WALKERS.contains(type);
 	}

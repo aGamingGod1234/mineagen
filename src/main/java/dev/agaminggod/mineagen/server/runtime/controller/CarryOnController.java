@@ -47,6 +47,8 @@ public final class CarryOnController implements ServerController {
 	private static final long FIGHT_MS = 30_000L;
 	private static final long BACK_MS = 30_000L;
 	private static final int LOW_FOOD = 6;
+	/** A walk stops for a mob within 6 blocks and a dig within 4; one further off is not gone out to. */
+	private static final double LONE_NEAR = 6.0D;
 	/** As far as a walk itself looks for mobs after the body. */
 	private static final double STRANGER_RANGE = 48.0D;
 
@@ -55,6 +57,8 @@ public final class CarryOnController implements ServerController {
 	private final boolean dig;
 	private final boolean tools;
 	private final boolean mobs;
+	/** With body.loneMob: only one weak mob that has come within reach is fought. */
+	private final boolean lone;
 	private final long deadline;
 	private final float minHealth;
 	private JsonObject order;
@@ -84,7 +88,7 @@ public final class CarryOnController implements ServerController {
 	private String leftToModel;
 
 	/** {@code order}: the arguments with every aim already fixed (no yaw and distance), since they are read again from elsewhere. */
-	public CarryOnController(JsonObject order, boolean dig, long timeoutMs, float minHealth, long now, boolean tools, boolean mobs,
+	public CarryOnController(JsonObject order, boolean dig, long timeoutMs, float minHealth, long now, boolean tools, boolean mobs, boolean lone,
 			Function<JsonObject, ServerController> maker, Hands hands) {
 		this.order = order;
 		this.dig = dig;
@@ -92,6 +96,7 @@ public final class CarryOnController implements ServerController {
 		this.minHealth = minHealth;
 		this.tools = tools;
 		this.mobs = mobs;
+		this.lone = lone;
 		this.maker = maker;
 		this.hands = hands;
 		this.inner = maker.apply(order);
@@ -159,13 +164,13 @@ public final class CarryOnController implements ServerController {
 				if (!tools || toolsMade >= CarryOnRules.MAX_TOOLS) yield null;
 				// A mob on the body comes before crafting; the order then stops for its pickaxe again.
 				Mob hunter = hunter(player);
-				if (hunter != null) yield mobs ? fight(player, near(player, hunter), now) : null;
+				if (hunter != null) yield mobs || comesAlone(player, hunter) ? fight(player, near(player, hunter), now) : null;
 				String id = CarryOnRules.block(result.message());
 				BlockState block = id == null ? null : BuiltInRegistries.BLOCK.getValue(Identifier.parse(id)).defaultBlockState();
 				doing = Between.PICKAXE;
 				yield block == null ? null : PickaxeKit.forBlock(player, block, hands.environment(), hands::mayDrop, KillDropCollector.kept(order), leftTable);
 			}
-			case MOB -> mobs ? fight(player, result, now) : null;
+			case MOB -> mobs || comesAlone(player, blamed(player, result)) ? fight(player, result, now) : null;
 			case ASK -> null;
 		};
 	}
@@ -176,7 +181,7 @@ public final class CarryOnController implements ServerController {
 	}
 
 	/** Where a sword or axe is: on the hotbar, else in the backpack, else -1. */
-	private static int weaponSlot(ServerPlayer player) {
+	static int weaponSlot(ServerPlayer player) {
 		for (int slot = 0; slot < 36; slot++) if (weapon(player, slot)) return slot;
 		return -1;
 	}
@@ -207,7 +212,7 @@ public final class CarryOnController implements ServerController {
 	}
 
 	/** Every hostile the body senses near enough to join in, but for one with no way here (body.passMob); {@code named} counts sensed or not, while it lives. */
-	private static List<Mob> pack(ServerPlayer player, Mob named) {
+	static List<Mob> pack(ServerPlayer player, Mob named) {
 		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(CarryOnRules.PACK_RANGE),
 				near -> near.isAlive() && player.distanceTo(near) <= CarryOnRules.PACK_RANGE
 						&& (near == named || ThreatPerception.isHostileTo(near, player) && ThreatPerception.isSensedThreat(player, near)
@@ -225,14 +230,22 @@ public final class CarryOnController implements ServerController {
 				.min(Comparator.comparingDouble(player::distanceTo)).orElse(null);
 	}
 
+	/** The mob a stop is about. A hit names none in its message: the one that dealt it, or nobody (a fall, a fire), which is the model's call. */
+	private static Mob blamed(ServerPlayer player, TickResult result) {
+		UUID named = CarryOnRules.mob(result.message());
+		return named != null ? player.level().getEntity(named) instanceof Mob seen ? seen : null
+				: player.getLastHurtByMob() instanceof Mob hitter && player.tickCount - player.getLastHurtByMobTimestamp() < 20 ? hitter : null;
+	}
+
+	private boolean comesAlone(ServerPlayer player, Mob mob) {
+		return lone && mob != null && mob.isAlive() && player.distanceTo(mob) <= LONE_NEAR && TravelStops.lone(player, mob, minHealth);
+	}
+
 	private ServerController fight(ServerPlayer player, TickResult result, long now) {
 		leftToModel = fights + " mobs dealt with already";
 		if (fights >= CarryOnRules.MAX_FIGHTS) return null;
 		leftToModel = null;
-		UUID named = CarryOnRules.mob(result.message());
-		// A hit names no mob in its message: the one that dealt it, or nobody (a fall, a fire), which is the model's call.
-		Mob mob = named != null ? player.level().getEntity(named) instanceof Mob seen ? seen : null
-				: player.getLastHurtByMob() instanceof Mob hitter && player.tickCount - player.getLastHurtByMobTimestamp() < 20 ? hitter : null;
+		Mob mob = blamed(player, result);
 		// Too far to come: a mob is met where the work is, never chased.
 		if (mob == null || !mob.isAlive() || passed(player, mob) || player.distanceTo(mob) > CarryOnRules.PACK_RANGE) return null;
 		List<Mob> pack = pack(player, mob);
@@ -288,7 +301,7 @@ public final class CarryOnController implements ServerController {
 			}
 			case FIGHT, CREEPER -> {
 				List<Mob> pack = pack(player, facing);
-				if (doing == Between.FIGHT ? CarryOnRules.stillFights(types(pack)) : pack.size() <= 1) yield null;
+				if (doing == Between.FIGHT && mobs ? CarryOnRules.stillFights(types(pack)) : pack.size() <= 1) yield null;
 				Mob worst = pack.stream().filter(mob -> mob != facing).min(Comparator.<Mob>comparingInt(mob -> CarryOnRules.FIGHTABLE.contains(type(mob)) ? 1 : 0)
 						.thenComparingDouble(player::distanceTo)).orElse(facing);
 				yield near(player, worst);
