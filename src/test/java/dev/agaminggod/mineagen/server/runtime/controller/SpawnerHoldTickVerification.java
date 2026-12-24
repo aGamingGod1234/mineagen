@@ -857,10 +857,8 @@ public final class SpawnerHoldTickVerification {
 			SeenTerrain.of(player);
 			Object state = EndermanHuntTickVerification.seenTerrainPlayers().get(player);
 			Object memory = field(state.getClass(), "memory").get(state);
-			Method learn = memory.getClass().getDeclaredMethod("learn", long.class, Object.class, long.class, long.class);
-			learn.setAccessible(true);
-			for (BlockPos at : sees != null ? sees : BlockPos.betweenClosed(-12, 62, -12, 14, 70, 12))
-				learn.invoke(memory, at.asLong(), fixture.level.getBlockState(at), fixture.level.time, SeenTerrain.MEMORY_TICKS);
+			dev.agaminggod.mineagen.server.perception.SeenTerrainLessons.teach(memory,
+					sees != null ? sees : BlockPos.betweenClosed(-12, 62, -12, 14, 70, 12), fixture.level::getBlockState, fixture.level.time);
 		}
 
 		private ServerFightUntilController.Roofing roofing() {

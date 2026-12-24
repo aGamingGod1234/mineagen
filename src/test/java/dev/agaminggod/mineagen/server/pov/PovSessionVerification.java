@@ -98,6 +98,8 @@ public final class PovSessionVerification {
 				+ " /mineagen takeover exit. Your own body stays here; if it loses 2 hearts the takeover ends."), "takeover start message");
 		check(PovCommands.startMessage(PovMode.TAKEOVER, "Alex", true).equals("You are already in Alex's view. Type /mineagen takeover exit to return."),
 				"repeat start message");
+		check(PovCommands.viewRangeWarning("Alex", true).isEmpty(), "a view that follows the agent carries no range warning");
+		check(PovCommands.viewRangeWarning("Alex", false).contains("stay near Alex"), "a view another mod keeps on the body says to stay near");
 		check(!PovCommands.startMessage(PovMode.SPECTATE, "Alex", false).contains("vanilla"), "the start message carries no vanilla disclaimer");
 	}
 
