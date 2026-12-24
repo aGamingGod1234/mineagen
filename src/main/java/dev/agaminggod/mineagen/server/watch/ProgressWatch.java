@@ -516,7 +516,7 @@ final class ProgressWatch {
 				if (chunk == null) continue;
 				for (Map.Entry<Structure, StructureStart> entry : chunk.getAllStarts().entrySet()) {
 					Structure structure = entry.getKey();
-					if (structure != fortress && structure != stronghold || !entry.getValue().isValid()) continue;
+					if (structure != fortress && structure != stronghold || entry.getValue().getPieces().isEmpty()) continue;
 					byKind.computeIfAbsent(structure == fortress ? "fortress" : "stronghold", ignored -> new HashMap<>())
 							.putIfAbsent(((long) cx << 32) ^ (cz & 0xFFFFFFFFL), entry.getValue().getBoundingBox());
 				}

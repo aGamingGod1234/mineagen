@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.runtime.ArmSwing;
 import carpet.script.utils.Tracer;
 import dev.agaminggod.mineagen.server.perception.PoolMemory;
@@ -2098,7 +2099,7 @@ public final class ServerDigController implements ServerController {
 		Vec3 eye = player.getEyePosition();
 		for (int yawStep = -4; yawStep <= 4; yawStep++) {
 			for (int pitchStep = -3; pitchStep <= 3; pitchStep++) {
-				Vec3 direction = Vec3.directionFromRotation(Mth.clamp(player.getXRot() + pitchStep * 10.0F, -90.0F, 90.0F), player.getYRot() + yawStep * 12.0F);
+				Vec3 direction = Vec3.directionFromRotation(Math.clamp(player.getXRot() + pitchStep * 10.0F, -90.0F, 90.0F), player.getYRot() + yawStep * 12.0F);
 				BlockHitResult hit = level.clip(new ClipContext(eye, eye.add(direction.scale(PASS_LOOK_ORE_SIGHT)), ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, player));
 				if (hit.getType() != HitResult.Type.BLOCK) continue;
 				BlockState state = level.getBlockState(hit.getBlockPos());
@@ -2120,7 +2121,7 @@ public final class ServerDigController implements ServerController {
 		for (int yawStep = -3; yawStep <= 3; yawStep++) {
 			// From a little above level (lava across the cave) to steeply down (its floor below).
 			for (int pitchStep = -4; pitchStep <= 3; pitchStep++) {
-				Vec3 direction = Vec3.directionFromRotation(Mth.clamp(player.getXRot() + pitchStep * 10.0F, -90.0F, 90.0F), player.getYRot() + yawStep * 10.0F);
+				Vec3 direction = Vec3.directionFromRotation(Math.clamp(player.getXRot() + pitchStep * 10.0F, -90.0F, 90.0F), player.getYRot() + yawStep * 10.0F);
 				BlockHitResult hit = level.clip(new ClipContext(eye, eye.add(direction.scale(CAVE_SIGHT)), ClipContext.Block.VISUAL, ClipContext.Fluid.ANY, player));
 				if (hit.getType() != HitResult.Type.BLOCK) continue;
 				BlockPos at = hit.getBlockPos();
@@ -2538,7 +2539,7 @@ public final class ServerDigController implements ServerController {
 	static BlockPos besidePlug(BlockPos plugged, Function<BlockPos, BlockState> known) {
 		if (plugged != null) for (Direction side : Direction.values()) {
 			BlockState state = known.apply(plugged.relative(side));
-			if (state != null && state.getFluidState().isSource() && state.getFluidState().getType().isSame(Fluids.LAVA)) return plugged.relative(side);
+			if (state != null && state.getFluidState().isSource() && McCompat.sameFluid(state.getFluidState().getType(), Fluids.LAVA)) return plugged.relative(side);
 		}
 		return null;
 	}

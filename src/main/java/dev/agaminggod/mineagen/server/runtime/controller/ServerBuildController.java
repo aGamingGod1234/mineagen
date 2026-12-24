@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.BucketReach;
@@ -1488,7 +1489,7 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	private static boolean lavaSource(BlockState state) {
-		return state != null && state.getFluidState().isSource() && state.getFluidState().getType().isSame(Fluids.LAVA);
+		return state != null && state.getFluidState().isSource() && McCompat.sameFluid(state.getFluidState().getType(), Fluids.LAVA);
 	}
 
 	/**
@@ -1591,7 +1592,7 @@ public final class ServerBuildController implements ServerController {
 			if (mould.contains(cell)) return false;
 			if (cleared.contains(cell)) return true;
 			BlockState state = known.apply(cell);
-			return state != null && (state.getFluidState().isEmpty() ? state.isAir() || state.canBeReplaced() : state.getFluidState().getType().isSame(Fluids.WATER));
+			return state != null && (state.getFluidState().isEmpty() ? state.isAir() || state.canBeReplaced() : McCompat.sameFluid(state.getFluidState().getType(), Fluids.WATER));
 		};
 		Set<BlockPos> cast = new HashSet<>();
 		for (BlockPos[] pair : castPairs(p)) {
@@ -2063,7 +2064,7 @@ public final class ServerBuildController implements ServerController {
 
 	private boolean waterSource(ServerPlayer player, BlockPos at) {
 		BlockState state = known(player, at);
-		return state != null && state.getFluidState().isSource() && state.getFluidState().getType().isSame(Fluids.WATER);
+		return state != null && state.getFluidState().isSource() && McCompat.sameFluid(state.getFluidState().getType(), Fluids.WATER);
 	}
 
 	/** One bucket click into {@code target}, or a scoop; from a spot that cannot reach it (and {@code partner}) the body walks first. */
@@ -3122,7 +3123,7 @@ public final class ServerBuildController implements ServerController {
 			BlockState state = known(player, body);
 			if (state == null || !state.getCollisionShape(level, body).isEmpty() || TravelBuilder.fire(state)) return false;
 			// A cast's own poured water runs out over the working ground for a moment: flowing water there is no bar.
-			if (!state.getFluidState().isEmpty() && !(casting && !state.getFluidState().isSource() && state.getFluidState().getType().isSame(Fluids.WATER))) return false;
+			if (!state.getFluidState().isEmpty() && !(casting && !state.getFluidState().isSource() && McCompat.sameFluid(state.getFluidState().getType(), Fluids.WATER))) return false;
 		}
 		for (Direction side : Direction.Plane.HORIZONTAL) if (TravelBuilder.lava(known(player, at.relative(side)))) return false;
 		return true;

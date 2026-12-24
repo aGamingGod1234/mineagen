@@ -1584,7 +1584,7 @@ public final class ServerObservationCollector {
 		SightSectionMemo lastSection = new SightSectionMemo();
 		Vec3 eye = agent.getEyePosition();
 		for (int pitchOffset : SIGHT_PITCH_OFFSETS) {
-			float pitch = net.minecraft.util.Mth.clamp(agent.getXRot() + pitchOffset, -90.0F, 90.0F);
+			float pitch = Math.clamp(agent.getXRot() + pitchOffset, -90.0F, 90.0F);
 			for (int yawOffset : SIGHT_YAW_OFFSETS) {
 				float yaw = agent.getYRot() + yawOffset;
 				Vec3 direction = Vec3.directionFromRotation(pitch, yaw);

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.ArrayList;
@@ -119,6 +120,6 @@ public final class PoolMemory {
 	}
 
 	public static boolean lavaSource(BlockState state) {
-		return state != null && state.getFluidState().isSource() && state.getFluidState().getType().isSame(Fluids.LAVA);
+		return state != null && state.getFluidState().isSource() && McCompat.sameFluid(state.getFluidState().getType(), Fluids.LAVA);
 	}
 }

@@ -229,9 +229,7 @@ public final class PlanItemIcons {
    var projection = RenderSystem.getProjectionMatrixBuffer();
    var projectionType = RenderSystem.getProjectionType();
    var lights = RenderSystem.getShaderLights();
-   var scissor = RenderSystem.getScissorStateForRenderTypeDraws();
-   boolean scissorEnabled = scissor.enabled();
-   int sx = scissor.x(), sy = scissor.y(), sw = scissor.width(), sh = scissor.height();
+   Runnable restoreScissor = McClientCompat.keepScissor();
    try {
     if (!atlas.tryPrepareFor(Set.of(state.getModelIdentity()))) { failed(request); return; }
     var slot = atlas.getOrUpdate(state);
@@ -241,17 +239,16 @@ public final class PlanItemIcons {
     int y = Math.round(slot.v1() * atlas.textureSize());
     var device = RenderSystem.getDevice();
     var buffer = McClientCompat.createReadbackBuffer(device, "Mineagen plan icon readback", SIZE * SIZE * 4L);
-    var commands = device.createCommandEncoder();
     try {
-     commands.copyTextureToBuffer(texture, buffer, 0, () -> {
+     McClientCompat.copyToBuffer(device, texture, buffer, x, y, SIZE, () -> {
       try (buffer) { McClientCompat.readMapped(buffer, data -> publish(request, rgbaImage(data, SIZE, SIZE))); }
       catch (RuntimeException exception) { failed(request); LOGGER.warn("Could not read a Minecraft plan item icon: {}", request.itemId, exception); }
-     }, 0, x, y, SIZE, SIZE);
+     });
     } catch (RuntimeException exception) { buffer.close(); throw exception; }
    } finally {
     atlas.endFrame();
     RenderSystem.setProjectionMatrix(projection, projectionType); RenderSystem.setShaderLights(lights);
-    if (scissorEnabled) RenderSystem.enableScissorForRenderTypeDraws(sx, sy, sw, sh); else RenderSystem.disableScissorForRenderTypeDraws();
+    restoreScissor.run();
    }
   }
   @Override public void close() { atlas.close(); features.close(); }

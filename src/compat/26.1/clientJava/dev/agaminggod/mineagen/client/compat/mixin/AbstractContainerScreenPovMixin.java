@@ -1,4 +1,4 @@
-package dev.agaminggod.mineagen.client.mixin;
+package dev.agaminggod.mineagen.client.compat.mixin;
 
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import dev.agaminggod.mineagen.client.pov.screen.PovScreens;

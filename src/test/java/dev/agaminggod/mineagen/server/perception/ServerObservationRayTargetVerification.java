@@ -312,7 +312,7 @@ public final class ServerObservationRayTargetVerification {
 			@Override public ItemStack getMainHandItem(){return ItemStack.EMPTY;}
 			@Override public double blockInteractionRange(){return 4.5;}
 		}
-		static final class FixtureLevel extends ServerLevel {
+		static final class FixtureLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 			// 26.3 entities take their ID from the level, and ServerLevel asks its (absent) chunk source.
 			private int fixtureEntityIds = 100_000;
 			public int getNextEntityId() { return ++fixtureEntityIds; }

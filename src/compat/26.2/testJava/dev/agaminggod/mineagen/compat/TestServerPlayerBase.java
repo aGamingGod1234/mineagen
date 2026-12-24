@@ -46,4 +46,14 @@ public abstract class TestServerPlayerBase extends ServerPlayer {
 		testBeforeDrop(stack);
 		return testCreateDrop(stack, randomly, () -> super.drop(stack, randomly, keepOwnership));
 	}
+
+	/** Runs after every jump in a liquid (a fixture may throw here to stop before collision and travel). */
+	protected void testAfterJumpInLiquid() {
+	}
+
+	@Override
+	protected void jumpInLiquid(net.minecraft.tags.TagKey<net.minecraft.world.level.material.Fluid> fluid) {
+		super.jumpInLiquid(fluid);
+		testAfterJumpInLiquid();
+	}
 }

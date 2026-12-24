@@ -1,7 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.input;
 
 import static dev.agaminggod.mineagen.verification.Verify.check;
-import carpet.fakes.ServerPlayerInterface;
 import carpet.helpers.EntityPlayerActionPack;
 import dev.agaminggod.mineagen.agent.AgentId;
 import java.lang.reflect.Field;
@@ -215,7 +214,9 @@ public final class CarpetInputStateVerification {
 		player.water = true;
 		field(Entity.class, "type").set(player, dev.agaminggod.mineagen.compat.McEntityTypes.PLAYER);
 		field(net.minecraft.world.entity.LivingEntity.class, "equipment").set(player, new net.minecraft.world.entity.EntityEquipment());
+		field(net.minecraft.world.entity.LivingEntity.class, "activeEffects").set(player, new java.util.HashMap<>());
 		dev.agaminggod.mineagen.compat.TestCompat.prepareAllocatedEntity(player); // 26.3 aiStep asks the interpolation handler every tick.
+		dev.agaminggod.mineagen.compat.TestCompat.submergeAllocatedEntity(player, 1);
 		player.setDeltaMovement(Vec3.ZERO);
 		AgentInputState held = new AgentInputState(0, 0, true, false, false, false, false, 0, 0, 0, InteractionHand.MAIN_HAND);
 		CarpetInputStateSink.applyMovement(player.pack, player, held);
@@ -269,7 +270,7 @@ public final class CarpetInputStateVerification {
 		return player;
 	}
 
-	private static final class FixturePlayer extends dev.agaminggod.mineagen.compat.TestServerPlayerBase implements ServerPlayerInterface {
+	private static final class FixturePlayer extends dev.agaminggod.mineagen.compat.TestServerPlayerBase implements dev.agaminggod.mineagen.compat.TestCarpetPlayer {
 		private EntityPlayerActionPack pack;
 		private boolean sneaking;
 		private boolean jumping;
@@ -280,6 +281,8 @@ public final class CarpetInputStateVerification {
 		private FixturePlayer() { super(null, null, null, null); }
 		@Override public void setShiftKeyDown(boolean value) { sneaking = value; }
 		@Override public void setSprinting(boolean value) { sprinting = value; }
+		@Override public boolean isSprinting() { return sprinting; }
+		@Override public boolean isShiftKeyDown() { return sneaking; }
 		@Override public void setLastClientInput(Input value) { input = value; }
 		@Override public void setJumping(boolean value) { super.setJumping(value); jumping = value; }
 		// Unsafe allocation leaves the interpolation handler null; 26.3 made both getters final, so only the type is overridden.
@@ -288,11 +291,11 @@ public final class CarpetInputStateVerification {
 		@Override protected boolean isImmobile() { return false; }
 		@Override public boolean isEffectiveAi() { return false; }
 		@Override public boolean isAffectedByFluids() { return true; }
+		@Override public boolean isFallFlying() { return false; }
 		@Override public boolean isInWater() { return water; }
 		@Override public boolean isInLava() { return false; }
 		@Override public double getFluidHeight(net.minecraft.tags.TagKey<net.minecraft.world.level.material.Fluid> fluid) { return water ? 1 : 0; }
-		@Override protected void jumpInLiquid(net.minecraft.tags.TagKey<net.minecraft.world.level.material.Fluid> fluid) {
-			super.jumpInLiquid(fluid);
+		@Override protected void testAfterJumpInLiquid() {
 			throw new WaterImpulseCaptured(); // Stop before world collision/travel; retain the real jump impulse.
 		}
 		@Override public boolean isSpectator() { return spectator; }

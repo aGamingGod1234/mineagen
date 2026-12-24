@@ -3,6 +3,9 @@
   "package": "dev.agaminggod.mineagen.compat.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
+    "CommandsInterventionAuditMixin",
+    "FakePlayerFallAuthorityMixin",
+    "FunctionInterventionAuditMixin",
     "FurnaceBurnDurationInvoker",
     "FakePlayerFallDamageMixin"
   ],

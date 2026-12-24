@@ -1,6 +1,5 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
-import carpet.fakes.ServerPlayerInterface;
 import carpet.helpers.EntityPlayerActionPack;
 import java.io.IOException;
 import java.lang.invoke.MethodHandles;
@@ -239,7 +238,7 @@ public final class RangedTargetContractVerification {
 		}
 	}
 
-	private static final class FixturePlayer extends ServerPlayer implements ServerPlayerInterface {
+	private static final class FixturePlayer extends ServerPlayer implements dev.agaminggod.mineagen.compat.TestCarpetPlayer {
 		EntityPlayerActionPack pack;
 		FixtureLevel world;
 		Abilities abilities;
@@ -251,6 +250,7 @@ public final class RangedTargetContractVerification {
 		@Override public boolean isInvalidEntityObject() { return false; }
 		@Override public void setShiftKeyDown(boolean value) { }
 		@Override public void setSprinting(boolean value) { }
+		@Override public boolean isSprinting() { return false; }
 		@Override public boolean isShiftKeyDown() { return false; }
 		@Override public boolean isInWater() { return false; }
 		@Override public boolean isUnderWater() { return false; }
@@ -280,7 +280,7 @@ public final class RangedTargetContractVerification {
 		@Override public boolean isAlive() { return true; }
 		@Override public boolean isInvisibleTo(Player observer) { return false; }
 	}
-	private static final class FixtureLevel extends ServerLevel {
+	private static final class FixtureLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		// 26.3 entities take their ID from the level, and ServerLevel asks its (absent) chunk source.
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }

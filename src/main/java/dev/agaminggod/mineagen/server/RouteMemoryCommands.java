@@ -6,6 +6,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
+import dev.agaminggod.mineagen.compat.McCommands;
 import dev.agaminggod.mineagen.server.perception.RouteMemory;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,15 +28,15 @@ final class RouteMemoryCommands {
 	}
 
 	static LiteralArgumentBuilder<CommandSourceStack> command() {
-		return Commands.literal("route").requires(GoalControl::mayControl)
-				.then(Commands.literal("remember").then(Commands.argument("player", StringArgumentType.word())
-						.then(Commands.argument("dimension", StringArgumentType.word())
-								.then(Commands.argument("footsteps", StringArgumentType.greedyString()).executes(RouteMemoryCommands::remember)))))
-				.then(Commands.literal("portal").then(Commands.argument("player", StringArgumentType.word())
-						.then(Commands.argument("dimension", StringArgumentType.word())
-								.then(Commands.argument("x", IntegerArgumentType.integer())
-										.then(Commands.argument("y", IntegerArgumentType.integer())
-												.then(Commands.argument("z", IntegerArgumentType.integer()).executes(RouteMemoryCommands::portal)))))));
+		return Commands.literal("route").requires(GoalControl.MAY_CONTROL)
+				.then(Commands.literal("remember").then(Commands.argument("player", McCommands.word())
+						.then(Commands.argument("dimension", McCommands.word())
+								.then(Commands.argument("footsteps", McCommands.greedyString()).executes(RouteMemoryCommands::remember)))))
+				.then(Commands.literal("portal").then(Commands.argument("player", McCommands.word())
+						.then(Commands.argument("dimension", McCommands.word())
+								.then(Commands.argument("x", McCommands.integer())
+										.then(Commands.argument("y", McCommands.integer())
+												.then(Commands.argument("z", McCommands.integer()).executes(RouteMemoryCommands::portal)))))));
 	}
 
 	/** A vanilla dimension by its path (overworld, the_nether, the_end): a command word cannot hold the namespace colon. */

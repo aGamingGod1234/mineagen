@@ -699,7 +699,7 @@ public final class ReflexSensors {
 		if (to.length() <= DRAGON_PASS_BLOCKS * 0.6D) return true;
 		double speed = velocity.lengthSqr();
 		if (speed < 1.0E-4D) return false;
-		double t = Mth.clamp(to.dot(velocity) / speed, 0.0D, DRAGON_LOOKAHEAD_TICKS);
+		double t = Math.clamp(to.dot(velocity) / speed, 0.0D, DRAGON_LOOKAHEAD_TICKS);
 		if (t <= 0.0D) return false;
 		return at.add(velocity.scale(t)).distanceTo(body) <= DRAGON_PASS_BLOCKS;
 	}

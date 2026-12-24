@@ -202,7 +202,7 @@ public final class TravelStallTickVerification {
 		@Override public double blockInteractionRange() { return 4.5D; }
 	}
 
-	private static final class StallLevel extends ServerLevel {
+	private static final class StallLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		private StallLevel() {
 			super(null, Runnable::run, null, null, Level.OVERWORLD, null, false, 0L, List.of(), false);
 		}

@@ -14,6 +14,8 @@ const COMMON_FILES = [
 	'gradle/verification-metadata.xml',
 ];
 
+const ALL_TARGETS = ['26.1', '26.2', '26.3', '26.4'];
+
 function targetFiles(target) {
 	if (target === '26.3') return ['gradle.lockfile', 'voice-addon/gradle.lockfile'];
 	return [
@@ -24,8 +26,8 @@ function targetFiles(target) {
 }
 
 export function computeGradleCacheKey(root, target = '26.3') {
-	const targets = target === 'all' ? ['26.1', '26.2', '26.3'] : [target];
-	if (!targets.every((item) => item === '26.1' || item === '26.2' || item === '26.3')) {
+	const targets = target === 'all' ? ALL_TARGETS : [target];
+	if (!targets.every((item) => ALL_TARGETS.includes(item))) {
 		throw new Error(`Unknown Minecraft target for cache key: ${target}`);
 	}
 	const files = [...COMMON_FILES, ...targets.flatMap(targetFiles)].sort();

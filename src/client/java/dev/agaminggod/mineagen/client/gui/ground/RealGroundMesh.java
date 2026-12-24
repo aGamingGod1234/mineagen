@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.client.gui.ground;
 
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexSorting;
+import dev.agaminggod.mineagen.client.compat.WindowVertices;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -21,9 +22,6 @@ import org.joml.Matrix4f;
  * in blocks. Built on a worker. The window looks along one fixed line, so see-through quads are put in order once.
  */
 public final class RealGroundMesh {
-	/** The bytes of one vertex begin with its place, three floats. */
-	private static final int PLACE = 3 * Float.BYTES;
-
 	/** {@code order} is null where any order will do. */
 	public record Layer(byte[] vertices, int quads, int[] order) {
 	}
@@ -45,7 +43,7 @@ public final class RealGroundMesh {
 				SectionCompiler.Results made = compiler.compile(section, region, VertexSorting.DISTANCE_TO_ORIGIN, pack);
 				for (Map.Entry<ChunkSectionLayer, MeshData> part : made.renderedLayers.entrySet()) {
 					int count = part.getValue().drawState().vertexCount();
-					parts.computeIfAbsent(part.getKey(), any -> new ArrayList<>()).add(moved(part.getValue().vertexBuffer(), count,
+					parts.computeIfAbsent(part.getKey(), any -> new ArrayList<>()).add(WindowVertices.moved(part.getValue().vertexBuffer(), count / 4,
 							section.minBlockX() - cells.x, section.minBlockY() - cells.y, section.minBlockZ() - cells.z));
 					vertices.merge(part.getKey(), count, Integer::sum);
 				}
@@ -58,45 +56,20 @@ public final class RealGroundMesh {
 		}
 		Matrix4f view = view(camera);
 		parts.forEach((layer, list) -> {
-			byte[] all = join(list);
+			byte[] all = WindowVertices.join(list);
 			int quads = vertices.get(layer) / 4;
 			layers.put(layer, new Layer(all, quads, layer == ChunkSectionLayer.TRANSLUCENT ? farToNear(all, quads, view) : null));
 		});
 	}
 
-	/** A copy of the section's vertices, counted from the picture's origin instead of the section's corner. */
-	private static byte[] moved(ByteBuffer from, int count, int x, int y, int z) {
-		byte[] copy = new byte[from.remaining()];
-		from.duplicate().get(copy);
-		ByteBuffer to = ByteBuffer.wrap(copy).order(ByteOrder.nativeOrder());
-		int size = copy.length / count;
-		for (int at = 0; at + PLACE <= copy.length; at += size) {
-			to.putFloat(at, to.getFloat(at) + x);
-			to.putFloat(at + 4, to.getFloat(at + 4) + y);
-			to.putFloat(at + 8, to.getFloat(at + 8) + z);
-		}
-		return copy;
-	}
-
-	private static byte[] join(List<byte[]> parts) {
-		byte[] all = new byte[parts.stream().mapToInt(part -> part.length).sum()];
-		int at = 0;
-		for (byte[] part : parts) {
-			System.arraycopy(part, 0, all, at, part.length);
-			at += part.length;
-		}
-		return all;
-	}
-
 	private static int[] farToNear(byte[] vertices, int quads, Matrix4f view) {
 		ByteBuffer from = ByteBuffer.wrap(vertices).order(ByteOrder.nativeOrder());
-		int size = vertices.length / (quads * 4);
 		// The nearness as sortable bits above, the quad's number below.
 		long[] keys = new long[quads];
 		for (int quad = 0; quad < quads; quad++) {
 			float near = 0;
 			for (int corner = 0; corner < 4; corner++) {
-				int at = (quad * 4 + corner) * size;
+				int at = WindowVertices.place(vertices.length, quads, quad * 4 + corner);
 				near += view.m02() * from.getFloat(at) + view.m12() * from.getFloat(at + 4) + view.m22() * from.getFloat(at + 8);
 			}
 			keys[quad] = (long) Math.round(near * 1_000) << 32 | quad;

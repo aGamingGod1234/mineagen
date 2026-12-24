@@ -1,11 +1,11 @@
 package dev.agaminggod.mineagen.client.gui;
 
+import dev.agaminggod.mineagen.client.compat.McClientCompat;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -64,7 +64,7 @@ public final class BrandMarks {
 		graphics.pose().translate(x, y);
 		float factor = (float) scale / set;
 		graphics.pose().scale(factor / scale, factor / scale);
-		graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite(mark, height, set), 0, 0, width * set, height * set, 0xFFFFFFFF);
+		graphics.blitSprite(McClientCompat.GUI_TEXTURED, sprite(mark, height, set), 0, 0, width * set, height * set, 0xFFFFFFFF);
 		graphics.pose().popMatrix();
 		return width;
 	}

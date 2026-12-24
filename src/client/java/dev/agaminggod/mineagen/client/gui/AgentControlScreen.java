@@ -4,6 +4,8 @@ import dev.agaminggod.mineagen.agent.AgentConstants;
 import dev.agaminggod.mineagen.agent.AgentGameMode;
 import dev.agaminggod.mineagen.agent.AgentModelNames;
 import dev.agaminggod.mineagen.agent.AgentVisualIdentity;
+import dev.agaminggod.mineagen.client.compat.McClientCompat;
+import dev.agaminggod.mineagen.client.compat.McScreen;
 import dev.agaminggod.mineagen.client.control.AgentControlClient;
 import dev.agaminggod.mineagen.client.gui.widget.BoardTab;
 import dev.agaminggod.mineagen.client.gui.widget.ComputePill;
@@ -48,7 +50,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import com.mojang.blaze3d.platform.InputConstants;
 
-public final class AgentControlScreen extends Screen {
+public final class AgentControlScreen extends McScreen {
 	private static final int PANEL = ConsoleTheme.PANEL;
 	private static final int BACKDROP = ConsoleTheme.BACKDROP;
 	private static final int TEXT = ConsoleTheme.TEXT;
@@ -443,7 +445,7 @@ public final class AgentControlScreen extends Screen {
 		panelTakesFocus = false;
 		List<AbstractWidget> panel = menuOpen ? menuWidgets : computeOpen ? drawerWidgets : List.of();
 		if (takesFocus && !panel.isEmpty()) {
-			panel.stream().filter(widget -> widget.active && widget.visible).findFirst().ifPresent(this::setInitialFocus);
+			panel.stream().filter(widget -> widget.active && McClientCompat.visible(widget)).findFirst().ifPresent(this::setInitialFocus);
 			return;
 		}
 		AbstractWidget opener = inMenu && !menuOpen ? menuButton : inDrawer && !computeOpen ? computePill : null;
@@ -797,7 +799,7 @@ public final class AgentControlScreen extends Screen {
 		Rail rail = buildRail(drawer.left() + DRAWER_PAD, railView.top() + 2 - railScroll, railWidth);
 		if (computeOpen) {
 			addRailWidgets(rail);
-			for (AbstractWidget widget : drawerWidgets) widget.visible = widget.getY() >= railView.top() && widget.getBottom() <= railView.bottom();
+			for (AbstractWidget widget : drawerWidgets) McClientCompat.setVisible(widget, widget.getY() >= railView.top() && widget.getBottom() <= railView.bottom());
 		}
 		addTabs(agents, tabsLeft, computePill.getX() - 6, frameBounds.top());
 		addRenderableWidget(computePill);
@@ -832,10 +834,10 @@ public final class AgentControlScreen extends Screen {
 		for (int index = underStart; index < children().size(); index++) {
 			if (menuWidgets.contains(children().get(index))) continue;
 			if (children().get(index) instanceof AbstractWidget widget
-					&& (computeOpen && overlaps(widget, drawer) || menuOpen && overlaps(widget, menu))) widget.visible = false;
+					&& (computeOpen && overlaps(widget, drawer) || menuOpen && overlaps(widget, menu))) McClientCompat.setVisible(widget, false);
 		}
 		if (computeOpen) for (var child : children()) {
-			if (child instanceof ConsoleButton button && !drawerWidgets.contains(button) && overlaps(button, drawer)) button.visible = false;
+			if (child instanceof ConsoleButton button && !drawerWidgets.contains(button) && overlaps(button, drawer)) McClientCompat.setVisible(button, false);
 		}
 		board = new Board(layout, railView, rail, railScrollMaximum, menu, menuLines, buttonsLeft, idle, frame != null && frame.dead());
 	}
@@ -1067,7 +1069,7 @@ public final class AgentControlScreen extends Screen {
 			ConsoleText.text(graphics, font, ConsoleText.fit(font, line, room), menu.left() + MENU_PAD, y, MUTED);
 			y += MENU_LINE;
 		}
-		for (AbstractWidget widget : menuWidgets) widget.extractRenderState(graphics, mouseX, mouseY, partialTick);
+		for (AbstractWidget widget : menuWidgets) McClientCompat.draw(widget, graphics, mouseX, mouseY, partialTick);
 	}
 
 	/** Three task ideas for an idle bot; a click fills the task box. */
@@ -1423,7 +1425,7 @@ public final class AgentControlScreen extends Screen {
 		graphics.enableScissor(view.left(), view.top(), view.right(), view.bottom());
 		try {
 			renderRail(graphics, current);
-			for (AbstractWidget widget : drawerWidgets) widget.extractRenderState(graphics, mouseX, mouseY, partialTick);
+			for (AbstractWidget widget : drawerWidgets) McClientCompat.draw(widget, graphics, mouseX, mouseY, partialTick);
 		} finally {
 			graphics.disableScissor();
 		}
@@ -1800,7 +1802,7 @@ public final class AgentControlScreen extends Screen {
 		createBodyWidgets.clear();
 		for (var child : children().subList(bodyStart, children().size())) {
 			if (child instanceof AbstractWidget widget) {
-				widget.visible = widget.getY() >= layout.contentTop() && widget.getBottom() <= layout.contentBottom();
+				McClientCompat.setVisible(widget, widget.getY() >= layout.contentTop() && widget.getBottom() <= layout.contentBottom());
 				createBodyWidgets.add(widget);
 			}
 		}

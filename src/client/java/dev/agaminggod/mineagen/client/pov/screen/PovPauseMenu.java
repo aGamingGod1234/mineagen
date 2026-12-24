@@ -27,7 +27,7 @@ final class PovPauseMenu {
 		List<AbstractWidget> widgets = Screens.getWidgets(screen);
 		// The pause layout differs between 26.x drops and mods add rows, so the button goes under the lowest.
 		int bottom = 0;
-		for (AbstractWidget widget : widgets) if (widget.visible) bottom = Math.max(bottom, widget.getBottom());
+		for (AbstractWidget widget : widgets) if (McClientCompat.visible(widget)) bottom = Math.max(bottom, widget.getBottom());
 		int y = bottom + GAP;
 		Button.Builder builder = Button.builder(LEAVE, button -> leave(client));
 		if (bottom > 0 && y + BUTTON_HEIGHT <= height - GAP) builder.bounds((width - FULL_WIDTH) / 2, y, FULL_WIDTH, BUTTON_HEIGHT);

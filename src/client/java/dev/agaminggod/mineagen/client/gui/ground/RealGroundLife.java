@@ -135,7 +135,7 @@ final class RealGroundLife {
 				pos.setY(y);
 				int brightness = level.getMaxLocalRawBrightness(pos);
 				if (shape.isEmpty() || brightness <= 3) continue;
-				float alpha = Mth.clamp((SHADOW - (float) (state.y - y) * .5F) * .5F * Lightmap.getBrightness(level.dimensionType(), brightness), 0F, 1F);
+				float alpha = Math.clamp((SHADOW - (float) (state.y - y) * .5F) * .5F * Lightmap.getBrightness(level.dimensionType(), brightness), 0F, 1F);
 				state.shadowPieces.add(new EntityRenderState.ShadowPiece((float) (x - state.x), (float) (y - state.y) + LIFT, (float) (z - state.z), shape, alpha));
 			}
 		}

@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.client.gui;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentModelNames;
+import dev.agaminggod.mineagen.client.compat.McClientCompat;
 import dev.agaminggod.mineagen.client.control.PlanItemIcons;
 import dev.agaminggod.mineagen.client.gui.ground.GroundWindow;
 import dev.agaminggod.mineagen.control.AgentControlAgent;
@@ -15,7 +16,6 @@ import java.util.Locale;
 import java.util.Map;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
@@ -206,9 +206,9 @@ final class BoardLiveView {
 		int bar = y + 11;
 		// The hotbar when this client runs the world, else what it is sent: armour and both hands.
 		if (body.knowsHotbar()) {
-			graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HOTBAR, x, bar, HOTBAR_WIDTH, 22);
+			graphics.blitSprite(McClientCompat.GUI_TEXTURED, HOTBAR, x, bar, HOTBAR_WIDTH, 22);
 			if (body.selectedSlot() >= 0 && body.selectedSlot() < 9) {
-				graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HOTBAR_SELECTION, x - 1 + body.selectedSlot() * 20, bar - 1, 24, 23);
+				graphics.blitSprite(McClientCompat.GUI_TEXTURED, HOTBAR_SELECTION, x - 1 + body.selectedSlot() * 20, bar - 1, 24, 23);
 			}
 			for (int slot = 0; slot < 9; slot++) item(graphics, body.hotbar().get(slot), x + 3 + slot * 20, bar + 3);
 			return;
@@ -216,7 +216,7 @@ final class BoardLiveView {
 		int slots = body.equipment().size();
 		int first = x + (HOTBAR_WIDTH - slots * 18) / 2;
 		for (int index = 0; index < slots; index++) {
-			graphics.blitSprite(RenderPipelines.GUI_TEXTURED, SLOT, first + index * 18, bar + 2, 18, 18);
+			graphics.blitSprite(McClientCompat.GUI_TEXTURED, SLOT, first + index * 18, bar + 2, 18, 18);
 			item(graphics, body.equipment().get(index), first + index * 18 + 1, bar + 3);
 		}
 	}
@@ -232,9 +232,9 @@ final class BoardLiveView {
 		int halves = Math.round(health);
 		for (int index = 0; index < containers; index++) {
 			int hx = x + index * 8;
-			graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HEART_CONTAINER, hx, y, 9, 9);
-			if (halves >= index * 2 + 2) graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HEART_FULL, hx, y, 9, 9);
-			else if (halves == index * 2 + 1) graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HEART_HALF, hx, y, 9, 9);
+			graphics.blitSprite(McClientCompat.GUI_TEXTURED, HEART_CONTAINER, hx, y, 9, 9);
+			if (halves >= index * 2 + 2) graphics.blitSprite(McClientCompat.GUI_TEXTURED, HEART_FULL, hx, y, 9, 9);
+			else if (halves == index * 2 + 1) graphics.blitSprite(McClientCompat.GUI_TEXTURED, HEART_HALF, hx, y, 9, 9);
 		}
 	}
 
@@ -242,9 +242,9 @@ final class BoardLiveView {
 	private static void food(GuiGraphicsExtractor graphics, int last, int y, int food) {
 		for (int index = 0; index < 10; index++) {
 			int fx = last - index * 8;
-			graphics.blitSprite(RenderPipelines.GUI_TEXTURED, FOOD_EMPTY, fx, y, 9, 9);
-			if (food >= index * 2 + 2) graphics.blitSprite(RenderPipelines.GUI_TEXTURED, FOOD_FULL, fx, y, 9, 9);
-			else if (food == index * 2 + 1) graphics.blitSprite(RenderPipelines.GUI_TEXTURED, FOOD_HALF, fx, y, 9, 9);
+			graphics.blitSprite(McClientCompat.GUI_TEXTURED, FOOD_EMPTY, fx, y, 9, 9);
+			if (food >= index * 2 + 2) graphics.blitSprite(McClientCompat.GUI_TEXTURED, FOOD_FULL, fx, y, 9, 9);
+			else if (food == index * 2 + 1) graphics.blitSprite(McClientCompat.GUI_TEXTURED, FOOD_HALF, fx, y, 9, 9);
 		}
 	}
 
@@ -252,7 +252,7 @@ final class BoardLiveView {
 		for (int index = 0; index < 10; index++) {
 			int ax = x + index * 8;
 			Identifier sprite = armor >= index * 2 + 2 ? ARMOR_FULL : armor == index * 2 + 1 ? ARMOR_HALF : ARMOR_EMPTY;
-			graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, ax, y, 9, 9);
+			graphics.blitSprite(McClientCompat.GUI_TEXTURED, sprite, ax, y, 9, 9);
 		}
 	}
 

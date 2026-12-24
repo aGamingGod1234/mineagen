@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.client.gui.widget;
 
+import dev.agaminggod.mineagen.client.compat.McEditBox;
 import dev.agaminggod.mineagen.client.gui.ConsoleFocusTarget;
 import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
 import dev.agaminggod.mineagen.client.gui.ConsoleTheme;
@@ -7,11 +8,10 @@ import dev.agaminggod.mineagen.client.gui.ConsoleText;
 import java.util.Objects;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 
 /** Single-line editor in the control center's colours. */
-public final class ConsoleEditBox extends EditBox implements ConsoleFocusTarget {
+public final class ConsoleEditBox extends McEditBox implements ConsoleFocusTarget {
 	private static final int HORIZONTAL_PADDING = 8;
 	private final Font font;
 	private boolean secret;

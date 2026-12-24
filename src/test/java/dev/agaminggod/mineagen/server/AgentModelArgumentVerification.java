@@ -15,13 +15,9 @@ public final class AgentModelArgumentVerification {
 		String quotedModel = AgentModelArgumentType.model().parse(quotedReader);
 		if (!"example-org/model-1".equals(quotedModel)) throw new AssertionError("quoted model token was not unwrapped: " + quotedModel);
 		if (quotedReader.getCursor() != "\"example-org/model-1\"".length()) throw new AssertionError("quoted model parser consumed the reasoning token");
-		if (AgentModelArgumentType.networkInfo() == null) {
-			throw new AssertionError("model argument network serializer was not defined");
+		if (!dev.agaminggod.mineagen.compat.ModelArgument.travels()) {
+			throw new AssertionError("model argument has no network form a client can read back");
 		}
-		if (AgentModelArgumentType.networkInfo().unpack(AgentModelArgumentType.model()).type()
-				!= AgentModelArgumentType.networkInfo()) {
-			throw new AssertionError("model argument serializer template did not retain its type");
-		}
-		return 6;
+		return 5;
 	}
 }

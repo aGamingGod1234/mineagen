@@ -84,7 +84,7 @@ public final class ServerLookController implements ServerController {
 		double dz = point.z - eye.z;
 		double horizontal = Math.sqrt(dx * dx + dz * dz);
 		float yaw = Mth.wrapDegrees((float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F);
-		float pitch = Mth.clamp(Mth.wrapDegrees((float) (-(Mth.atan2(dy, horizontal) * Mth.RAD_TO_DEG))), -90.0F, 90.0F);
+		float pitch = Math.clamp(Mth.wrapDegrees((float) (-(Mth.atan2(dy, horizontal) * Mth.RAD_TO_DEG))), -90.0F, 90.0F);
 		return new Angles(yaw, pitch);
 	}
 

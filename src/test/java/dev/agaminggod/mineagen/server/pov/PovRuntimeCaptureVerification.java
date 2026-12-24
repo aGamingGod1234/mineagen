@@ -183,7 +183,7 @@ public final class PovRuntimeCaptureVerification {
 		FixtureContainerMenu() {
 			super(net.minecraft.world.inventory.MenuType.GENERIC_9x1, 5);
 			var container = new net.minecraft.world.SimpleContainer(9);
-			for (int index = 0; index < 9; index++) addSlot(new net.minecraft.world.inventory.Slot(container, index, 0, 0));
+			for (int index = 0; index < 9; index++) addSlot(new dev.agaminggod.mineagen.compat.TestSlot(container, index));
 		}
 		@Override public ItemStack quickMoveStack(Player player, int slot) { return ItemStack.EMPTY; }
 		@Override public boolean stillValid(Player player) { return true; }

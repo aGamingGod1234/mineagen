@@ -37,7 +37,7 @@ public final class AgentInputStates {
 		Vec3 delta = target.subtract(player.getEyePosition());
 		double horizontal = Math.sqrt(delta.x * delta.x + delta.z * delta.z);
 		float yaw = Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-delta.x, delta.z)));
-		float pitch = Mth.clamp((float) -Math.toDegrees(Math.atan2(delta.y, horizontal)), -90.0F, 90.0F);
+		float pitch = Math.clamp((float) -Math.toDegrees(Math.atan2(delta.y, horizontal)), -90.0F, 90.0F);
 		return new AgentInputState(
 				forward, strafe, jump, sneak, sprint, attack, use,
 				yaw, pitch, player.getInventory().getSelectedSlot(), hand
@@ -96,10 +96,10 @@ public final class AgentInputStates {
 
 	public static float turnPitch(float current, float target) {
 		if (!Float.isFinite(current) || !Float.isFinite(target)) throw new IllegalArgumentException("angles must be finite");
-		float clampedTarget = Mth.clamp(target, -90.0F, 90.0F);
+		float clampedTarget = Math.clamp(target, -90.0F, 90.0F);
 		float delta = clampedTarget - current;
 		float step = turnStep(delta);
-		return step == delta ? clampedTarget : Mth.clamp(current + step, -90.0F, 90.0F);
+		return step == delta ? clampedTarget : Math.clamp(current + step, -90.0F, 90.0F);
 	}
 
 	/** Signed eased step for a remaining turn; returns {@code delta} itself when this tick finishes it. */

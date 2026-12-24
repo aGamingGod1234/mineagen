@@ -1,6 +1,5 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
-import carpet.fakes.ServerPlayerInterface;
 import carpet.helpers.EntityPlayerActionPack;
 import com.google.gson.JsonObject;
 import java.io.IOException;
@@ -371,7 +370,7 @@ public final class EndermanHuntTickVerification {
 		assertions++;
 	}
 
-	static final class ForestLevel extends ServerLevel {
+	static final class ForestLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		private int fixtureEntityIds = 200_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }
 		private MinecraftServer server;
@@ -433,7 +432,7 @@ public final class EndermanHuntTickVerification {
 		}
 	}
 
-	private static final class ForestPlayer extends ServerPlayer implements ServerPlayerInterface, ForestBody {
+	private static final class ForestPlayer extends ServerPlayer implements dev.agaminggod.mineagen.compat.TestCarpetPlayer, ForestBody {
 		private ForestLevel fixtureLevel;
 		private EntityPlayerActionPack pack;
 		private float health;
@@ -470,6 +469,7 @@ public final class EndermanHuntTickVerification {
 		@Override public void attack(Entity target) { }
 		@Override public void setShiftKeyDown(boolean value) { }
 		@Override public void setSprinting(boolean value) { }
+		@Override public boolean isSprinting() { return false; }
 		@Override public boolean isShiftKeyDown() { return false; }
 		@Override public boolean isEyeInFluid(net.minecraft.tags.TagKey<net.minecraft.world.level.material.Fluid> fluid) { return false; }
 	}

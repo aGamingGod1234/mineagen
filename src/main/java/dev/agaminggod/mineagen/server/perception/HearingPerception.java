@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.world.WorldMutationRevisionAccess;
 import java.util.ArrayList;
@@ -31,7 +32,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.core.Direction;
-import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 
@@ -211,8 +211,8 @@ public final class HearingPerception {
 	static boolean mayEmit(BlockState state) {
 		FluidState fluid = state.getFluidState();
 		if (!fluid.isEmpty()) {
-			if (Fluids.LAVA.isSame(fluid.getType())) return true;
-			if (Fluids.WATER.isSame(fluid.getType()) && flowingNotFalling(fluid)) return true;
+			if (McCompat.sameFluid(Fluids.LAVA, fluid.getType())) return true;
+			if (McCompat.sameFluid(Fluids.WATER, fluid.getType()) && flowingNotFalling(fluid)) return true;
 		}
 		return state.is(Blocks.BUBBLE_COLUMN) || state.getBlock() instanceof BaseFireBlock || state.is(Blocks.NETHER_PORTAL)
 				|| state.getBlock() instanceof CampfireBlock && state.getValue(CampfireBlock.LIT)
@@ -220,20 +220,20 @@ public final class HearingPerception {
 	}
 
 	private static boolean flowingNotFalling(FluidState fluid) {
-		return !fluid.isSource() && !(fluid.hasProperty(FlowingFluid.FALLING) && fluid.getValue(FlowingFluid.FALLING));
+		return !fluid.isSource() && !McCompat.falling(fluid);
 	}
 
 	/** The vanilla client chance rules (LavaFluid, WaterFluid, BubbleColumn, BaseFire, Campfire, NetherPortal, PointedDripstone). */
 	static void classify(BlockState state, int x, int y, int z, StateLookup lookup, boolean dryDripLava, boolean mudEvaporates,
 			List<AmbientSource> out) {
 		FluidState fluid = state.getFluidState();
-		if (!fluid.isEmpty() && Fluids.LAVA.isSame(fluid.getType())) {
+		if (!fluid.isEmpty() && McCompat.sameFluid(Fluids.LAVA, fluid.getType())) {
 			// LavaFluid.animateTick: only lava open to air above pops (1/100) and rumbles (1/200), at 0.2-0.4 volume.
 			if (lookup.get(x, y + 1, z).isAir()) {
 				out.add(new AmbientSource(LAVA_POP, x, y, z, 1.0D / 100.0D, x + 0.5D, y + 1.0D, z + 0.5D, 0.3F));
 				out.add(new AmbientSource(LAVA_AMBIENT, x, y, z, 1.0D / 200.0D, x, y, z, 0.3F));
 			}
-		} else if (!fluid.isEmpty() && Fluids.WATER.isSame(fluid.getType()) && flowingNotFalling(fluid)) {
+		} else if (!fluid.isEmpty() && McCompat.sameFluid(Fluids.WATER, fluid.getType()) && flowingNotFalling(fluid)) {
 			out.add(new AmbientSource(WATER_AMBIENT, x, y, z, 1.0D / 64.0D, x + 0.5D, y + 0.5D, z + 0.5D, 0.875F));
 		}
 		if (state.is(Blocks.BUBBLE_COLUMN)) {
@@ -267,8 +267,8 @@ public final class HearingPerception {
 		if (!found) return;
 		BlockState source = lookup.get(x, rootY + 1, z);
 		FluidState fluid = source.getFluidState();
-		boolean lava = !fluid.isEmpty() && Fluids.LAVA.isSame(fluid.getType());
-		boolean water = source.is(Blocks.MUD) && !mudEvaporates || !fluid.isEmpty() && Fluids.WATER.isSame(fluid.getType());
+		boolean lava = !fluid.isEmpty() && McCompat.sameFluid(Fluids.LAVA, fluid.getType());
+		boolean water = source.is(Blocks.MUD) && !mudEvaporates || !fluid.isEmpty() && McCompat.sameFluid(Fluids.WATER, fluid.getType());
 		double chance = lava || water ? 0.12D : 0.02D;
 		String sound = lava || !water && dryDripLava ? DRIP_LAVA : DRIP_WATER;
 		int landY = y - 1;

@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime;
 
 import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.perception.PoolMemory;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
@@ -353,7 +354,7 @@ public final class ServerCastObsidianController implements ServerController {
 
 	private boolean knownLava(ServerPlayer player, BlockPos at) {
 		BlockState state = known(player, at);
-		return state != null && state.getFluidState().isSource() && state.getFluidState().getType().isSame(Fluids.LAVA);
+		return state != null && state.getFluidState().isSource() && McCompat.sameFluid(state.getFluidState().getType(), Fluids.LAVA);
 	}
 
 	private Function<BlockPos, BlockState> knownView(ServerPlayer player) {
@@ -544,7 +545,7 @@ public final class ServerCastObsidianController implements ServerController {
 
 	private static boolean sourceLava(Function<BlockPos, BlockState> known, BlockPos p) {
 		BlockState s = known.apply(p);
-		return s != null && s.getFluidState().isSource() && s.getFluidState().getType().isSame(Fluids.LAVA);
+		return s != null && s.getFluidState().isSource() && McCompat.sameFluid(s.getFluidState().getType(), Fluids.LAVA);
 	}
 
 	private BlockPos frontSpot(ServerPlayer player, ServerLevel level) {
@@ -1008,7 +1009,7 @@ public final class ServerCastObsidianController implements ServerController {
 	static boolean cooledKnown(Function<BlockPos, BlockState> known, BlockPos cell) {
 		for (Direction side : COOLING) {
 			BlockState state = known.apply(cell.relative(side));
-			if (state != null && state.getFluidState().getType().isSame(Fluids.WATER)) return true;
+			if (state != null && McCompat.sameFluid(state.getFluidState().getType(), Fluids.WATER)) return true;
 		}
 		return false;
 	}
@@ -1021,7 +1022,7 @@ public final class ServerCastObsidianController implements ServerController {
 		// Recalled air may predate the body's own pour: only fresh sight can say the source is gone.
 		if (!terrain.seesNow(water.getX(), water.getY(), water.getZ())) return false;
 		BlockState state = terrain.known(water.getX(), water.getY(), water.getZ());
-		return state != null && !(state.getFluidState().isSource() && state.getFluidState().getType().isSame(Fluids.WATER));
+		return state != null && !(state.getFluidState().isSource() && McCompat.sameFluid(state.getFluidState().getType(), Fluids.WATER));
 	}
 
 	private TickResult pourWaterFor(ServerPlayer player, ServerLevel level, BlockPos cell, long now) {
@@ -1205,7 +1206,7 @@ public final class ServerCastObsidianController implements ServerController {
 				if (at.equals(water)) return Blocks.WATER.defaultBlockState();
 				if (at.equals(cast)) return Blocks.OBSIDIAN.defaultBlockState();
 				BlockState state = known.apply(at);
-				if (state != null && state.getFluidState().getType().isSame(Fluids.LAVA)) {
+				if (state != null && McCompat.sameFluid(state.getFluidState().getType(), Fluids.LAVA)) {
 					boolean source = state.getFluidState().isSource();
 					// Lava touching water beside or above it hardens immediately, including flow into cobblestone.
 					boolean cooled = at.equals(water.below()) || at.getY() == water.getY()
@@ -1466,11 +1467,11 @@ public final class ServerCastObsidianController implements ServerController {
 		for (BlockPos body : new BlockPos[] { at, at.above() }) {
 			BlockState s = known.apply(body);
 			FluidState fluid = s == null ? null : s.getFluidState();
-			if (s == null || !s.getCollisionShape(shapes, body).isEmpty() || !fluid.isEmpty() && (fluid.isSource() || !fluid.getType().isSame(Fluids.WATER))) return false;
+			if (s == null || !s.getCollisionShape(shapes, body).isEmpty() || !fluid.isEmpty() && (fluid.isSource() || !McCompat.sameFluid(fluid.getType(), Fluids.WATER))) return false;
 		}
 		for (Direction d : Direction.Plane.HORIZONTAL) {
 			BlockState side = known.apply(at.relative(d));
-			if (side != null && side.getFluidState().getType().isSame(Fluids.LAVA)) return false;
+			if (side != null && McCompat.sameFluid(side.getFluidState().getType(), Fluids.LAVA)) return false;
 		}
 		return true;
 	}
@@ -1490,7 +1491,7 @@ public final class ServerCastObsidianController implements ServerController {
 	}
 
 	static boolean knownLavaSource(BlockState known) {
-		return known != null && known.getFluidState().isSource() && known.getFluidState().getType().isSame(Fluids.LAVA);
+		return known != null && known.getFluidState().isSource() && McCompat.sameFluid(known.getFluidState().getType(), Fluids.LAVA);
 	}
 
 	/** {@code known} for cells remembered as or now a lava source, else null: live state only skips the sight ray. */

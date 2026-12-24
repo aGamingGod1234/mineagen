@@ -14,7 +14,7 @@ Models take seconds to answer, so a fast layer runs in the game in the meantime.
 
 ## What you need
 
-- Minecraft Java Edition 26.1, 26.1.1, 26.1.2, 26.2 or 26.3.
+- Minecraft Java Edition 26.1, 26.1.1, 26.1.2, 26.2, 26.3, 26.4 or 26.4.1.
 - Fabric Loader 0.20.1 or newer, Fabric API and Fabric Carpet.
 - Java 25 and Node.js 22 or newer. The Windows package includes Node.js.
 - The Codex CLI or Claude Code, installed and signed in on the machine that runs the world. Mineagen uses that login.
@@ -89,7 +89,7 @@ To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 - **Live windows.** From the control center you can open a plan window with the agent's task map and a model terminal with its output and tool calls.
 - **Voice.** With Mineagen Voice and Simple Voice Chat, agents speak their replies out loud near their body and can hear players who turn on consent. Speech uses OpenAI text-to-speech and transcription with your own OpenAI API key.
 - **Skins.** Codex agents wear an OpenAI skin and Claude agents a Claude skin, so you can tell them apart.
-- **Several Minecraft versions.** One source tree builds for 26.1.x, 26.2 and 26.3.
+- **Several Minecraft versions.** One source tree builds for 26.1.x, 26.2, 26.3 and 26.4.x.
 
 ## Status and limits
 

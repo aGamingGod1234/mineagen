@@ -413,7 +413,9 @@ tasks.named('test') {
 	failOnNoDiscoveredTests = false
 }
 
-if (!defaultTarget) {
+// Furnace fuel became an item component in 26.3; before it, each furnace type has its own fuel rule.
+def olderFurnaces = project.mc_compat in ['26.1', '26.2']
+if (olderFurnaces) {
 	tasks.register('verifyFurnaceFuelDuration', JavaExec) {
 		group = 'verification'
 		description = 'Checks subtype-specific furnace fuel duration on older Minecraft targets.'
@@ -660,7 +662,7 @@ tasks.register('verifyMixinTargets', Exec) {
 }
 
 tasks.named('check') {
-	if (!defaultTarget) dependsOn tasks.named('verifyFurnaceFuelDuration')
+	if (olderFurnaces) dependsOn tasks.named('verifyFurnaceFuelDuration')
 	dependsOn tasks.named('verifyStrategyKnowledge')
 	dependsOn tasks.named('verifyCore'), tasks.named('verifyClientMixins'), tasks.named('verifyPovMixins'), tasks.named('verifyEntrypoints'), ':voice-addon:check'
 	dependsOn tasks.named('verifyClientAwt')

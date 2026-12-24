@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.client.gui.widget;
 
 import dev.agaminggod.mineagen.agent.AgentVisualIdentity;
+import dev.agaminggod.mineagen.client.compat.McWidget;
 import dev.agaminggod.mineagen.client.gui.AgentRosterGridLayout.Bounds;
 import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
 import dev.agaminggod.mineagen.client.gui.ConsoleFocusTarget;
@@ -16,7 +17,6 @@ import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.KeyEvent;
@@ -25,7 +25,7 @@ import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.platform.InputConstants;
 
 /** One agent portrait that emits roster intents without owning roster state. */
-public final class AgentRosterTile extends AbstractWidget implements ConsoleFocusTarget {
+public final class AgentRosterTile extends McWidget implements ConsoleFocusTarget {
 	private static final String ELLIPSIS = "…";
 	private static final int FACE_MAXIMUM = 32;
 	private static final int TEXT_GAP = 7;
