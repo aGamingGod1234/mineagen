@@ -230,7 +230,7 @@ public final class DigOrderVerification {
 		}
 
 		/** Rooms of air on and beside the way, some with a pool of lava or water on the floor. */
-		void caves(Random random, Pattern pattern, Direction heading, int far, Way way) {
+		void caves(Random random, Pattern pattern, Direction heading, int far, Way way) throws Exception {
 			int slope = pattern == Pattern.TUNNEL ? 0 : pattern.down() ? -1 : 1;
 			for (int room = 2 + random.nextInt(4); room > 0; room--) {
 				int along = 2 + random.nextInt(far);
