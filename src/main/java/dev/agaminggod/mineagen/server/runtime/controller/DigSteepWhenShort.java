@@ -23,14 +23,16 @@ final class DigSteepWhenShort {
 	 * Whether the next step down is a steep one.
 	 *
 	 * @param steep    whether the steps are steep now: they stay so until stairs are enough again
+	 * @param round    whether the dig is on its way round water, lava or a cave: a steep step cannot be stepped back up, and
+	 *                 stepping back is how it gets out when every side is wet
 	 * @param levels   levels still to go
 	 * @param across   blocks still to go sideways to the order's x and z: steep steps go half as far, so they must not miss it
 	 * @param blocks   blocks the order still allows
 	 * @param msLeft   time the order still allows
 	 * @param msABlock what a block takes this dig
 	 */
-	static boolean steep(boolean steep, int levels, int across, int blocks, long msLeft, long msABlock) {
-		if (levels < 2 || across > levels / 2) return false;
+	static boolean steep(boolean steep, boolean round, int levels, int across, int blocks, long msLeft, long msABlock) {
+		if (round || levels < 2 || across > levels / 2) return false;
 		if (enough(stairBlocks(levels), blocks, msLeft, msABlock)) return false;
 		return steep || enough(steepBlocks(levels), blocks, msLeft, msABlock);
 	}

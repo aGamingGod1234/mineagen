@@ -164,6 +164,8 @@ public final class ServerDigController implements ServerController {
 	/** dig.steepWhenShort: a dig down whose order names no shape may go on in steep steps; the level where the first began. */
 	private boolean steepWhenShort;
 	private Integer steepFromY;
+	/** Where the steep steps last went back to stairs, or null while they go on. */
+	private Integer steepToY;
 	/** The shape being dug now: the requested pattern, or steep_down once a shaft passes maxShaftY. */
 	private Pattern active;
 	/** A shaft goes on as steep_down at or below this y, where lava lakes and aquifer lava are common. */
@@ -1035,7 +1037,7 @@ public final class ServerDigController implements ServerController {
 		long elapsed = dev.agaminggod.mineagen.server.runtime.GameClock.nowMs() - startedAt;
 		int levels = feet.getY() - targetY;
 		int across = (targetX == null ? 0 : Math.abs(targetX - feet.getX())) + (targetZ == null ? 0 : Math.abs(targetZ - feet.getZ()));
-		boolean steep = DigSteepWhenShort.steep(active == Pattern.STEEP_DOWN, levels, across, maxBlocks - blocksMined, timeoutMs - elapsed,
+		boolean steep = DigSteepWhenShort.steep(active == Pattern.STEEP_DOWN, detourSteps > 0, levels, across, maxBlocks - blocksMined, timeoutMs - elapsed,
 				DigSteepWhenShort.msABlock(blocksMined, elapsed));
 		if (steep != (active == Pattern.STEEP_DOWN)) {
 			LOGGER.info("DIG_STEEP {} at={} levels={} blocks={} ms={} mined={}", steep ? "on" : "off", cell(feet), levels, maxBlocks - blocksMined,
@@ -1043,6 +1045,7 @@ public final class ServerDigController implements ServerController {
 		}
 		active = steep ? Pattern.STEEP_DOWN : Pattern.STAIRS_DOWN;
 		if (steep && steepFromY == null) steepFromY = feet.getY();
+		if (steepFromY != null) steepToY = steep ? null : steepToY == null ? (Integer) feet.getY() : steepToY;
 	}
 
 	/** Pickaxe uses a lava search keeps for the work at depth after the way down; the coordinator's stair budget keeps the same. */
@@ -3068,7 +3071,7 @@ public final class ServerDigController implements ServerController {
 		StringBuilder text = new StringBuilder(headline).append(". At ").append(cell(at)).append(", ").append(pattern.wireName())
 				.append(twoColumn ? " (two columns, checks each floor)" : "")
 				.append(shaftEndY != null ? " to y" + shaftEndY + " then steep_down" : "")
-				.append(steepFromY != null ? " with steep steps from y" + steepFromY + " on to stay inside the order's limits (they cannot be walked back up)" : "")
+				.append(steepFromY != null ? " with steep steps from y" + steepFromY + (steepToY == null ? " on" : " to y" + steepToY) + " to stay inside the order's limits (they cannot be walked back up)" : "")
 				.append(" heading ").append(heading == null ? "none" : heading.getName()).append("; ").append(blocksMined).append(" blocks mined in ")
 				.append(steps).append(" steps over ").append(seconds).append(" s (y").append(startY).append(" to y").append(at.getY()).append(')');
 		if (!minedCounts.isEmpty()) text.append("; mined ").append(counts(minedCounts));

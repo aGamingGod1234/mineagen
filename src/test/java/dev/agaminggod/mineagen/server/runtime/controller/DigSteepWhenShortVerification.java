@@ -16,24 +16,26 @@ public final class DigSteepWhenShortVerification {
 
 	public static int verify() {
 		passed = 0;
-		check(!DigSteepWhenShort.steep(false, 30, 0, 90, PLENTY, PACE), "enough blocks for stairs: stairs");
-		check(DigSteepWhenShort.steep(false, 53, 0, 125, PLENTY, PACE), "53 levels with 125 blocks: steep");
-		check(!DigSteepWhenShort.steep(false, 53, 0, 60, PLENTY, PACE), "too few blocks for steep steps too: stairs one can walk back up");
-		check(DigSteepWhenShort.steep(true, 53, 0, 60, PLENTY, PACE), "steep already and still short: no going back and forth");
-		check(!DigSteepWhenShort.steep(true, 30, 0, 90, PLENTY, PACE), "steep until stairs are enough again");
-		check(DigSteepWhenShort.steep(false, 40, 0, 1024, 110_000L, PACE), "40 levels in 110 s: steep");
-		check(!DigSteepWhenShort.steep(false, 40, 0, 1024, 160_000L, PACE), "40 levels in 160 s: stairs");
-		check(!DigSteepWhenShort.steep(false, 40, 21, 100, PLENTY, PACE), "a goal further aside than steep steps get: stairs");
-		check(DigSteepWhenShort.steep(false, 40, 20, 100, PLENTY, PACE), "a goal steep steps still get to");
-		check(!DigSteepWhenShort.steep(true, 1, 0, 1, PLENTY, PACE), "the last single level is a stair, never past the goal");
-		check(!DigSteepWhenShort.steep(true, 0, 0, 0, 0L, PACE), "there already");
+		check(!DigSteepWhenShort.steep(false, false, 30, 0, 90, PLENTY, PACE), "enough blocks for stairs: stairs");
+		check(DigSteepWhenShort.steep(false, false, 53, 0, 125, PLENTY, PACE), "53 levels with 125 blocks: steep");
+		check(!DigSteepWhenShort.steep(false, false, 53, 0, 60, PLENTY, PACE), "too few blocks for steep steps too: stairs one can walk back up");
+		check(DigSteepWhenShort.steep(true, false, 53, 0, 60, PLENTY, PACE), "steep already and still short: no going back and forth");
+		check(!DigSteepWhenShort.steep(true, false, 30, 0, 90, PLENTY, PACE), "steep until stairs are enough again");
+		check(DigSteepWhenShort.steep(false, false, 40, 0, 1024, 110_000L, PACE), "40 levels in 110 s: steep");
+		check(!DigSteepWhenShort.steep(false, false, 40, 0, 1024, 160_000L, PACE), "40 levels in 160 s: stairs");
+		check(!DigSteepWhenShort.steep(false, false, 40, 21, 100, PLENTY, PACE), "a goal further aside than steep steps get: stairs");
+		check(DigSteepWhenShort.steep(false, false, 40, 20, 100, PLENTY, PACE), "a goal steep steps still get to");
+		check(!DigSteepWhenShort.steep(true, false, 1, 0, 1, PLENTY, PACE), "the last single level is a stair, never past the goal");
+		check(!DigSteepWhenShort.steep(true, false, 0, 0, 0, 0L, PACE), "there already");
+		check(!DigSteepWhenShort.steep(false, true, 53, 0, 125, PLENTY, PACE) && !DigSteepWhenShort.steep(true, true, 53, 0, 125, PLENTY, PACE),
+				"on the way round water: stairs, which it can step back up");
 		check(DigSteepWhenShort.msABlock(5, 90_000L) == PACE && DigSteepWhenShort.msABlock(20, 40_000L) == 2_000L, "its own pace once it has one");
 		// Whatever the limit, a dig steered by this rule reaches the level whenever stairs and steep steps together can, and never goes past it.
 		for (int levels = 1; levels <= 64; levels++) for (int blocks = 1; blocks <= 3 * levels; blocks++) {
 			int left = levels, budget = blocks, stairs = 0;
 			boolean steep = false;
 			while (left > 0 && budget > 0) {
-				steep = DigSteepWhenShort.steep(steep, left, 0, budget, PLENTY * 10, PACE);
+				steep = DigSteepWhenShort.steep(steep, false, left, 0, budget, PLENTY * 10, PACE);
 				left -= steep ? 2 : 1;
 				budget -= steep ? 4 : 3;
 				if (!steep) stairs++;
