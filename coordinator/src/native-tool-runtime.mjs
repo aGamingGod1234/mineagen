@@ -1429,6 +1429,19 @@ export class NativeToolRuntime {
 		finally { this.#plans.settle(plan); }
 	}
 
+	/**
+	 * The last checks before a planned move. An obtain or find that loses its plan before its first move stops here: left
+	 * running it had each move refused in turn, then reported the ore as not found or the water as out of reach.
+	 */
+	#mayMove({ plan, tool }, record, reserved = undefined) {
+		if (!plan || this.#planReady(plan, record, reserved)) return true;
+		if (tool.kind === 'obtain' || tool.kind === 'find') {
+			plan.dropped = true;
+			this.interruptBlockingTool(record.agentId, { forkStop: { reasonCode: 'PLAN_INVALIDATED' } });
+		}
+		return false;
+	}
+
 	#planReady(plan, record, reserved = undefined) {
 		if (plan.sent) return true;
 		// A queued chat reserves the communications channel, leaving the body free.
@@ -1441,14 +1454,18 @@ export class NativeToolRuntime {
 		if (request.plan) await this.#plans.wait(request.plan);
 		const followUpReady = request.plan ? this.#planReady(request.plan, record)
 			: !getSwitch('orders.concurrentPlan', this.#environment).value || this.#plans.allowsUnclaimed(record.agentId, predecessor, request.tool);
-		if (!followUpReady) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', predecessor,
-			message: `${toolName(request.tool)} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
+		const dropped = () => ({ state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', predecessor,
+			message: `${toolName(request.tool)} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` });
+		if (!followUpReady) return dropped();
 		const before = this.#habits.beforeOrder('after', request, record);
 		const { turned } = typeof before?.then === 'function' ? await before : before;
 		// An obtain or find keeps the drop checks until its first move is sent (#executeAction); later moves answer to its own.
 		if (turned !== null && request.plan) this.#plans.sent(request.plan);
 		request.onTurn?.();
-		const result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration);
+		let result;
+		try { result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration); }
+		catch (error) { if (!request.plan?.dropped) throw error; }
+		if (request.plan?.dropped) return { ...dropped(), ...(result?.reasonCode === 'DANGER' ? { interruptedBy: 'danger' } : {}) };
 		turned?.onResult?.(result);
 		if (result === null || typeof result !== 'object') return result;
 		const reply = { ...result, predecessor: { actionId: predecessor.actionId, actionType: predecessor.actionType, state: predecessor.state,
@@ -2744,7 +2761,7 @@ export class NativeToolRuntime {
 	}
 
 	async #executeAction(request, record, tool, sequenceIndex = null, waitForCompletion = true, sequenceFinishToken = null, { issued = null, issuer = null, checkLeg = null } = {}) {
-		if (request.plan && !this.#planReady(request.plan, record)) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED',
+		if (!this.#mayMove(request, record)) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', ...(request.plan.dropped ? { interruptedBy: 'fork' } : {}),
 			message: `${tool.actionType} was not started: ${this.#plans.lost(request.plan)}. Send it without after if it is still right.` };
 		// All native routes, including replacement, meet here.
 		tool = constrainNavigationAction(tool, record.currentGoalSpec);
@@ -2875,7 +2892,7 @@ export class NativeToolRuntime {
 			if (this.#registry !== null && (current === null || current === undefined || current.goalRevision !== record.goalRevision)) {
 				throw codedError('STALE_PLAN', 'Native action became stale before bridge send');
 			}
-			if (request.plan && !this.#planReady(request.plan, record, active)) throw codedError('STALE_PLAN', 'Follow-up invalidated before bridge send');
+			if (!this.#mayMove(request, record, active)) throw codedError('STALE_PLAN', 'Follow-up invalidated before bridge send');
 			if (request.plan) this.#plans.sent(request.plan);
 			// A push can change the footing, the count or the dimension while the
 			// dispatch is written. Recheck before letting the body move again.

@@ -131,9 +131,36 @@ test('danger while the first move is being written down drops the order before t
 	runtime.interruptBlockingTool(agentId);
 	hold.resolve();
 	const result = await pending;
-	assert.notEqual(result.state, 'SUCCEEDED', JSON.stringify(result));
+	assert.equal(result.state, 'NOT_STARTED', JSON.stringify(result));
+	assert.match(result.message, /danger came first/);
 	assert.deepEqual(sent.map(order => order.actionType), ['dig_to']);
 });
+
+// One view in the air between the order's turn and its first move. The order must not go on refused move by refused move
+// and then report that there is no ore, or remember the water as out of reach.
+for (const [name, args, items, blocks] of [
+	['sticks', getItem('stick'), [['oak_planks', 8]], []],
+	['iron ore', getItem('raw_iron'), [['stone_pickaxe', 1]], [{ blockId: 'minecraft:iron_ore', x: 4, y: 64, z: 0 }]],
+	['water', getItem('water_bucket'), [['bucket', 1]], [{ blockId: 'minecraft:water', x: 6, y: 63, z: 0, fluid: 'water', source: true }]],
+	['a pig', { verb: 'find', target: { mob: 'pig' }, why: 'food' }, [], []],
+]) {
+	test(`an order for ${name} dropped before its first move says so and nothing else`, async t => {
+		const { runtime, record, first, push, end, sent, world, call, traces } = await harness(t, { items });
+		world.blocks.push(...blocks);
+		const pending = runtime.execute({ agentId, goalRevision, turnId: 'turn-1', callId: 'chained', tool: step({ ...args, after: first.actionId }),
+			onTurn: () => push({ onGround: false, fallDistance: 0.4 }) }, record);
+		end(); push();
+		const result = await pending;
+		assert.equal(result.state, 'NOT_STARTED', JSON.stringify(result));
+		assert.equal(result.reasonCode, 'PLAN_INVALIDATED');
+		assert.match(result.message, /was not started: danger or low health/);
+		assert.equal(result.predecessor.actionId, first.actionId);
+		assert.deepEqual(sent.map(order => order.actionType), ['dig_to']);
+		push({ onGround: true, fallDistance: 0 });
+		await call(args.verb === 'find' ? { ...args, target: { ...args.target, timeoutMs: 5_000 } } : args, 'plain', 'turn-2');
+		assert.ok(sent.length > 1, `the same order sent plainly moves the body: ${JSON.stringify(traces.slice(-3))}`);
+	});
+}
 
 test('replacing the running step drops the waiting order', async t => {
 	const { runtime, record, first, call, push, end, sent } = await harness(t, { items: [['oak_planks', 8]] });
