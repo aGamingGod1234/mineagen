@@ -25,7 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BUNDLE_PATHS } from './lib/boat-pool.mjs';
-import { judgeSide, orderRuleProblem, ordersByType, seatPlan, sideLines } from './lib/random-places.mjs';
+import { judgeSide, orderRuleProblem, ordersByType, seatPlan, sideLines, withoutTurnedBack } from './lib/random-places.mjs';
 import { mergeSwitchRecords } from './lib/switch-record.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), argv = process.argv.slice(2);
@@ -132,7 +132,7 @@ for (const { room, seats: pair } of seats) for (const [i, seat] of pair.entries(
 	if (!seat || !existsSync(path.join(at, 'result.json'))) continue; // a seat that never came home: its places count as lost
 	for (const row of await json(path.join(at, 'result.json'))) {
 		if (row.world !== seat.world || (row.side ?? seat.side) !== seat.side) fail(`${room} played ${row.side} in ${row.world}, not ${seat.side} in ${seat.world}`);
-		rows[seat.side].set(row.name, row);
+		rows[seat.side].set(row.name, withoutTurnedBack(row));
 	}
 	records[seat.side].push((await json(path.join(at, 'result-summary.json')).catch(() => ({}))).switches ?? null);
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, cameOut, comparePlaces, drawPlaces, groundOf, judgeSide, mcnemar, nextOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, cameOut, comparePlaces, drawPlaces, groundOf, judgeSide, mcnemar, nextOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -190,6 +190,14 @@ test('a side that finishes more first orders but wears its tool out sooner may j
 	assert.equal(judgeSide(names, main, worn, { combined: true }).verdict, 'NOT KEPT');
 	assert.equal(judgeSide(names, main, side(1, 0, 'WATER_AHEAD')).verdict, 'NOT KEPT');
 	assert.equal(judgeSide(names, side(1, 0), side(1, 0, 'TOOL_WORN')).verdict, 'NOT KEPT');
+});
+
+test('a tunnel by heading and length that turned back does not count as finished', () => {
+	const tunnel = (heading, end, more = {}) => ({ type: 'dig_to', code: 'DIG_LIMIT_REACHED', done: true, order: { heading, maxBlocks: 32 }, start: [0.5, 40, 0.5], end, ...more });
+	assert.deepEqual([tunnel('east', [16.5, 40, 0.5]), tunnel('east', [8.5, 40, 0.5]), tunnel('east', [-6.5, 40, 0.5]), tunnel('north', [0.5, 40, -15.5]), tunnel('north', [0.5, 40, 16.5]), tunnel('west', [0.5, 40, 0.5], { done: false })].map(turnedBack), [false, false, true, false, true, false]);
+	const row = withoutTurnedBack({ name: 'a', planned: 2, finished: 2, orders: [tunnel('east', [-6.5, 40, 0.5]), { type: 'travel_to', code: 'ARRIVED', done: true }] });
+	assert.deepEqual([row.finished, row.orders.map(order => order.done)], [1, [false, true]]);
+	assert.deepEqual(stopsOf([row]), { DIG_LIMIT_REACHED: 1 });
 });
 
 test('the orders a death cut off count as stopped by it', () => {

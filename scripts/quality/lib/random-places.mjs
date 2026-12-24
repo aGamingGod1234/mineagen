@@ -336,6 +336,23 @@ export function seatPlan(worlds, sides, batch) {
  */
 export const cameOut = ({ code, died, end }, dim) => code === 'OPEN_SKY_REACHED' && !died && dim === OVERWORLD && end?.[1] >= 62;
 
+const AHEAD = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
+/**
+ * A tunnel ordered by heading and length counts as finished at its block limit, whichever way it went. One that turned round
+ * did not do what was asked: it must end at least a quarter of its blocks along the heading, half as far as a straight
+ * tunnel gets, at two blocks a step. Full games are counted without this.
+ */
+export const turnedBack = ({ code, done, order, start, end }) => {
+	const way = AHEAD[order?.heading];
+	return Boolean(done && code === 'DIG_LIMIT_REACHED' && way && order.maxBlocks && start && end) && (end[0] - start[0]) * way[0] + (end[2] - start[2]) * way[1] < order.maxBlocks / 4;
+};
+/** A played place with its tunnels that turned back counted as unfinished. The same for every side. */
+export function withoutTurnedBack(row) {
+	if (!row.orders?.some(turnedBack)) return row;
+	const orders = row.orders.map(order => turnedBack(order) ? { ...order, done: false, turnedBack: true } : order);
+	return { ...row, orders, finished: orders.filter(order => order.done).length };
+}
+
 /** Why a side's orders ended unfinished, { code: count }; the orders a death cut off are DIED. */
 export function stopsOf(rows) {
 	const stops = {}, add = (code, n) => { if (n > 0) stops[code] = (stops[code] ?? 0) + n; };
@@ -385,7 +402,7 @@ export function judgeSide(names, main, side, { combined = false, mainDiedOf = []
 		const played = both.map(name => rows.get(name)), orders = played.flatMap(row => row.orders), finished = played.reduce((sum, row) => sum + row.finished, 0);
 		const known = orders.every(order => Number.isFinite(order.gameSeconds)), blocks = played.every(row => Number.isInteger(row.blocksPlaced));
 		const later = stopsOf(played.map(row => ({ planned: row.planned - 1, orders: row.orders.slice(1) }))), tool = TOOL_STOPS.reduce((sum, code) => sum + (later[code] ?? 0), 0);
-		return { finished, cameOut: orders.filter(order => order.cameOut).length, minutesPerFinished: known && finished ? Math.round(orders.reduce((sum, order) => sum + order.gameSeconds, 0) / 0.06 / finished) / 1000 : null,
+		return { finished, cameOut: orders.filter(order => order.cameOut).length, turnedBack: orders.filter(order => order.turnedBack).length, minutesPerFinished: known && finished ? Math.round(orders.reduce((sum, order) => sum + order.gameSeconds, 0) / 0.06 / finished) / 1000 : null,
 			blocksPlaced: blocks ? played.reduce((sum, row) => sum + row.blocksPlaced, 0) : null, stops: stopsOf(played), later: { tool, other: Object.values(later).reduce((x, y) => x + y, 0) - tool },
 			// Breath read while an order ran, 300 when full; at 0 the bot is drowning.
 			outOfAir: orders.every(order => Number.isFinite(order.lowestAir)) ? played.filter(row => row.orders.some(order => order.lowestAir <= 0)).length : null,
@@ -415,7 +432,7 @@ export function sideLines(name, { costs, minutes, extra, lostLimit, firstOrders,
 		`  orders finished: main ${result.finishedA}%, ${name} ${result.finishedB}% (${result.gap > 0 ? '+' : ''}${result.gap} points, p ${result.p}) over ${result.places} places; finished more in ${result.placesBWon}, fewer in ${result.placesAWon}`,
 		`  first orders alone: ${firstOrders.main} to ${firstOrders.side} of ${firstOrders.places} finished (p ${firstOrders.p}); orders lost to a missing or worn-out tool: ${noTool(costs.main)} to ${noTool(costs.side)}; later orders stopped by anything else: ${costs.main.later.other} to ${costs.side.later.other}`,
 		minutes ? `  game-minutes: the ${minutes.both.orders} orders both finish ${min(minutes.both.main)} to ${min(minutes.both.side)}; lost in unfinished orders ${min(minutes.lost.main)} to ${min(minutes.lost.side)}, for ${extra} more orders finished (limit ${min(lostLimit)} more); in orders only one finishes ${min(minutes.only.main)} and ${min(minutes.only.side)} (no limit)` : '  game-minutes: unknown for an order',
-		`  climbs that came out on open ground, counted as finished: ${costs.main.cameOut} and ${costs.side.cameOut} (without them ${strict(costs.main, result.finishedA)} and ${strict(costs.side, result.finishedB)})`,
+		`  climbs that came out on open ground, counted as finished: ${costs.main.cameOut} and ${costs.side.cameOut} (without them ${strict(costs.main, result.finishedA)} and ${strict(costs.side, result.finishedB)}); tunnels that turned back, counted as unfinished: ${costs.main.turnedBack} and ${costs.side.turnedBack}`,
 		`  deaths ${result.deathsA} to ${result.deathsB}; game-minutes per finished order ${costs.main.minutesPerFinished ?? 'unknown'} to ${costs.side.minutesPerFinished ?? 'unknown'}; blocks placed ${costs.main.blocksPlaced ?? 'unknown'} to ${costs.side.blocksPlaced ?? 'unknown'}; places lost ${result.lostA} and ${result.lostB} of ${result.planned}`,
 		`  drownings ${drowned(costs.main)} to ${drowned(costs.side)}; places where the breath ran out ${costs.main.outOfAir ?? 'unknown'} to ${costs.side.outOfAir ?? 'unknown'}`,
 		`  walks: ${share(byType.main.travel_to)} to ${share(byType.side.travel_to)}; digs: ${share(byType.main.dig_to)} to ${share(byType.side.dig_to)}`,
