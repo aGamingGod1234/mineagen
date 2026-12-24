@@ -103,6 +103,20 @@ public final class ThreatPerception {
 	public static final double WATER_HOLD_MOB_CLOSE = 6.0D;
 	/** Warped forest walks keep this far from where a hostile or a hit stopped one. */
 	public static final double WARPED_MOB_KEEP = 24.0D;
+	/** Health a fight inside an order starts with at least. */
+	public static final float ORDER_FIGHT_HEALTH = 12.0F;
+	/** A fight inside an order is broken off at this health, sooner than the model's own fights: the work is worth less than the body. */
+	public static final float ORDER_FLEE_HEALTH = 9.0F;
+	/** Ground the body must be able to put between itself and a creeper it lets come. */
+	public static final double ORDER_CREEPER_ROOM = 7.0D;
+	/** While a pickaxe is made, a hostile hunting the body, or any this near, comes first. */
+	public static final double ORDER_CRAFT_CLOSE = 5.0D;
+	/** Bows reach 15 blocks and tridents 20. */
+	public static final double ORDER_SHOT_RANGE = 20.0D;
+	/** Mobs counted as in the same fight are within this many blocks. */
+	public static final double ORDER_PACK_RANGE = 12.0D;
+	/** As far as a walk itself looks for mobs after the body. */
+	public static final double ORDER_STRANGER_RANGE = 48.0D;
 
 	public record Entry(String uuid, String type, double distance, double bearing, boolean targeting,
 			boolean swelling, boolean lineOfSight, List<String> signals, double risk, Map<String, Double> riskFactors,
