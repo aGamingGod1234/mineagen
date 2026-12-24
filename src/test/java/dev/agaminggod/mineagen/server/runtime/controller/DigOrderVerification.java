@@ -212,7 +212,7 @@ public final class DigOrderVerification {
 			at = Vec3.atBottomCenterOf(start);
 			fixture.body.health(20.0F);
 			fixture.body.lava(false);
-			player.setYRot(facing.toYRot() + random.nextFloat() * 90.0F - 45.0F);
+			look(facing.toYRot() + random.nextFloat() * 90.0F - 45.0F);
 			player.setXRot(0.0F);
 			player.getInventory().setItem(3, ItemStack.EMPTY);
 			ItemStack pickaxe = new ItemStack(Items.IRON_PICKAXE);
@@ -259,7 +259,8 @@ public final class DigOrderVerification {
 				if (result.state() != ServerController.State.RUNNING) return result;
 				AgentInputState keys = AgentInputRuntime.controller(player).currentState(AgentInputRuntime.requireAgentId(player)).orElse(null);
 				if (trail.size() > 12) trail.removeFirst();
-				trail.add(String.format(java.util.Locale.ROOT, " | %d: %.2f %.2f %.2f %s", tick, at.x, at.y, at.z, keys));
+				trail.add(String.format(java.util.Locale.ROOT, " | %d: %.2f %.2f %.2f %s", tick, at.x, at.y, at.z, keys == null ? "-" : "f" + keys.forward()
+						+ (keys.jump() ? " jump" : "") + (keys.sneak() ? " sneak" : "") + (keys.attack() ? " attack" : "") + " yaw " + Math.round(keys.yaw()) + " pitch " + Math.round(keys.pitch())));
 				live(keys);
 			}
 			return result;
@@ -278,7 +279,7 @@ public final class DigOrderVerification {
 			boolean sneak = crouched = keys != null && keys.sneak();
 			double forward = keys == null ? 0.0D : keys.forward() * 0.98D * (sneak ? 0.3D : 1.0D), strafe = keys == null ? 0.0D : keys.strafe() * 0.98D * (sneak ? 0.3D : 1.0D);
 			if (keys != null) {
-				player.setYRot(keys.yaw());
+				look(keys.yaw());
 				player.setXRot(keys.pitch());
 			}
 			mine(keys != null && keys.attack());
@@ -320,6 +321,11 @@ public final class DigOrderVerification {
 			AABB box = player.getBoundingBox();
 			for (BlockPos cell : BlockPos.betweenClosed(BlockPos.containing(box.minX, box.minY, box.minZ), BlockPos.containing(box.maxX, box.maxY, box.maxZ)))
 				if (fixture.level.getBlockState(cell).is(Blocks.LAVA)) burned = true;
+		}
+
+		private void look(float yaw) {
+			player.setYRot(yaw);
+			player.setYHeadRot(yaw);
 		}
 
 		private void put() throws Exception {
