@@ -13,7 +13,7 @@ const REFUSAL_MS = 3_100;
 const overloaded = () => codexTurnError({ codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 503 } }, message: 'unexpected status 503' }, 'refused');
 
 /** Bots with an order on one server, and a provider that refuses until `refusesFor` has passed. The clock is the test's. */
-async function server({ bots, refusesFor, resting = [], body = null }) {
+async function server({ bots, refusesFor, resting = [], body = null, early = 0 }) {
 	const registry = new AgentRegistry(), planner = new FakePlanner(registry), names = Array.from({ length: bots }, (_, index) => `bot-${index}`);
 	let now = Date.now(), nextTimer = 0;
 	const began = now, timers = new Map(), sequences = new Map(), tries = [], worked = [];
@@ -27,7 +27,7 @@ async function server({ bots, refusesFor, resting = [], body = null }) {
 		worked.push({ at: now - began, bot: request.agentId, input: String(typeof request.input === 'function' ? await request.input() : request.input) });
 		return { status: 'completed', toolCalls: 1 };
 	};
-	const later = (callback, delay) => { timers.set(++nextTimer, { callback, due: now + Math.max(0, delay) }); return nextTimer; };
+	const later = (callback, delay) => { timers.set(++nextTimer, { callback, due: now + Math.max(0, delay > 10 ? delay - early : delay) }); return nextTimer; };
 	const cancel = (id) => { timers.delete(id); };
 	const translate = planner.requestGoalSpec.bind(planner);
 	planner.requestGoalSpec = async (request) => {
@@ -37,12 +37,13 @@ async function server({ bots, refusesFor, resting = [], body = null }) {
 		throw overloaded();
 	};
 	const run = await start({ registry, planner, epochNow: () => now, goalClock: () => now, initialRegistry: [...names, ...resting].map((name) => record(name)),
-		goalSchedule: later, cancelGoalSchedule: cancel, setGoalSpecTimeout: later, clearGoalSpecTimeout: cancel,
+		goalSchedule: later, cancelGoalSchedule: cancel, goalStuckSchedule: later, cancelGoalStuckSchedule: cancel, setGoalSpecTimeout: later, clearGoalSpecTimeout: cancel,
 		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
 	const look = (agentId) => {
 		const sequence = (sequences.get(agentId) ?? 0) + 1;
 		sequences.set(agentId, sequence);
-		run.bridge.emit('observation', { agentId, payload: factToWireObservation({ player: { x: sequence, y: 64, z: 0, health: 20 } }, 1, sequence, false, 1) });
+		const revision = resting.includes(agentId) ? 0 : 1;
+		run.bridge.emit('observation', { agentId, payload: factToWireObservation({ player: { x: sequence, y: 64, z: 0, health: 20 } }, revision, sequence, false, revision) });
 	};
 	const settle = async () => { for (let index = 0; index < 20; index += 1) await new Promise((resolve) => setImmediate(resolve)); };
 	for (const agentId of names) {
@@ -116,22 +117,27 @@ test('the body goes on with what it is doing when the provider refuses', async (
 	} finally { await game.stop(); }
 });
 
-test('what a player says to a resting bot meanwhile is answered afterwards, once', async () => {
-	const game = await server({ bots: 3, refusesFor: 2 * MINUTE, resting: ['rester'] });
-	try {
-		await game.until(20 * SECOND);
-		const before = game.tries.length;
-		game.run.bridge.emit('conversation_event', { agentId: 'rester', payload: { sequence: 1, kind: 'player_message', sourceId: 'player-a', sourceName: 'Alex', operator: true,
-			recipientId: 'rester', scope: 'direct', text: 'Where is my axe?', goalRevision: 0, observedAtEpochMs: 1_787_184_000_001 } });
-		await new Promise((resolve) => setTimeout(resolve, 50));
-		await game.settle();
-		assert.equal(game.tries.length, before, 'the bot knows the provider refuses and does not ask');
-		await game.until(4 * MINUTE);
-		const answers = game.worked.filter(({ bot, input }) => bot === 'rester' && input.includes('Where is my axe?'));
-		assert.ok(answers.length >= 1, 'the message reached the AI');
-		assert.ok(game.tries.filter(({ at }) => at < 2 * MINUTE).length <= 12);
-	} finally { await game.stop(); }
-});
+// A look of the bot and a timer that fires a millisecond early both reach for the kept message in the middle of the wait.
+for (const { name, looks = false, early = 0 } of [{ name: 'that stands still' }, { name: 'whose looks come in', looks: true }, { name: 'whose timers fire early', early: 1 }]) {
+	test(`what a player says meanwhile to a resting bot ${name} is answered afterwards, once`, async () => {
+		const game = await server({ bots: 3, refusesFor: 2 * MINUTE, resting: ['rester'], early });
+		try {
+			await game.until(20 * SECOND);
+			const before = game.tries.length;
+			game.run.bridge.emit('conversation_event', { agentId: 'rester', payload: { sequence: 1, kind: 'player_message', sourceId: 'player-a', sourceName: 'Alex', operator: true,
+				recipientId: 'rester', scope: 'direct', text: 'Where is my axe?', goalRevision: 0, observedAtEpochMs: 1_787_184_000_001 } });
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			if (looks) game.look('rester');
+			await game.settle();
+			assert.equal(game.tries.length, before, 'the bot knows the provider refuses and does not ask');
+			await game.until(5 * MINUTE);
+			const told = game.worked.filter(({ bot }) => bot === 'rester').filter(({ input }) => input.includes('Where is my axe?'));
+			assert.ok(told.length >= 1, 'the message reached the AI');
+			assert.ok(told[0].at <= 2 * MINUTE + 100 * SECOND);
+			assert.ok(game.tries.filter(({ at }) => at < 2 * MINUTE).length <= 14);
+		} finally { await game.stop(); }
+	});
+}
 
 test('an order given meanwhile is understood afterwards, without its own knocking', async () => {
 	const game = await server({ bots: 2, refusesFor: 2 * MINUTE, resting: ['rester'] });

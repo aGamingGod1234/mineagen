@@ -2908,12 +2908,20 @@ export class DynamicCoordinator extends EventEmitter {
 	#afterProviderProbeDeadline(record, request) {
 		const probeDeadline = this.#providerProbeDeadlines.get(record.agentId);
 		const now = safeClockRead(this.#epochNow);
+		// No wait is longer than this, unless the computer's clock was set back: then the bot goes on.
 		// A player who speaks may just have bought more allowance: that is worth one try. The shared wait below still holds.
-		if (probeDeadline !== undefined && now !== null && now < probeDeadline && request.playerSpoke !== true) {
+		if (probeDeadline !== undefined && now !== null && now < probeDeadline && probeDeadline - now <= BLOCKED_ASK_AGAIN_MS && request.playerSpoke !== true) {
+			// Nothing else wakes a resting bot, so what was said to it keeps its own timer until the wait is over.
+			if (request.conversationOnly === true && !this.#nativeConversationRecoveries.has(record.agentId)) {
+				this.#waitForProvider(record, request, probeDeadline);
+				return null;
+			}
 			const deferred = this.#deferredProviderRecovery.get(record.agentId);
 			this.#deferredProviderRecovery.set(record.agentId, mergePlannerRequest(deferred, request));
 			return null;
 		}
+		// One try for one message: kept for later, it waits like any other.
+		if (request.playerSpoke === true) request = { ...request, playerSpoke: false };
 		if (probeDeadline !== undefined) {
 			this.#providerProbeDeadlines.delete(record.agentId);
 			const deferred = this.#deferredProviderRecovery.get(record.agentId);
