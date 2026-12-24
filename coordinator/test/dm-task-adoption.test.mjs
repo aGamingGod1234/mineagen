@@ -354,6 +354,27 @@ test('an unanswered takeTask leaves the outcome unknown and a repeat sends no du
 	}
 });
 
+for (const late of [
+	{ status: 'rejected', reasonCode: 'PLAYER_CONTROLLED', message: 'A player is controlling this agent.', goalRevision: 0, state: 'REJECTED', text: /controlling this agent.*Tell the player/ },
+	{ status: 'accepted', reasonCode: 'TASK_STARTED', message: 'Started the task.', goalRevision: 1, state: 'SUCCEEDED', text: /accepted this as your task/ },
+]) test(`repeating a timed-out takeTask reads a late ${late.status} answer without sending it again`, async () => {
+	const registry = new AgentRegistry();
+	const planner = scriptedPlanner(registry, [[TAKE, () => { answerTaskRequest(run.bridge, late); }, TAKE]]);
+	const run = await start({ registry, planner, config: NATIVE_CONFIG, taskRequestTimeoutMs: 30 });
+	try {
+		run.bridge.emit('conversation_event', dm('go get a stone pickaxe', 1, 0));
+		await eventually(() => planner.outcomes.length === 2);
+		assert.equal(planner.outcomes[0].result.reasonCode, 'TASK_REQUEST_TIMEOUT');
+		assert.equal(planner.outcomes[1].result.state, late.state);
+		assert.equal(planner.outcomes[1].result.reasonCode, late.reasonCode);
+		assert.match(planner.outcomes[1].result.message, late.text);
+		assert.equal(taskRequests(run.bridge).length, 1);
+		assert.equal(registry.get('agent-a').state, DynamicAgentState.IDLE, 'only goal_control starts the task');
+	} finally {
+		await run.coordinator.stop();
+	}
+});
+
 test('after takeTask times out only the server goal start authorizes the late task', async () => {
 	const registry = new AgentRegistry();
 	const goal = 'go get a stone pickaxe';

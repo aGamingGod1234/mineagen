@@ -712,3 +712,37 @@ test('rolled loot: the take limit is not evidence the rest of a double chest is 
 		assert.equal(result.stopped, n > 27);
 	}
 });
+
+test('a full bag does not walk back to a chest that holds nothing wanted, until the bag has room', async () => {
+	const menu = chestBody([['bread', 3]]);
+	const act = menu.act;
+	let slots = 36;
+	menu.act = async (type, args) => type === 'menu_click' && slots === 36 ? { state: 'SUCCEEDED', reasonCode: 'MENU_INPUT_NO_CHANGE' } : act(type, args);
+	const { run, calls, looted } = rolledVisit(menu, undefined, (o) => {
+		o.inventory = { ...o.inventory, items: Array.from({ length: slots }, (_, slot) => ({ slot, itemId: 'minecraft:rotten_flesh', count: 64 })) };
+	});
+	const visits = () => calls.filter(([type]) => type === 'interact_block').length;
+	for (let i = 0; i < 4; i++) await run();
+	assert.equal(visits(), 1);
+	assert.deepEqual(looted.partial, [nearbyKey]);
+	slots = 30;
+	await run();
+	assert.equal(visits(), 2);
+	assert.deepEqual(looted.opened, [nearbyKey]);
+	assert.deepEqual(looted.leftover, {});
+});
+
+test('a chest whose first read is clipped still gives what it shows, and stays a source', async () => {
+	const menu = chestBody([['iron_ingot', 2]]);
+	const read = menu.menu;
+	menu.menu = async () => {
+		const page = await read();
+		return { ...page, coverage: { source: 'open_menu', total: 63, hasMore: true, nextOffset: 9 }, entries: (page.entries.$rows
+			? page.entries.$rows.rows.map((row) => Object.fromEntries(page.entries.$rows.columns.map((column, i) => [column, row[i]]))) : page.entries).slice(0, 9) };
+	};
+	const result = await lootChest(menu, nearbyChest);
+	assert.equal(result.taken.iron_ingot, 2);
+	assert.equal(result.read, true);
+	assert.equal(result.stopped, true);
+	assert.match(result.why, /incomplete chest inspection/);
+});

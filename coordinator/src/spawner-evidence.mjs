@@ -14,7 +14,10 @@ export function rememberSpawner(known, dimension, row) {
 	const all = known.structuresSeen;
 	const previous = all.find(r => r.id === SPAWNER && r.dimension === dimension && same(r, row));
 	const mob = row.appearance?.mob ?? row.mob;
+	const back = all.filter(r => r.gone && r.id === SPAWNER && r.dimension === dimension && same(r, row));
+	for (const r of back) delete r.gone;
 	if (previous) {
+		if (back.length && (!mob || mob === previous.mob)) return true;
 		if (!mob || mob === previous.mob) return false;
 		previous.mob = mob;
 		return true;
@@ -23,6 +26,20 @@ export function rememberSpawner(known, dimension, row) {
 	const cages = all.filter(r => r.id === SPAWNER && r.dimension === dimension);
 	if (cages.length > MAX_CAGES) all.splice(all.indexOf(cages[0]), 1);
 	return true;
+}
+
+// Another block seen where the cage was: it is broken. The sighting still counts as history for a plan's
+// "seen" check, but the cage is no longer a place to fight at, also after the bot looks away.
+export function forgetBrokenSpawners(known, o) {
+	const cages = known.structuresSeen.filter(r => r.id === SPAWNER && !r.gone && cell(r) && r.dimension === o?.world?.dimension);
+	if (!cages.length) return false;
+	const gone = visibleBlocks(o).filter(b => b.blockId !== SPAWNER).flatMap(b => cages.filter(r => same(r, b)));
+	for (const r of gone) r.gone = true;
+	return gone.length > 0;
+}
+
+function visibleBlocks(o) {
+	return o?.continuity?.rememberedSections?.includes('blocks') ? [] : (o?.blocks ?? []).filter(b => b?.blockId && cell(b) && currentLandmark(o, b));
 }
 
 export function currentLandmark(o, row) {
@@ -47,9 +64,10 @@ export function blazeCages(o, remembered, fortress) {
 	const rows = remembered.filter(r => (r?.id === SPAWNER || r?.kind === 'spawner') && cell(r)
 		&& (!r.dimension || r.dimension === NETHER) && r.nether !== false);
 	const current = o?.world?.dimension === NETHER ? visibleCages(o) : [];
-	const blocks = o?.world?.dimension !== NETHER || o?.continuity?.rememberedSections?.includes('blocks') ? [] : o?.blocks ?? [];
+	const blocks = o?.world?.dimension === NETHER ? visibleBlocks(o) : [];
+	const gone = rows.filter(r => r.gone && !current.some(v => same(v, r)));
 	return [...current, ...rows].filter(row => {
-		if (blocks.some(b => b?.blockId && b.blockId !== SPAWNER && same(b, row) && currentLandmark(o, b))) return false;
+		if (gone.some(r => same(r, row)) || blocks.some(b => b.blockId !== SPAWNER && same(b, row))) return false;
 		const local = fortress && Math.hypot(row.x - fortress.x, row.z - fortress.z,
 			Number.isFinite(fortress.y) ? row.y - fortress.y : 0) <= 64;
 		if (fortress && !local) return false;
