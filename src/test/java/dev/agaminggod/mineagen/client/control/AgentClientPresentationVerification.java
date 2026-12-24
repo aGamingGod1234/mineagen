@@ -185,7 +185,7 @@ public final class AgentClientPresentationVerification {
 		dev.agaminggod.mineagen.control.AgentControlProvider codexReady = new dev.agaminggod.mineagen.control.AgentControlProvider(
 				"codex", "Codex CLI", 0x42D39B, true, "0.171.0", true, null, null, null, List.of(), "plan_percent", null, 0L);
 		List<BoatPanelPresentation.ProviderRow> ready = BoatPanelPresentation.providerRows(
-				List.of(codexReady, claudeOut.withApiKeySuffix("abcd")), new BoatAccount.Status("idle", true, "cli", null, 0D, null));
+				List.of(codexReady, claudeOut.withApiKeySaved(true)), new BoatAccount.Status("idle", true, "cli", null, 0D, null));
 		assertTrue(ready.stream().noneMatch(BoatPanelPresentation.ProviderRow::signIn), "ready rows offer no sign-in");
 		assertEquals("screen.mineagen.provider.status.boat_cli", ready.get(2).statusKey(), "a command-line boat sign-in says so");
 		assertFalse(BoatPanelPresentation.providerRows(List.of(), null).get(2).signIn(), "off the host boat offers no sign-in");

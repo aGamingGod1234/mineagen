@@ -29,7 +29,7 @@ Download the files from the [Releases page](https://github.com/aGamingGod1234/mi
 2. Sign in to a model CLI: run `codex login` or `claude auth login`.
 3. Extract `mineagen-modpack-<version>.zip` into a new folder and follow its `README.md`. The installer is `.\scripts\install-distribution.ps1`. It creates a separate `.minecraft-mineagen` game folder and a launcher profile.
 4. Start Minecraft with that profile and open a world.
-5. Press `G` to open the control center and choose **Create an agent**, or type `/mineagen summon`.
+5. Press `G` to open the control center and choose **New agent**, or type `/mineagen summon`.
 6. Give it a task: `/mineagen start <agent> Build a safe shelter before night`.
 
 To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
@@ -113,4 +113,4 @@ To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Licence
 
-Mineagen is released under the [MIT License](LICENSE). Third-party material keeps its own terms. Roboto is Apache-2.0 ([NOTICE-FONTS.md](NOTICE-FONTS.md)). Minecraft is a trademark of Mojang. Claude, Codex and their logos belong to their owners, and the MIT License grants no rights to those names or marks. Mods fetched by `scripts/fetch-libs.sh`, including Simple Voice Chat, are not part of this repository and carry their own licences.
+Mineagen is released under the [MIT License](LICENSE). Third-party material keeps its own terms. Minecraft is a trademark of Mojang. Claude, Codex and their logos belong to their owners, and the MIT License grants no rights to those names or marks. Mods fetched by `scripts/fetch-libs.sh`, including Simple Voice Chat, are not part of this repository and carry their own licences.

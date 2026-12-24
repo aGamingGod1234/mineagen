@@ -28,12 +28,12 @@ const TERMINAL_RESERVE_BYTES = MAX_TERMINAL_BYTES + 1 + 3 * String(Number.MAX_SA
 /** Model notes and server receipts remain distinct records; neither can assert current world truth. */
 export class ModelNotebook {
 	#disk; #agents = new Map(); #pending = new Map(); #loads = new Map(); #ambiguous = new Map(); #maximumNotes; #maximumReceipts; #maximumBytes;
-	constructor({ directory = null, maximumNotes = 64, maximumReceipts = 128, maximumBytes = 3_500_000 } = {}) {
+	constructor({ directory = null, onDamaged = null, maximumNotes = 64, maximumReceipts = 128, maximumBytes = 3_500_000 } = {}) {
 		for (const value of [maximumNotes, maximumReceipts]) if (!Number.isSafeInteger(value) || value < 1 || value > 1024) throw new TypeError('notebook bounds must be 1..1024');
 		if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 4096 || maximumBytes > MAX_NOTEBOOK_BYTES) throw new TypeError('notebook byte budget must be 4096..4000000');
 		this.#maximumNotes = maximumNotes; this.#maximumReceipts = maximumReceipts;
 		this.#maximumBytes = maximumBytes;
-		this.#disk = new NotebookActionJournal({ directory });
+		this.#disk = new NotebookActionJournal({ directory, onDamaged });
 	}
 	writeNote(agentId, note) {
 		const record = { kind: 'note', source: 'model_authored', worldId: text(note.worldId, 'worldId', 256), key: text(note.key, 'key', 128), text: text(note.text, 'text', 2048), ...optionalInteger(note, 'goalRevision'), ...noteProvenance(note) };
@@ -203,8 +203,8 @@ export class ModelNotebook {
 		if (this.#agents.has(agentId)) return this.#agents.get(agentId);
 		let pending = this.#loads.get(agentId);
 		if (!pending) {
-			pending = this.#disk.read(agentId).then(async (saved) => {
-				const state = saved === null ? emptyNotebook() : validateSaved(saved);
+			pending = this.#disk.read(agentId, validateSaved).then(async (saved) => {
+				const state = saved ?? emptyNotebook();
 				const resolvedLegacy = resolveLegacyNotSent(state);
 				const evictions = (value) => value.evictedNotes + value.evictedReceipts + (value.evictedUnresolved ?? 0);
 				const previousEvictions = evictions(state);

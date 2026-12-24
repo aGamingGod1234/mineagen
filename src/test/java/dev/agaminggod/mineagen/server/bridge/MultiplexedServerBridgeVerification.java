@@ -103,7 +103,7 @@ public final class MultiplexedServerBridgeVerification {
 			System.out.println("MultiplexedServerBridgeVerification preauth-overflow assertions=13");
 			return;
 		}
-		System.out.println("MultiplexedServerBridgeVerification assertions=" + verify());
+		System.out.println("MultiplexedServerBridgeVerification assertions=" + (verify() + verifyHandshakeDeadline()));
 	}
 
 	public static int verify() {
@@ -187,12 +187,11 @@ public final class MultiplexedServerBridgeVerification {
 		verifyReplacementHandshakeDrainsPreviousDisconnect();
 		verifyHandshakeSnapshotAvoidsRegistryLockInversion();
 		verifyHandshakeResnapshotsLifecycleRaces();
-		verifyHandshakeSnapshotDeadline();
 		verifyImmediateHandshakeClosePreservesDisconnect();
 		verifyPendingRegistrationMarkerIsFenced();
 		verifyAtomicPublicationRacesSessionClose();
 		verifyObservationWriterRacesSessionClose();
-		return 383 + dropSampleAssertions;
+		return 381 + dropSampleAssertions;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -1527,6 +1526,13 @@ public final class MultiplexedServerBridgeVerification {
 					DraftIntent.CONFIRM_TRANSLATION, 1_001L, idle.goalRevision(), Optional.empty()
 			));
 			manager.registry().start(idle.agentId(), "a replacement goal", 1_002L);
+			AgentRecord wordless = manager.registry().create("gpt-5.6-sol", "high", Optional.of("Wordless"), 1_003L);
+			UUID wordlessId = UUID.fromString("00000000-0000-0000-0000-000000000313");
+			manager.stageGoalDraft(new PendingGoalDraft(
+					wordlessId, wordless.agentId(), UUID.fromString("00000000-0000-0000-0000-000000000312"),
+					"\u00a0", List.of(), Optional.empty(),
+					DraftIntent.CONFIRM_TRANSLATION, 1_004L, wordless.goalRevision(), Optional.empty()
+			));
 			bridge = new MultiplexedServerBridge(manager, 0, secretFile);
 			bridge.start();
 			BridgeEnvelopeCodec codec = new BridgeEnvelopeCodec();
@@ -1539,6 +1545,7 @@ public final class MultiplexedServerBridgeVerification {
 			}
 			bridge.tick();
 			assertTrue(manager.goalDraft(draftId).isEmpty(), "stale goal draft cleanup runs on the server tick");
+			assertTrue(manager.goalDraft(wordlessId).isEmpty(), "a saved goal without words is neither sent nor kept");
 		} catch (Exception exception) {
 			throw new AssertionError("stale goal draft handshake verification failed", exception);
 		} finally {
@@ -2942,7 +2949,8 @@ public final class MultiplexedServerBridgeVerification {
 		verifyTransitionDuringHandshakePublishesOnce();
 	}
 
-	private static void verifyHandshakeSnapshotDeadline() {
+	/** Takes the full handshake limit, so the core verification runs it beside its other checks. */
+	public static int verifyHandshakeDeadline() {
 		MultiplexedServerBridge bridge = null;
 		Path secretFile = null;
 		try {
@@ -2968,6 +2976,7 @@ public final class MultiplexedServerBridgeVerification {
 				assertTrue(snapshots.get() > 1, "snapshot churn retried before the handshake deadline");
 			}
 			awaitCondition(() -> !activeBridge.authenticated(), "expired handshake releases the bridge session");
+			return 3;
 		} catch (Exception exception) {
 			throw new AssertionError("handshake snapshot deadline verification failed", exception);
 		} finally {

@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events';
 
+import { fixtureCatalogCodexModels } from '../default-models.mjs';
+
 export class DecisionEvalRenderError extends Error {
 	constructor(code, message, details = {}) {
 		super(message);
@@ -97,7 +99,11 @@ export class ReplayPlanner {
 	turns = [];
 	#waiters = [];
 	constructor(registry) { this.registry = registry; }
-	catalog() { return { refreshedAtEpochMs: Date.now(), models: [] }; }
+	/** The coordinator publishes this list when it connects, over the one the fixture sent: an empty one stops every summon. */
+	catalog() {
+		return { refreshedAtEpochMs: Date.now(), models: fixtureCatalogCodexModels().map((model) => ({ provider: 'codex', model, id: model,
+			displayName: 'Scripted player', reasoningEfforts: ['low'], serviceTiers: ['default'] })) };
+	}
 	beginReconcile(records, options) {
 		const registry = this.registry.reconcile(records, options);
 		return { registry, complete: Promise.resolve({ registry, providers: { valid: registry.records, invalid: [], catalog: this.catalog() } }) };

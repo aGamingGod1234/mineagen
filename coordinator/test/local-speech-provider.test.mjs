@@ -111,10 +111,14 @@ test('local speech RPC responses use the original stdout outside global redirect
 	assert.doesNotMatch(source, /def _respond\(value\):\s+sys\.stdout\.write\(/);
 });
 
+// Only a hang should end here. The first Python start on a fresh Windows machine reads its libraries from a cold disk and
+// alone can take over 10 s.
+const PYTHON_LIMIT_MS = 60_000;
+
 async function runPythonFixture(label, fixture, args = []) {
 	const python = process.env.ARENA_AGENT_SPEECH_PYTHON
 		?? (process.platform === 'win32' ? 'python' : 'python3');
-	const timeoutMs = 10_000;
+	const timeoutMs = PYTHON_LIMIT_MS;
 	const started = performance.now();
 	let stdout;
 	try {
@@ -178,7 +182,7 @@ test('invalid local TTS tuning fails its warmup channel before serving requests'
 		?? (process.platform === 'win32' ? 'python' : 'python3');
 	const fixture = fileURLToPath(new URL('../test-support/local-speech-tuning-warmup-check.py', import.meta.url));
 	for (const variable of ['ARENA_LOCAL_TTS_EXAGGERATION', 'ARENA_LOCAL_TTS_CFG_WEIGHT']) {
-		const { stdout } = await execFileAsync(python, [fixture, variable], { timeout: 10_000, windowsHide: true });
+		const { stdout } = await execFileAsync(python, [fixture, variable], { timeout: PYTHON_LIMIT_MS, windowsHide: true });
 		assert.deepEqual(JSON.parse(stdout.trim()), { sttReady: true, ttsReady: false });
 	}
 });

@@ -47,7 +47,7 @@ public final class ConsoleSegmented<T> extends AbstractWidget implements Console
 
 	@Override
 	protected void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-		ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(), ConsoleDraw.RADIUS_CONTROL, 0x66000000);
+		ConsoleDraw.well(graphics, getX(), getY(), getWidth(), getHeight(), ConsoleTheme.TRACK);
 		int count = values.size();
 		float segment = (getWidth() - 4) / (float) count;
 		float progress = ConsoleMotion.smooth(slide.toward(1F, 160));
@@ -57,20 +57,20 @@ public final class ConsoleSegmented<T> extends AbstractWidget implements Console
 		int highlightWidth = Math.round(segment);
 		float lift = ConsoleMotion.smooth(hover.toward(active && isFocused() ? 1F : 0F, 120));
 		if (active) {
-			ConsoleDraw.surface(graphics, highlightX, getY() + 2, highlightWidth, getHeight() - 4, ConsoleDraw.RADIUS_SMALL,
-					ConsoleDraw.mix(ConsoleTheme.SURFACE_RAISED, 0xFF383B41, lift));
+			ConsoleDraw.button(graphics, highlightX, getY() + 2, highlightWidth, getHeight() - 4,
+					ConsoleDraw.mix(ConsoleTheme.BUTTON, ConsoleTheme.BUTTON_HOVER, lift), ConsoleTheme.EDGE_LIGHT, ConsoleTheme.BUTTON_UNDER);
 		}
-		if (isFocused() && active) ConsoleDraw.ring(graphics, getX(), getY(), getWidth(), getHeight(), ConsoleDraw.RADIUS_CONTROL, ConsoleTheme.FOCUS);
+		if (isFocused() && active) ConsoleDraw.ring(graphics, getX(), getY(), getWidth(), getHeight(), ConsoleTheme.FOCUS);
 		int hovered = active && isHovered() ? segmentAt(mouseX) : -1;
 		for (int option = 0; option < count; option++) {
 			String text = formatter.apply(values.get(option));
 			int left = Math.round(getX() + 2 + segment * option);
 			int center = left + Math.round(segment) / 2;
 			boolean chosen = option == index;
-			int color = !active ? ConsoleTheme.SUBTLE : chosen ? ConsoleTheme.TEXT : option == hovered ? 0xFFD0D1D4 : ConsoleTheme.MUTED;
-			Component styled = chosen ? ConsoleText.strong(text) : ConsoleText.component(text);
+			int color = !active ? ConsoleTheme.SUBTLE : chosen ? ConsoleTheme.TEXT : option == hovered ? ConsoleTheme.TEXT : ConsoleTheme.MUTED;
+			Component styled = ConsoleText.component(text);
 			int width = font.width(styled);
-			graphics.text(font, styled, center - width / 2, getY() + (getHeight() - 8) / 2, color, false);
+			graphics.text(font, styled, center - width / 2, getY() + (getHeight() - 8) / 2, color, true);
 		}
 	}
 
@@ -79,7 +79,7 @@ public final class ConsoleSegmented<T> extends AbstractWidget implements Console
 		if (values.isEmpty()) return true;
 		float segment = (width - 4) / (float) values.size();
 		for (T value : values) {
-			if (ConsoleText.strongWidth(font, formatter.apply(value)) > segment - 8) return false;
+			if (ConsoleText.width(font, formatter.apply(value)) > segment - 8) return false;
 		}
 		return true;
 	}
