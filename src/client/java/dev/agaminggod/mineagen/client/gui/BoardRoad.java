@@ -121,11 +121,8 @@ final class BoardRoad {
 		List<Stop> stops = stretch(all, road.width());
 		if (stops.isEmpty()) return;
 		int count = stops.size(), y = road.top();
-		int room = count == 1 ? road.width() : (road.width() - 40) / (count - 1);
-		int[] middle = new int[count];
-		for (int index = 0; index < count; index++) {
-			middle[index] = count == 1 ? road.left() + 20 : road.left() + 20 + (road.width() - 40) * index / (count - 1);
-		}
+		int[] middle = middles(road, count, Math.max(ConsoleText.width(font, stops.getFirst().name()), ConsoleText.width(font, stops.getLast().name())));
+		int room = count == 1 ? road.width() : middle[1] - middle[0];
 		for (int index = 0; index + 1 < count; index++) {
 			int from = middle[index] + FRAME / 2 - 1, to = middle[index + 1] - FRAME / 2 + 1;
 			graphics.fill(from, y + 11, to, y + 15, ConsoleTheme.EDGE_DARK);
@@ -148,9 +145,23 @@ final class BoardRoad {
 		}
 	}
 
+	/** From edge to edge while the names at both ends fit there, else each stop in the middle of its own column. */
+	static int[] middles(AgentControlLayout.Bounds road, int count, int endName) {
+		int[] middle = new int[count];
+		int end = 20;
+		if (endName > 2 * (end + OVERHANG)) end = Math.min(road.width() / (2 * count), endName / 2);
+		for (int index = 0; index < count; index++) {
+			middle[index] = road.left() + end + (count == 1 ? 0 : (road.width() - 2 * end) * index / (count - 1));
+		}
+		return middle;
+	}
+
+	/** Into the frame's padding. */
+	private static final int OVERHANG = 4;
+
 	/** Names at both ends stay inside the frame. */
 	private static int nameRoom(AgentControlLayout.Bounds road, int middle) {
-		return 2 * Math.min(middle - road.left() + 4, road.right() - middle + 4);
+		return 2 * Math.min(middle - road.left() + OVERHANG, road.right() - middle + OVERHANG);
 	}
 
 	private static final int DIM = 0xFF807E8A;

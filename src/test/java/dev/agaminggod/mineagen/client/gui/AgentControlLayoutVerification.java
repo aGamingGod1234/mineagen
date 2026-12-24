@@ -170,10 +170,15 @@ public final class AgentControlLayoutVerification {
 		assertEquals(BoardRoad.Mark.AHEAD, road.get(4).mark(), "the rest lies ahead");
 		reached.set(8);
 		assertTrue(BoardRoad.dragon(reached).stream().allMatch(stop -> stop.mark() == BoardRoad.Mark.DONE), "with the dragon dead it is all behind");
+		AgentControlLayout.Bounds strip = new AgentControlLayout.Bounds(16, 0, 624, 43);
+		assertEquals(36, BoardRoad.middles(strip, 9, 40)[0], "short names let the road run from edge to edge");
+		int[] columns = BoardRoad.middles(strip, 4, 156);
+		assertEquals(16 + 76, columns[0], "a long first name gets a column of its own");
+		assertEquals(624 - 76, columns[3], "so does a long last one");
 		List<BoardRoad.Stop> stretch = BoardRoad.stretch(road, 200);
 		assertTrue(stretch.size() < 9 && stretch.stream().anyMatch(stop -> stop.mark() == BoardRoad.Mark.HERE),
 				"on a narrow screen the stretch round the bot is shown");
-		return 16;
+		return 19;
 	}
 
 	private static int verifyStates() {
