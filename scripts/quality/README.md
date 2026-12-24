@@ -291,6 +291,7 @@ The limits (time is the world's clock from giving the order to its end, so what 
 **When not to use it.** It judges walking and digging only. It cannot judge:
 
 - making or keeping tools: nobody crafts a new pickaxe here, so orders end on a worn-out one far more often than in games;
+- hunger's hidden reserve (saturation): the food level is restored, the reserve is what the last place left, the same way on every side;
 - a full bag: places start with the bag of one moment and play four orders;
 - staying alive: a place lasts a few minutes and deaths are rare;
 - what the model sees or decides: no model plays;

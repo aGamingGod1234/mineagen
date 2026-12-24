@@ -119,6 +119,14 @@ export function countGame(rows, { name = null, commands = new Map(), score = nul
 			callId: row.callId, actionId: row.actionId ?? null, args: row.args ?? null, argsFrom: row.argsFrom ?? null, target: row.kind === 'move' ? movePlaces(row).target : null, message: row.message })) };
 }
 
+/** Rows the game's own log says it lost (dropped, not written, or deleted with an old file). A count over the rest would be too low. */
+export function lostRows(rows) {
+	const bySession = Map.groupBy(rows.filter(row => ['gap', 'coverage', 'rotated'].includes(row.type)), row => `${row.agentId} ${row.session}`);
+	const lost = row => (row.droppedRows ?? 0) + (row.failedWrites ?? 0);
+	return [...bySession.values()].reduce((sum, list) => sum + Math.max(0, ...list.filter(row => row.type === 'coverage').map(row => lost(row) + (row.rotatedAwayRows ?? 0)),
+		list.filter(row => row.type !== 'coverage').reduce((n, row) => n + lost(row), 0)), 0);
+}
+
 /** Counts over a list of jobs. Superseded and unknown jobs are outside the finished share, and shown. */
 export function jobSummary(rows, codes) {
 	const verdicts = tally(rows, row => row.verdict), n = key => verdicts[key] ?? 0;
@@ -168,13 +176,16 @@ async function main(argv) {
 		return summarize(games);
 	}
 	if (!value('--decisions')) throw new Error('usage: breakdown-count.mjs --decisions LOG[,LOG...] [--score FILE] [--commands FILE] [--name NAME] [--rows FILE] | --summary FILE...');
-	const rows = [], commands = new Map();
+	const rows = [], commands = new Map(), capture = [];
 	for (const file of value('--decisions').split(',')) for await (const line of lines(file)) {
 		const row = JSON.parse(line);
 		// The model's input texts are most of the log and nothing here reads them.
 		if (row.type === 'decision' || row.type === 'decision_update') rows.push({ type: row.type, time: row.time, toolCalls: row.toolCalls });
 		else if (row.type === 'action_result' || row.type === 'tool_result') rows.push(row);
+		else capture.push(row);
 	}
+	const lost = lostRows(capture);
+	if (lost) throw new Error(`the log lost ${lost} rows: this game cannot be counted`);
 	if (value('--commands')) for await (const line of lines(value('--commands'))) {
 		const envelope = JSON.parse(line).envelope;
 		if (envelope?.type === 'action_command') commands.set(envelope.payload.actionId, envelope.payload.arguments ?? {});

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { MOVE_CODES, classifyMove, classifyOrder, jobVerdict, laterFinished, movePlaces, stuckStretches } from '../../scripts/quality/lib/breakdowns.mjs';
-import { countGame, summarize } from '../../scripts/quality/breakdown-count.mjs';
+import { countGame, lostRows, summarize } from '../../scripts/quality/breakdown-count.mjs';
 
 const walk = (state, reasonCode, message = '', more = {}) => ({ actionType: 'travel_to', state, reasonCode, message, ...more });
 const dig = (state, reasonCode, message = '', more = {}) => ({ ...walk(state, reasonCode, message, more), actionType: 'dig_to' });
@@ -149,4 +149,12 @@ test('every code the walking and digging controllers end with is listed', async 
 		for (const [, code] of source.matchAll(/\b(?:fail|failed|stop|timedOut|succeeded|finish|retreat|startPlace)\([^;]*?"([A-Z][A-Z_]{4,})"/g)) if (!Object.hasOwn(MOVE_CODES, code)) missing.add(code);
 	}
 	assert.deepEqual([...missing], []);
+});
+
+test('rows the log says it lost are counted once, from its gaps or from its closing line', () => {
+	const row = (type, more, session = 's1') => ({ type, agentId: 'a', session, ...more });
+	assert.equal(lostRows([row('coverage', { droppedRows: 0, failedWrites: 0, rotatedAwayRows: 0 }), row('session_start', {}), row('rotated', { droppedRows: 0 })]), 0);
+	assert.equal(lostRows([row('gap', { droppedRows: 9, failedWrites: 0 })]), 9, 'a log cut off before its closing line');
+	assert.equal(lostRows([row('gap', { droppedRows: 9, failedWrites: 1 }), row('coverage', { droppedRows: 9, failedWrites: 1, rotatedAwayRows: 0 })]), 10);
+	assert.equal(lostRows([row('rotated', { droppedRows: 40 }), row('coverage', { droppedRows: 0, failedWrites: 0, rotatedAwayRows: 40 }), row('gap', { droppedRows: 2, failedWrites: 0 }, 's2')]), 42);
 });

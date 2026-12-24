@@ -280,9 +280,9 @@ async function armReflexes() {
 }
 /** The defaults follow what the body sees (a wither skeleton near raises the health it runs at), as the coordinator has them do in a game. */
 const followReflexes = async () => { if (book.observeContext(s.record.agentId, await s.observe())) await sendReflexes(); };
-async function sendReflexes() {
+async function sendReflexes(payload = book.payload(s.record.agentId)) {
 	const revision = ++reflexRevision;
-	await s.bridge.send('reflex_update', s.record.agentId, { ...book.payload(s.record.agentId), revision });
+	await s.bridge.send('reflex_update', s.record.agentId, { ...payload, revision });
 	for (let i = 0; i < 80; i++) { if ((await s.observe()).reflexes?.revision === revision) return; await sleep(25); }
 	throw new Error('the default reflexes were never echoed');
 }
@@ -312,6 +312,8 @@ async function survey(place) {
 async function play(place, row) {
 	const { from, start, order } = place;
 	await loadGround(from.start.dim, start[0], start[2]);
+	// Without the last place's reflexes: a hungry body would eat from the bag it is being given.
+	await sendReflexes({ rules: [], yield: false });
 	await dress(place);
 	await armReflexes();
 	await lookRound(start);
@@ -354,7 +356,8 @@ async function play(place, row) {
 /** Gives one order at the fast clock and says how it ended. */
 async function ask(type, order) {
 	await s.fastRate();
-	const timer = await s.gameTimer({ worldTicks: true }), wall = Date.now(), limit = (order.timeoutMs ?? 120_000) + 60_000;
+	// Ten minutes is the body's own limit for a walk that names none; it must end the order before this wait does.
+	const timer = await s.gameTimer({ worldTicks: true }), wall = Date.now(), limit = (order.timeoutMs ?? 600_000) + 60_000;
 	let result, rates = null, lowestAir = null, asking = true;
 	// The least breath left while the order ran (300 is full), read four times a second and the same on every side.
 	const breath = (async () => {

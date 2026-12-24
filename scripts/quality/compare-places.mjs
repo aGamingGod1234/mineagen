@@ -83,7 +83,7 @@ async function switchEnv(work, name, wanted) {
 		const entry = SWITCHES.find(item => item.name === key);
 		if (!entry) fail(`${name}: its commit has no switch ${key}`);
 		// No coordinator plays here, only the body and the default reflexes: any other switch would leave the side as it was.
-		if (entry.side === 'coordinator' && (!entry.readers.some(reader => reader.includes('reflexes.mjs')) || IDLE.includes(key))) fail(`${name}: nothing in this test reads ${key}`);
+		if (entry.side === 'coordinator' && (!entry.readers.some(reader => /reflexes\.mjs|retreat-recovery\.mjs finishFirst/.test(reader)) || IDLE.includes(key))) fail(`${name}: nothing in this test reads ${key}`);
 		// Each reader has its own word for on: the first one it takes.
 		const raw = entry.parser.kind === 'boolean' ? ['on', 'off', 'true', 'false', '1', '0', key].find(word => entry.parser.parse(word) === (value === 'on')) : String(value);
 		if (raw === undefined || entry.parser.kind === 'boolean' && !['on', 'off'].includes(value)) fail(`${name}: ${key} cannot be set to ${value}`);
