@@ -4,6 +4,7 @@ import { AgentRegistry, DynamicAgentState } from '../../src/agent-registry.mjs';
 import { goalSpecFingerprint } from '../../src/goal-spec.mjs';
 import { profileFingerprint } from '../../src/provider-session.mjs';
 import { FaultInjectingMinecraftBridge } from './fake-minecraft-bridge.mjs';
+import { waitUntil as eventually } from '../helpers/wait-until.mjs';
 
 const AGENT_ID = 'native-fault-agent';
 const DEFAULT_GOAL = 'gather wood and craft a wooden pickaxe';
@@ -496,13 +497,4 @@ const MINIMUM_WATCHDOG_MS = 30_000;
 
 async function tick() {
 	await new Promise((resolve) => setImmediate(resolve));
-}
-
-async function eventually(predicate, timeoutMs = 1_000) {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		if (predicate()) return;
-		await tick();
-	}
-	throw new Error('native goal harness did not reach its ready boundary');
 }

@@ -148,7 +148,7 @@ The harness runs fixed-seed Minecraft scenarios against a real headless Fabric s
 
 Run from the repository root with:
 
-- Node 22 or newer
+- Node 22 or newer, with the packages in `coordinator/node_modules` (`node scripts/doctor.mjs --fix` or `npm ci` in `coordinator/`; the Gradle build does not install them)
 - Java 25
 - a built mod JAR (`./gradlew build`; `.\gradlew.bat build` on Windows)
 - a prepared Fabric server template: `node scripts/prepare-server-template.mjs --accept-minecraft-eula` on any OS (`scripts/prepare-headless-server-template.ps1` on Windows), then `export ARENA_HEADLESS_SERVER_TEMPLATE=<the folder it prints>`. `node scripts/doctor.mjs` checks all of these.
@@ -229,7 +229,7 @@ node scripts/quality/room-batch.mjs --commands ROOMS.txt --arm new=NEW.jar --arm
 
 ### Which fixtures run at 60 TPS
 
-Provider-free live fixtures play on the game clock with setup at 20 TPS and play deadlines, windows, samplers and stand-in waits on `s.clock`. The exceptions are `test-barter-odds-live.mjs` (vanilla odds, with its own clock speed), `test-lag-clock-live.mjs` (a lag test), `test-rest-live.mjs` (its own `TICK_RATE` speeds up a sealed night), and `test-escape-live.mjs` and `test-iron-kit-live.mjs` (wall-clock play). A fixture that starts its own server, RCON client and bridge gets the same helpers from `handRolledTickRate(command, bridge, agent)` in `lib/fixture-play.mjs`, whose `rate.play()` raises the rate for one case and returns what it ran at.
+Provider-free live fixtures play on the game clock with setup at 20 TPS and play deadlines, windows, samplers and stand-in waits on `s.clock`. The exceptions are `test-barter-odds-live.mjs` (vanilla odds, with its own clock speed), `test-lag-clock-live.mjs` (a lag test), `test-rest-live.mjs` (its own `TICK_RATE` speeds up a sealed night), and `test-escape-live.mjs`, `test-iron-kit-live.mjs` and `test-refused-message-live.mjs` (wall-clock play). A fixture that starts its own server, RCON client and bridge gets the same helpers from `handRolledTickRate(command, bridge, agent)` in `lib/fixture-play.mjs`, whose `rate.play()` raises the rate for one case and returns what it ran at.
 
 A game-clock fixture takes `FIXTURE_TICK_RATE` (`tickRate: fixtureTickRate()`) only after an A/B showed it plays the same game at 60. Other game-clock fixtures pass `unshownTickRate('what differed')` and stay at 20 with a warning. `FIXTURE_TICK_RATE_UNSHOWN=1` runs those fixtures fast for the next A/B. `coordinator/test/quality-fixture-tick-rate.test.mjs` checks these rules.
 

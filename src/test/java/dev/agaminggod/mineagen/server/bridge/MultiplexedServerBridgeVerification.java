@@ -206,7 +206,7 @@ public final class MultiplexedServerBridgeVerification {
 		verifyPendingRegistrationMarkerIsFenced();
 		verifyAtomicPublicationRacesSessionClose();
 		verifyObservationWriterRacesSessionClose();
-		return 406 + dropSampleAssertions;
+		return 407 + dropSampleAssertions;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -1541,6 +1541,13 @@ public final class MultiplexedServerBridgeVerification {
 					DraftIntent.CONFIRM_TRANSLATION, 1_001L, idle.goalRevision(), Optional.empty()
 			));
 			manager.registry().start(idle.agentId(), "a replacement goal", 1_002L);
+			AgentRecord wordless = manager.registry().create("gpt-5.6-sol", "high", Optional.of("Wordless"), 1_003L);
+			UUID wordlessId = UUID.fromString("00000000-0000-0000-0000-000000000313");
+			manager.stageGoalDraft(new PendingGoalDraft(
+					wordlessId, wordless.agentId(), UUID.fromString("00000000-0000-0000-0000-000000000312"),
+					"\u00a0", List.of(), Optional.empty(),
+					DraftIntent.CONFIRM_TRANSLATION, 1_004L, wordless.goalRevision(), Optional.empty()
+			));
 			bridge = new MultiplexedServerBridge(manager, 0, secretFile);
 			bridge.start();
 			BridgeEnvelopeCodec codec = new BridgeEnvelopeCodec();
@@ -1553,6 +1560,7 @@ public final class MultiplexedServerBridgeVerification {
 			}
 			bridge.tick();
 			assertTrue(manager.goalDraft(draftId).isEmpty(), "stale goal draft cleanup runs on the server tick");
+			assertTrue(manager.goalDraft(wordlessId).isEmpty(), "a saved goal without words is neither sent nor kept");
 		} catch (Exception exception) {
 			throw new AssertionError("stale goal draft handshake verification failed", exception);
 		} finally {
