@@ -370,6 +370,11 @@ final class BoardLiveView {
 	}
 
 	record Event(ActivityText.Kind kind, String message, String job, String spot, int color, long at, int repeats) {
+		/** Something it did, not something it thought or said. */
+		boolean did() {
+			return kind == ActivityText.Kind.ACTION || kind == ActivityText.Kind.ASIDE;
+		}
+
 		boolean thought() {
 			return kind == ActivityText.Kind.THOUGHT;
 		}
@@ -398,7 +403,7 @@ final class BoardLiveView {
 
 	static int kindColor(ActivityText.Kind kind) {
 		return switch (kind) {
-			case ACTION -> ConsoleTheme.TEXT;
+			case ACTION, ASIDE -> ConsoleTheme.TEXT;
 			case THOUGHT, LIFE -> ConsoleTheme.MUTED;
 			case SAID -> 0xFFB9E6C6;
 			case WARNING -> ConsoleTheme.WARNING;
