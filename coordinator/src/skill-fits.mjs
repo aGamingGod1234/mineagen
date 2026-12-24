@@ -43,7 +43,7 @@ export function skillFitsLine({ observation: o = null, needs = [], sightings = [
 	const away = row => Math.hypot(row.x - at.x, row.y - at.y, row.z - at.z);
 	const dimension = o.world?.dimension;
 	const spawner = blazeSpawnerDistance(o, [...sightings, ...structures], fortress);
-	if (dimension === 'minecraft:the_nether' && fortressDanger(o) && needs.some(n => n?.id === 'minecraft:blaze_rod' && n.have < n.need)) return null;
+	if (dimension === 'minecraft:the_nether' && fortressDanger(o, spawner !== null) && needs.some(n => n?.id === 'minecraft:blaze_rod' && n.have < n.need)) return null;
 	const running = o.currentAction?.active === true ? o.currentAction.actionType : null;
 	const melee = items.filter(i => MELEE.test(i.itemId)).sort((a, b) => tier(b.itemId) - tier(a.itemId))[0]?.itemId.slice(10) ?? null;
 	const bow = count(/^minecraft:(bow|crossbow)$/) > 0 ? count(/^minecraft:(arrow|spectral_arrow|tipped_arrow)$/) : 0;
@@ -208,10 +208,11 @@ export function netherFoodNeed(o, tried = 0) {
 	return { item, count: count(item) + short, portions, points };
 }
 // Use the same prepared-food accounting for advice and the fresh check before dispatch.
-// A failed hunt with no animal left in view (foodReleased) lets the food go, as it does at every other gate.
-export function crossingPlan(o, environment = process.env, foodReleased = false) {
+// A failed hunt with no animal left in view (foodReleased) lets the food go, as it does at every other gate; a piece
+// given up this life goes back to the ordinary route, which no longer asks for it.
+export function crossingPlan(o, environment = process.env, { foodReleased = false, givenUp } = {}) {
 	if (!crossingEnabled(environment) || !completeInventory(o)) return null;
-	return portalReadiness(o, foodReleased ? null : netherFoodNeed(o));
+	return portalReadiness(o, { foodNeed: foodReleased ? null : netherFoodNeed(o), foodHeld: o.inventory.items.some(i => i.count > 0 && EDIBLE.test(i.itemId)), givenUp });
 }
 
 // Adult meat animals in view within 32 blocks, per meat: each drops at least one.
@@ -588,7 +589,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		// Away from a fortress, a warped forest can make pearls the next local opportunity.
 		// Only when fit to fight (forestFit).
 		if (rodsShort > 0 && blazeSpawnerDistance(o, [...(memory?.known?.sightings ?? []), ...(known.structuresSeen ?? [])], fortress) !== null) {
-			if (fortressDanger(o)) return line('take cover, retreat or heal first. Return to the blaze spawner once safe', planFacts);
+			if (fortressDanger(o, true)) return line('take cover, retreat or heal first. Return to the blaze spawner once safe', planFacts);
 			return line(`hold the spawner with fight_until for ${rodsPlanned} blaze_rods before switching to pearls`, planFacts);
 		}
 		if (pearlsShort > 0 && o.world?.biome === 'minecraft:warped_forest' && o.world?.reducedDebugInfo !== true && getSwitch('route.forestPearls').value && forestFit(o, items, count))
@@ -609,7 +610,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 			?? ownPortal(o, 'minecraft:the_nether');
 		return line(home ? `return home through the portal at ${home.x},${home.y},${home.z}` : 'return home through the portal', planFacts);
 	}
-	const crossing = crossingPlan(o, environment, facts.foodHandedBack && facts.nearbyMeat === null);
+	const crossing = crossingPlan(o, environment, { foodReleased: facts.foodHandedBack && facts.nearbyMeat === null, givenUp: kitHandedBack });
 	const atPortal = () => {
 		if (!crossing) return null;
 		if (!crossing.ready) return line(crossing.next, crossing.reason);
