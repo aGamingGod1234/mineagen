@@ -143,6 +143,8 @@ public final class ServerPlanController implements ServerController {
 	private final Set<BlockPos> buried = new HashSet<>();
 	private int total, standing, placed, opened, retriedAt = -1, activeStage;
 	private int proppedAt = -1;
+	private final Map<BlockPos, Integer> coverTries = new HashMap<>(), wentToLook = new HashMap<>();
+	private final Set<BlockPos> lookedFrom = new HashSet<>();
 
 	private ServerController child;
 	private Work childFor;
@@ -780,19 +782,23 @@ public final class ServerPlanController implements ServerController {
 		}
 	}
 
-	/** Where the ground drops away under a door, a carpet or a post and nothing is drawn there, a block of its own goes in, and stays. */
+	/** Where the ground drops away under a door, a carpet or a post and nothing is drawn there, a block of its own goes in; under a post it comes away again. */
 	private boolean foot(ServerPlayer player, List<Work> active) {
 		boolean any = false;
 		for (Work work : active) {
 			BlockPos under = work.at.below();
-			if (work.kind == null || work.prop || drawn.contains(under) || !work.kind.needsFloor() && !postInTheAir(player, work)) continue;
+			if (work.kind == null || work.prop || drawn.contains(under)) continue;
+			boolean post = !work.kind.needsFloor();
+			if (post && (props.size() >= MAX_PROPS || propped.contains(work.at) || !postInTheAir(player, work))) continue;
 			BlockState state = lastSeen.get(under.asLong());
 			if (state == null || !state.canBeReplaced() || footed.contains(under)) continue;
 			String item = stepBlock(player, 1, null);
 			if (item == null) return any;
-			footed.add(under);
 			Work foot = new Work(under, BuildPlan.plain(item));
 			foot.prop = true;
+			// Under a post it comes away once that stands.
+			if (post) { propped.add(work.at); props.put(under, work); }
+			else footed.add(under);
 			left.add(foot);
 			trace(player, "puts a floor at " + xyz(under) + " under " + xyz(work.at));
 			any = true;
@@ -916,20 +922,30 @@ public final class ServerPlanController implements ServerController {
 		List<Work> out = new ArrayList<>();
 		for (Work work : left) if (!waits(work) && stage(work) == stage && (stage == 0 ? -work.at.getY() : work.at.getY()) <= edge + layers) out.add(work);
 		if (stage != 1 || edge <= origin.getY()) return out;
-		Set<BlockPos> due = new HashSet<>();
-		for (Work work : left) if (work.kind != null && !work.prop && work.kind.late() == 0 && work.at.getY() > origin.getY()) due.add(work.at);
+		Map<BlockPos, Work> due = new HashMap<>();
+		for (Work work : left) if (work.kind != null && !work.prop && work.kind.late() == 0 && work.at.getY() > origin.getY()) due.put(work.at, work);
 		Map<BlockPos, Boolean> cache = new HashMap<>();
 		List<Work> free = new ArrayList<>();
-		for (Work work : out) if (work.prop || !buries(player, work, due, cache)) free.add(work);
+		for (Work work : out) if (work.prop || !buries(player, work, due, cache) && !overOpenWork(player, work, due, cache)) free.add(work);
 		// Two that would each shut in the other: one of them goes first after all.
 		return free.isEmpty() ? out : free;
 	}
 
+	/** Whether right under it, or under its edge, a block can go in now that still waits: a roof laid over a wall that is not up yet hides it. */
+	private boolean overOpenWork(ServerPlayer player, Work work, Map<BlockPos, Work> due, Map<BlockPos, Boolean> cache) {
+		for (int down = 1; down <= LAYERS_AT_ONCE; down++) for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) {
+			Work under = due.get(work.at.offset(x, -down, z));
+			if (under == null) continue;
+			for (Direction side : Direction.values()) if (under.kind.from(side) && holds(player, under.at.relative(side), cache)) return true;
+		}
+		return false;
+	}
+
 	/** Whether it would shut in a neighbour that is still to be laid: a corner against a bank goes in before the walls that hide it. */
-	private boolean buries(ServerPlayer player, Work work, Set<BlockPos> due, Map<BlockPos, Boolean> cache) {
+	private boolean buries(ServerPlayer player, Work work, Map<BlockPos, Work> due, Map<BlockPos, Boolean> cache) {
 		for (Direction side : Direction.values()) {
 			BlockPos beside = work.at.relative(side);
-			if (!due.contains(beside)) continue;
+			if (!due.containsKey(beside)) continue;
 			BlockPos over = beside.above();
 			boolean open = !over.equals(work.at) && !solidPlan.contains(over) && !holds(player, over, cache);
 			for (Direction next : Direction.Plane.HORIZONTAL) {
@@ -1174,12 +1190,16 @@ public final class ServerPlanController implements ServerController {
 		current = null;
 		left.remove(work);
 		if (work.own) stillThere.add(work.at);
+		// A plant in the cell itself was out of sight from there: from another spot it is tried again.
+		if (work.cover && coverTries.merge(work.at, 1, Integer::sum) < CELL_TRIES + 1) uncovered.remove(work.at);
 		if (work.prop) props.remove(work.at);
 		else if (!work.trim) failed.add(work);
 		return running();
 	}
 
 	private static final String DONE = "done";
+	private static final int MAX_LOOKS_A_CELL = 4;
+	private static final double LOOK_RANGE = 14.0D;
 	/** Props waiting at once: more of them without one that found a spot means it is the spot that lacks. */
 	private static final int MAX_PROPS = 4;
 
@@ -1349,6 +1369,7 @@ public final class ServerPlanController implements ServerController {
 			newSpot();
 			return running();
 		}
+		if (goAndLook(player, s, now)) return running();
 		if (bare(player, s.active) || prop(player, s.active) || reopen(player, s.active)) {
 			triedSpots.clear();
 			search = null;
@@ -1369,6 +1390,45 @@ public final class ServerPlanController implements ServerController {
 		unreachable.clear();
 		search = null;
 		return running();
+	}
+
+	/** The ground round a cell without a spot was never seen, behind the house or below the bank: it walks to the edge of what it knows nearest there and looks round. */
+	private boolean goAndLook(ServerPlayer player, Search s, long now) {
+		if (pillarFoot != null) return false;
+		for (Work work : s.active) {
+			if (work.kind == null || wentToLook.getOrDefault(work.at, 0) >= MAX_LOOKS_A_CELL) continue;
+			BlockPos best = null;
+			double nearest = LOOK_RANGE * LOOK_RANGE;
+			for (Node node : s.spots) {
+				double away = node.at().distSqr(work.at);
+				if (away >= nearest || lookedFrom.contains(node.at()) || hangs(player, node.at()) || !edgeOfSeen(player, node.at())) continue;
+				nearest = away;
+				best = node.at();
+			}
+			if (best == null) continue;
+			wentToLook.merge(work.at, 1, Integer::sum);
+			lookedFrom.add(best);
+			trace(player, "goes to look from " + xyz(best) + " for " + xyz(work.at));
+			// There it looks round before it gives up on anything.
+			surveyedAt = tick - SURVEY_AGAIN_TICKS - 1;
+			lookedAgainAt = -1;
+			if (best.equals(player.blockPosition())) { search = null; return true; }
+			walkTo(player, best, now);
+			barren--;
+			return true;
+		}
+		return false;
+	}
+
+	/** A spot with a cell beside it, or the ground of that cell, that was never seen. */
+	private boolean edgeOfSeen(ServerPlayer player, BlockPos at) {
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			BlockPos beside = at.relative(side);
+			if (!inBounds(player, beside)) continue;
+			if (known(player, beside) == null) return true;
+			for (int down = 0; down <= 3 && open(player, beside.below(down)); down++) if (known(player, beside.below(down + 1)) == null) return true;
+		}
+		return false;
 	}
 
 	private String noSpot(ServerPlayer player, Work work) { return known(player, work.at) == null ? "never seen" : "no spot in reach has a face to click for it"; }
@@ -1861,7 +1921,7 @@ public final class ServerPlanController implements ServerController {
 		long unlooked = fromMemory.stream().filter(at -> !lastSeen.containsKey(at.asLong())).count();
 		return "build plan: " + standing + " of " + total + " blocks stand as drawn at " + xyz(origin) + " (the plan's 0,0,0; from " + xyz(origin.offset(plan.low)) + " to "
 				+ xyz(origin.offset(plan.high)) + "); placed " + placed + ", cleared " + opened + " cells"
-				+ (footed.isEmpty() ? "" : "; put " + footed.size() + " blocks of its own where the ground was missing under a door, carpet or post")
+				+ (footed.isEmpty() ? "" : "; put " + footed.size() + " blocks of its own where the ground was missing under a door or carpet")
 				+ (falls > 0 ? "; fell " + falls + " times without much harm" : "")
 				+ (unlooked > 0 ? "; " + unlooked + " of them are out of sight now and were taken to stand as they were left" : "")
 				+ (own > 0 ? "; " + own + " blocks of its own step-up pillar still stand" : "")
