@@ -18,7 +18,9 @@ import java.lang.classfile.instruction.LoadInstruction;
 import java.lang.classfile.instruction.LocalVariable;
 import java.lang.classfile.instruction.MonitorInstruction;
 import java.lang.classfile.instruction.NewObjectInstruction;
+import java.lang.classfile.instruction.ReturnInstruction;
 import java.lang.classfile.instruction.StoreInstruction;
+import java.lang.classfile.instruction.ThrowInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.DirectMethodHandleDesc;
 import java.lang.constant.MethodTypeDesc;
@@ -151,6 +153,7 @@ final class GameThreadCalls {
 		List<Handed> handed = new ArrayList<>();
 		List<Held> held = new ArrayList<>();
 		Map<Integer, Held> open = new LinkedHashMap<>(); // by the last instruction that gives the lock back
+		Map<Integer, Held> left = new LinkedHashMap<>(); // given back on a way out that has not ended yet
 		if (method.flags().has(AccessFlag.SYNCHRONIZED)) held.add(new Held(owner + (isStatic ? ".class" : ""), calls, handed));
 		String object = null;
 		List<Made> waiting = new ArrayList<>();
@@ -162,6 +165,10 @@ final class GameThreadCalls {
 		for (int at = 0; at < code.size(); at++) {
 			CodeElement element = code.get(at);
 			open.remove(at);
+			if (element instanceof ReturnInstruction || element instanceof ThrowInstruction || element instanceof BranchInstruction branch && leaves(branch)) {
+				for (var each : left.entrySet()) if (each.getKey() > at) open.put(each.getKey(), each.getValue());
+				left.clear();
+			}
 			switch (element) {
 				case InvokeDynamicInstruction dynamic -> {
 					Lambda lambda = lambda(dynamic);
@@ -171,7 +178,7 @@ final class GameThreadCalls {
 					String type2 = field.type().stringValue();
 					object = lock(type2, field.owner().asInternalName() + '.' + field.name().stringValue());
 					if (type2.startsWith("L") && (field.opcode() == Opcode.GETSTATIC || field.opcode() == Opcode.GETFIELD)) waiting.add(new Made(List.of(), type2, at));
-					if (field.opcode() == Opcode.GETSTATIC || field.opcode() == Opcode.PUTSTATIC) firstUse(field.owner().asInternalName(), owner, calls, open.values());
+					if (field.opcode() == Opcode.GETSTATIC || field.opcode() == Opcode.PUTSTATIC) firstUse(field.owner().asInternalName(), self.name.equals("<clinit>") ? owner : "", calls, open.values());
 				}
 				case NewObjectInstruction made -> firstUse(made.className().asInternalName(), owner, calls, open.values());
 				case ConstantInstruction constant when constant.constantValue() instanceof ClassDesc type2 -> object = internal(type2) + ".class";
@@ -180,13 +187,17 @@ final class GameThreadCalls {
 					held.add(taken);
 					open.put(releases.get(at), taken);
 				}
+				case MonitorInstruction ignored -> {
+					Held given = open.remove(releases.get(at));
+					if (given != null) left.put(releases.get(at), given);
+				}
 				case StoreInstruction store -> {
 					if (waiting.isEmpty() || waiting.getLast().at != before) break;
 					List<Value> holds = values.computeIfAbsent(variable(variables, parameters, store.slot(), at).key(), ignored -> new ArrayList<>());
 					for (Value value : waiting.removeLast().values) if (!holds.contains(value)) holds.add(value);
 				}
 				// Only asked whether it is there.
-				case BranchInstruction branch when branch.opcode() != Opcode.GOTO && branch.opcode() != Opcode.GOTO_W -> {
+				case BranchInstruction branch when !leaves(branch) -> {
 					if (!waiting.isEmpty() && waiting.getLast().at == before) waiting.removeLast();
 				}
 				// "a ? this : that": the first value waits where the second is made.
@@ -196,7 +207,8 @@ final class GameThreadCalls {
 				case LabelTarget target when either.containsKey(target.label()) -> {
 					List<Made> choices = either.remove(target.label());
 					if (!waiting.isEmpty() && waiting.getLast().at == before) choices.add(waiting.removeLast());
-					waiting.add(new Made(choices.stream().flatMap(choice -> choice.values.stream()).toList(), choices.getFirst().shape, before));
+					waiting.add(new Made(choices.stream().flatMap(choice -> choice.values.stream()).toList(),
+							choices.stream().filter(choice -> !choice.values.isEmpty()).findFirst().orElse(choices.getFirst()).shape, before));
 				}
 				case LoadInstruction load -> {
 					Variable variable = variable(variables, parameters, load.slot(), at);
@@ -219,7 +231,7 @@ final class GameThreadCalls {
 							Made value = waiting.get(each);
 							boolean lambda = value.values.stream().anyMatch(one -> one.lambda != null);
 							boolean fits = value.shape.equals(shape) || shape.equals("Ljava/lang/Object;") && takesAnyLambda(call)
-									&& (lambda || !value.values.isEmpty() && value.at == before && runnable(value.shape));
+									&& (lambda || !value.values.isEmpty() && value.at == before && (runnable(value.shape) || !keeps(call)));
 							if (!fits) continue;
 							hand(waiting.remove(each), call, index, toTheGame, handed, open.values());
 							break;
@@ -291,12 +303,16 @@ final class GameThreadCalls {
 		return parameters.getOrDefault(slot, new Variable(slot, 0, Integer.MAX_VALUE, "local " + slot, ""));
 	}
 
+	private static boolean leaves(BranchInstruction branch) {
+		return branch.opcode() == Opcode.GOTO || branch.opcode() == Opcode.GOTO_W;
+	}
+
 	/**
-	 * For each place that takes a lock, the last one that gives it back. The compiler keeps the lock in a slot of its own and
-	 * writes an exit for every way out, so a block with an early return has several.
+	 * For each place that takes a lock or gives it back, the last one that gives that lock back. The compiler keeps the lock in
+	 * a slot of its own and writes an exit for every way out, so a block with an early return has several.
 	 */
 	private static Map<Integer, Integer> releases(List<CodeElement> code) {
-		Map<Integer, Integer> found = new HashMap<>(), taken = new HashMap<>();
+		Map<Integer, Integer> found = new HashMap<>(), taken = new HashMap<>(), given = new HashMap<>();
 		int stored = -1, loaded = -1;
 		for (int at = 0; at < code.size(); at++) {
 			switch (code.get(at)) {
@@ -306,10 +322,15 @@ final class GameThreadCalls {
 					taken.put(stored, at);
 					found.put(at, code.size() + at);
 				}
-				case MonitorInstruction ignored -> { if (taken.containsKey(loaded)) found.put(taken.get(loaded), at); }
+				case MonitorInstruction ignored -> {
+					if (!taken.containsKey(loaded)) break;
+					given.put(at, taken.get(loaded));
+					found.put(taken.get(loaded), at);
+				}
 				default -> { }
 			}
 		}
+		given.forEach((at, from) -> found.put(at, found.get(from)));
 		return found;
 	}
 
@@ -334,7 +355,7 @@ final class GameThreadCalls {
 		return type.startsWith('L' + MOD) ? internal(ClassDesc.ofDescriptor(type)) : place;
 	}
 
-	/** The first use of a class runs its static set-up, on the thread that uses it. */
+	/** The first use of a class runs its static set-up, on the thread that uses it; a lambda in a static field is met there too. */
 	private static void firstUse(String used, String user, List<Call> calls, Collection<Held> open) {
 		if (!used.startsWith(MOD) || used.equals(user)) return;
 		Call setUp = new Call(used, "<clinit>", "()V");
@@ -348,13 +369,13 @@ final class GameThreadCalls {
 	}
 
 	/**
-	 * Work that is not done where it is made, but by the game's thread: given to the server as its executor, or put in a list
+	 * Work that is not done where it is made, but by the game's thread: given to the server as its executor, registered for an event, or put in a list
 	 * or queue. Nothing tells who empties a queue, so each is taken for the game's.
 	 */
 	private boolean runsLater(Handed handed) {
 		if (handed.taker == null) return false;
 		if (handed.toTheGame || keeps(handed.taker)) return true;
-		if (ofTheGame(handed.taker.owner)) return handed.taker.name.equals("submit") || handed.taker.name.startsWith("execute");
+		if (ofTheGame(handed.taker.owner)) return handed.taker.name.equals("register") || handed.taker.name.equals("submit") || handed.taker.name.startsWith("execute");
 		return targets(handed.taker).stream().anyMatch(target -> kept.contains(target + '#' + handed.position));
 	}
 

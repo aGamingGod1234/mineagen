@@ -127,6 +127,7 @@ public final class GameThreadWaitVerification {
 			"java/io/RandomAccessFile", "java/io/FileReader", "java/io/FileWriter", "java/net/HttpURLConnection", "java/net/URLConnection");
 	/** Of a stream nobody can tell a file, a socket or another program from. */
 	private static final Set<String> READS = Set.of("read", "readAllBytes", "readNBytes", "readLine", "lines", "skip", "transferTo");
+	private static final Set<String> WRITES = Set.of("write", "append", "newLine", "flush", "close");
 	private static final Map<String, Set<String>> BY_NAME = Map.ofEntries(
 			Map.entry("java/nio/channels/FileChannel", Set.of("open", "force", "read", "write", "truncate", "lock", "transferTo", "transferFrom", "map")),
 			Map.entry("java/io/File", Set.of("exists", "isFile", "isDirectory", "length", "lastModified", "list", "listFiles", "delete", "mkdir", "mkdirs",
@@ -154,6 +155,11 @@ public final class GameThreadWaitVerification {
 			Map.entry("java/io/BufferedInputStream", READS),
 			Map.entry("java/io/InputStreamReader", READS),
 			Map.entry("java/io/BufferedReader", READS),
+			Map.entry("java/io/OutputStream", WRITES),
+			Map.entry("java/io/BufferedOutputStream", WRITES),
+			Map.entry("java/io/OutputStreamWriter", WRITES),
+			Map.entry("java/io/BufferedWriter", WRITES),
+			Map.entry("java/io/Writer", WRITES),
 			Map.entry("java/util/concurrent/locks/LockSupport", Set.of("park", "parkNanos", "parkUntil"))
 	);
 

@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.verification;
 
 import java.io.IOException;
+import java.net.Socket;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,6 +37,8 @@ final class GameThreadWaitSamples {
 			"GameThreadWaitSamples.report > lock GameThreadWaitSamples.left, which another thread holds during GameThreadWaitSamples.slowly > TimeUnit.sleep",
 			"GameThreadWaitSamples.report > lock GameThreadWaitSamples.lent, which another thread holds during GameThreadWaitSamples.slowly > GameThreadWaitSamples.slowly > Files.size",
 			"GameThreadWaitSamples.report > lock GameThreadWaitSamples.shared, which another thread holds during GameThreadWaitSamples.slowly > Thread.sleep",
+			"GameThreadWaitSamples.static > Files.notExists",
+			"GameThreadWaitSamples.static > OutputStream.write",
 			"GameThreadWaitSamples.tick > CompletableFuture.join",
 			"GameThreadWaitSamples.tick > Files.createDirectory",
 			"GameThreadWaitSamples.tick > Files.createLink",
@@ -93,7 +96,13 @@ final class GameThreadWaitSamples {
 
 	void register() {
 		ServerTickEvents.END_SERVER_TICK.register(this::tick);
+		install(server -> KEPT.run());
 	}
+
+	private static Socket socket;
+	private static final Runnable KEPT = () -> { try { Files.notExists(Path.of("sample")); socket.getOutputStream().write(1); } catch (IOException ignored) { } };
+
+	private static void install(ServerTickEvents.EndTick each) { ServerTickEvents.END_SERVER_TICK.register(each); }
 
 	private void tick(MinecraftServer server) {
 		try {
@@ -186,7 +195,14 @@ final class GameThreadWaitSamples {
 	}
 
 	private void slowly() {
-		synchronized (quiet) { answer = null; }
+		try {
+			synchronized (quiet) {
+				if (answer == null) return;
+				answer = null;
+			}
+		} finally {
+			LockSupport.parkNanos(1L);
+		}
 		synchronized (shared) {
 			try { Thread.sleep(1_000L); } catch (InterruptedException ignored) { }
 		}
