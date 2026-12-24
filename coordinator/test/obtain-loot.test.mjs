@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planObtain } from '../src/obtain-plan.mjs';
 import { chestYield, lootSources, structureTables, lootYields } from '../src/loot-sources.mjs';
+import { knownResources, newResourceMemory, rememberResources } from '../src/seen-resources.mjs';
 import { checkedObtainBody, lootChest, runObtain } from './helpers/checked-body.mjs';
 
 const at = { x: 311.5, y: 77, z: -241.5 };
@@ -503,4 +504,264 @@ test('codex: a wanted stack a full inventory cannot take leaves the chest a sour
 	assert.equal(result.stopped, true, 'kept as a partly taken chest');
 	assert.equal(result.ok, false);
 	assert.match(result.why, /no room for iron_ingot/);
+});
+
+test('a rolled chest stays out of the loot plan when the same sight also names its block', () => {
+	const memory = newResourceMemory(), o = village();
+	const chest = { blockId: 'minecraft:chest', x: 312, y: 77, z: -241 };
+	const other = { ...chest, x: 314 };
+	o.sighted.resources = [{ ...chest, count: 1, opened: true }, { ...other, count: 1, opened: false }];
+	o.sighted.blocks = [chest, other];
+	o.blocks = [chest, other];
+	rememberResources(memory, o);
+	o.seenResources = knownResources(memory, o);
+	assert.deepEqual(o.seenResources.map((row) => [row.x, row.count, row.opened]), [[312, 1, true], [314, 1, false]]);
+	assert.deepEqual(knownResources(memory, o, { includeOpened: false }).map((row) => row.x), [314]);
+	assert.deepEqual(lootSources(o).filter((row) => row.kind === 'chest').map((row) => row.x), [314]);
+});
+
+test('a rolled chest seen again is skipped unless a stop cut its take short', async () => {
+	const memory = newResourceMemory(), o = village();
+	const chest = { blockId: 'minecraft:chest', x: 312, y: 77, z: -241 };
+	const key = 'minecraft:overworld|312,77,-241';
+	rememberResources(memory, { ...o, sighted: { resources: [{ ...chest, count: 1, opened: true }] } });
+	rememberResources(memory, { ...o, blocks: [chest] });
+	const seenResources = knownResources(memory, o);
+	for (const partial of [[], [key]]) {
+		const looted = { opened: [], searched: [], structures: [], doors: [], partial };
+		const { body, calls } = villageRun({ blocks: [chest], seenResources });
+		await runObtain({ item: 'iron_ingot', count: 3, timeoutMs: 30_000 }, body,
+			{ now: (() => { let t = 0; return () => (t += 100); })(), looted });
+		assert.equal(calls.filter(([type]) => type === 'interact_block').length, partial.length);
+		assert.equal(calls.filter(([type]) => type === 'menu_click').length, partial.length);
+		assert.deepEqual(looted.opened, partial);
+		assert.deepEqual(looted.partial, []);
+		assert.equal(lootSources({ ...o, blocks: [chest], seenResources }, { opened: new Set(looted.opened) }).some((row) => row.kind === 'chest'), false);
+	}
+});
+
+test('a chest reported opened during the walk is rechecked before use, preserving a partial take', async () => {
+	const chest = { blockId: 'minecraft:chest', x: 305, y: 77, z: -236 };
+	const key = 'minecraft:overworld|305,77,-236';
+	for (const partial of [[], [key]]) {
+		const looted = { opened: [], searched: [], structures: [], doors: [], partial };
+		const { body, calls } = villageRun({ blocks: [chest] });
+		const observe = body.observe;
+		body.observe = async () => {
+			const o = await observe();
+			if (calls.some(([type]) => type === 'travel_to')) o.seenResources = [{ ...chest, id: chest.blockId, kind: 'container', opened: true }];
+			return o;
+		};
+		await runObtain({ item: 'iron_ingot', count: 3, timeoutMs: 30_000 }, body,
+			{ now: (() => { let t = 0; return () => (t += 100); })(), looted });
+		assert.equal(calls.filter(([type, args]) => type === 'travel_to' && args.x === chest.x + 0.5 && args.z === chest.z + 0.5).length, 1);
+		assert.equal(calls.filter(([type]) => type === 'interact_block').length, partial.length);
+		assert.deepEqual(looted.opened, partial);
+		assert.deepEqual(looted.partial, []);
+	}
+});
+
+const nearbyChest = { blockId: 'minecraft:chest', x: 314, y: 77, z: -241, distance: 3.2, withinInteractionRange: true, capabilities: ['transfer_container'] };
+const nearbyKey = 'minecraft:overworld|314,77,-241';
+function rolledVisit(menuBody, looted = { opened: [], searched: [], structures: [] }, update = () => {}) {
+	const { x, y, z, blockId } = nearbyChest;
+	const chest = { x, y, z, blockId };
+	const { body, calls, pos } = villageRun({ blocks: [chest], menuBody });
+	const observe = body.observe;
+	body.observe = async () => {
+		const o = await observe();
+		o.nearbyContainers = [nearbyChest];
+		o.sighted.resources = [{ ...chest, count: 1, opened: true }];
+		o.sighted.blocks = [chest];
+		const memory = newResourceMemory();
+		rememberResources(memory, o);
+		o.seenResources = knownResources(memory, o);
+		update(o);
+		return o;
+	};
+	const run = () => {
+		Object.assign(pos, at);
+		let t = 0;
+		return runObtain({ item: 'iron_ingot', count: 3, timeoutMs: 30_000 }, body, { now: () => (t += 100), looted });
+	};
+	return { run, calls, looted };
+}
+
+test('rolled loot: inspect once in reach, and take only what the menu shows', async () => {
+	for (const plain of [false, true]) {
+		const menu = chestBody([['wheat_seeds', 4], ['iron_ingot', 3], ['bread', 2]]);
+		const read = menu.menu;
+		if (plain) menu.menu = async () => {
+			const page = await read();
+			const table = page.entries.$rows;
+			if (table) page.entries = table.rows.map((row) => Object.fromEntries(table.columns.map((column, i) => [column, row[i]])));
+			return page;
+		};
+		const { run, calls, looted } = rolledVisit(menu, undefined, (o) => { if (plain) o.blocks = []; });
+		assert.equal((await run()).state, 'SUCCEEDED');
+		assert.deepEqual(calls.map(([type]) => type), ['interact_block', 'menu_click', 'menu_click', 'menu_close']);
+		assert.deepEqual([...menu.inv], [['iron_ingot', 3], ['bread', 2]]);
+		assert.deepEqual(looted.opened, [nearbyKey]);
+	}
+});
+
+test('rolled loot: a completed empty or irrelevant read prevents another inspection on later calls', async () => {
+	for (const items of [[], [['wheat_seeds', 4]]]) {
+		const { run, calls, looted } = rolledVisit(chestBody(items));
+		await run();
+		assert.deepEqual(looted.opened, [nearbyKey]);
+		await run();
+		assert.deepEqual(calls.filter(([type]) => /^(interact_block|menu_)/.test(type)).map(([type]) => type), ['interact_block', 'menu_close']);
+		assert.deepEqual(looted.opened, [nearbyKey]);
+	}
+});
+
+test('rolled loot: require the same ordinary chest, in a known structure, with fresh transfer access', async () => {
+	for (const change of [
+		(o) => { o.sighted.structures = []; }, (o) => { o.sighted.structures[0].structure = 'pillager outpost'; },
+		(o) => { o.nearbyContainers = []; }, (o) => { o.nearbyContainers = [{ ...nearbyChest, withinInteractionRange: false }]; },
+		(o) => { o.nearbyContainers = [{ ...nearbyChest, capabilities: [] }]; }, (o) => { o.continuity = { rememberedSections: ['nearbyContainers'] }; },
+		(o) => { o.nearbyContainers = [{ ...nearbyChest, stale: true }]; }, (o) => { o.player.health = 5; },
+		(o) => { o.blocks = [{ ...nearbyChest, blockId: 'minecraft:tnt' }]; },
+		(o) => { o.interaction = { rayTarget: { ...nearbyChest, type: 'block', blockId: 'minecraft:stone' } }; },
+		(o) => { o.nearbyContainers = [{ ...nearbyChest, blockId: 'minecraft:trapped_chest' }]; },
+	]) {
+		const { run, calls, looted } = rolledVisit(chestBody([['iron_ingot', 3]]), undefined, change);
+		await run();
+		assert.equal(calls.some(([type]) => type === 'interact_block'), false, String(change));
+		assert.deepEqual(looted.opened, []);
+	}
+});
+
+test('rolled loot: losing the transfer capability after planning cancels the inspection', async () => {
+	let samples = 0;
+	const { run, calls, looted } = rolledVisit(chestBody([['iron_ingot', 3]]), undefined, (o) => {
+		if (++samples > 2) o.nearbyContainers = [];
+	});
+	await run();
+	assert.equal(calls.some(([type]) => type === 'interact_block'), false);
+	assert.deepEqual(looted.opened, []);
+});
+
+test('rolled loot: an incomplete inspection is not an empty chest, and can be retried on another call', async () => {
+	const menu = chestBody([['iron_ingot', 3]]);
+	const read = menu.menu;
+	let incomplete = true;
+	menu.menu = async () => {
+		const page = await read();
+		return incomplete ? { ...page, entries: [], coverage: { source: 'open_menu', total: 63, hasMore: true, nextOffset: 0 } } : page;
+	};
+	const { run, calls, looted } = rolledVisit(menu);
+	await run();
+	assert.deepEqual(looted.opened, []);
+	assert.equal(calls.filter(([type]) => type === 'interact_block').length, 1);
+	incomplete = false;
+	assert.equal((await run()).state, 'SUCCEEDED');
+	assert.deepEqual(looted.opened, [nearbyKey]);
+	assert.equal(calls.filter(([type]) => type === 'interact_block').length, 2);
+});
+
+test('rolled loot: a wanted stack that cannot move stays partial, with one visit per call', async () => {
+	const menu = chestBody([['iron_ingot', 3]]);
+	const act = menu.act;
+	let full = true;
+	menu.act = async (type, args) => full && type === 'menu_click' ? { state: 'SUCCEEDED', reasonCode: 'MENU_INPUT_NO_CHANGE' } : act(type, args);
+	const { run, calls, looted } = rolledVisit(menu);
+	await run();
+	assert.deepEqual(looted.opened, []);
+	assert.deepEqual(looted.partial, [nearbyKey]);
+	assert.equal(calls.filter(([type]) => type === 'interact_block').length, 1);
+	full = false;
+	assert.equal((await run()).state, 'SUCCEEDED');
+	assert.deepEqual(looted.opened, [nearbyKey]);
+	assert.deepEqual(looted.partial, []);
+});
+
+test('rolled loot: the inspection exception belongs to one cell and never overrides a completed read', () => {
+	const other = { ...nearbyChest, x: nearbyChest.x - 1 };
+	const seenResources = [nearbyChest, other].map(({ x, y, z, blockId }) => ({ x, y, z, id: blockId, kind: 'container', opened: true }));
+	const o = { ...village(), seenResources, blocks: [nearbyChest, other], nearbyContainers: [nearbyChest] };
+	const boxes = (args) => lootSources(o, args).filter((row) => row.kind === 'chest').map((row) => row.x);
+	assert.deepEqual(boxes(), [nearbyChest.x]);
+	assert.deepEqual(boxes({ opened: new Set([nearbyKey]) }), []);
+	assert.deepEqual(boxes({ opened: new Set([nearbyKey.replace('overworld', 'the_nether')]) }), [nearbyChest.x]);
+	assert.deepEqual(boxes({ opened: new Set([nearbyKey]), partial: new Set([nearbyKey]) }), []);
+});
+
+test('rolled loot: a stack worth keeping that will not move leaves a partial visit', async () => {
+	const menu = chestBody([['bread', 3]]);
+	const act = menu.act;
+	menu.act = async (type, args) => type === 'menu_click' ? { state: 'SUCCEEDED', reasonCode: 'MENU_INPUT_NO_CHANGE' } : act(type, args);
+	const { run, calls, looted } = rolledVisit(menu);
+	await run();
+	assert.deepEqual(looted.opened, []);
+	assert.deepEqual(looted.partial, [nearbyKey]);
+	assert.equal(calls.filter(([type]) => type === 'interact_block').length, 1);
+});
+
+test('rolled loot: the take limit is not evidence the rest of a double chest is empty', async () => {
+	for (const n of [27, 28]) {
+		const menu = chestBody(Array.from({ length: n }, () => ['bread', 1]));
+		const read = menu.menu;
+		menu.menu = async () => {
+			const page = await read();
+			return { ...page, menu: { ...page.menu, type: 'minecraft:generic_9x6', slotCount: 90 } };
+		};
+		const result = await lootChest(menu, nearbyChest);
+		assert.equal(result.taken.bread, 27);
+		assert.equal(result.stopped, n > 27);
+	}
+});
+
+test('a full bag does not walk back to a chest that holds nothing wanted, until the bag has room', async () => {
+	const menu = chestBody([['bread', 3]]);
+	const act = menu.act;
+	let slots = 36;
+	menu.act = async (type, args) => type === 'menu_click' && slots === 36 ? { state: 'SUCCEEDED', reasonCode: 'MENU_INPUT_NO_CHANGE' } : act(type, args);
+	const { run, calls, looted } = rolledVisit(menu, undefined, (o) => {
+		o.inventory = { ...o.inventory, items: Array.from({ length: slots }, (_, slot) => (slot === 0 ? { slot, itemId: 'minecraft:stone_pickaxe', count: 1 } : { slot, itemId: 'minecraft:rotten_flesh', count: 64 })) };
+	});
+	const visits = () => calls.filter(([type]) => type === 'interact_block').length;
+	for (let i = 0; i < 4; i++) await run();
+	assert.equal(visits(), 1);
+	assert.deepEqual(looted.partial, [nearbyKey]);
+	slots = 30;
+	await run();
+	assert.equal(visits(), 2);
+	assert.deepEqual(looted.opened, [nearbyKey]);
+	assert.deepEqual(looted.leftover, {});
+});
+
+test('a chest whose first read is clipped still gives what it shows, and stays a source', async () => {
+	const menu = chestBody([['iron_ingot', 2]]);
+	const read = menu.menu;
+	menu.menu = async () => {
+		const page = await read();
+		return { ...page, coverage: { source: 'open_menu', total: 63, hasMore: true, nextOffset: 9 }, entries: (page.entries.$rows
+			? page.entries.$rows.rows.map((row) => Object.fromEntries(page.entries.$rows.columns.map((column, i) => [column, row[i]]))) : page.entries).slice(0, 9) };
+	};
+	const result = await lootChest(menu, nearbyChest);
+	assert.equal(result.taken.iron_ingot, 2);
+	assert.equal(result.read, true);
+	assert.equal(result.stopped, true);
+	assert.match(result.why, /incomplete chest inspection/);
+});
+
+test('a full bag does not reopen the leftover bread chest a shipwreck search finds again', async () => {
+	const spot = { x: 316, y: 77, z: -241 }, key = 'minecraft:overworld|316,77,-241';
+	for (const [openings, leftover] of [[1, {}], [0, { [key]: { items: ['bread'], room: 0 } }]]) {
+		let found = false;
+		const { body, calls } = villageRun({ blocks: () => (found ? [{ blockId: 'minecraft:chest', ...spot }] : []), menuBody: chestBody([['bread', 3]]), extra: { search: async (target) => (found = target.block === 'minecraft:chest')
+			? { state: 'SUCCEEDED', reasonCode: 'FIND_SEEN', find: { seen: spot } } : { state: 'FAILED', reasonCode: 'FIND_NOT_FOUND', message: 'none' } } });
+		const observe = body.observe;
+		body.observe = async () => {
+			const o = await observe();
+			o.sighted = { structures: [{ structure: 'shipwreck', x: 318, y: 77, z: -241 }] };
+			o.inventory = { ...o.inventory, items: Array.from({ length: 36 }, (_, slot) => (slot === 0 ? { slot, itemId: 'minecraft:stone_pickaxe', count: 1 } : { slot, itemId: 'minecraft:rotten_flesh', count: 64 })) };
+			return o;
+		};
+		await runObtain({ item: 'iron_ingot', count: 3, timeoutMs: 30_000 }, body, { now: (() => { let t = 0; return () => (t += 100); })(),
+			looted: { opened: [], searched: [], structures: [], doors: [], leftover } });
+		assert.equal(calls.filter(([type]) => type === 'interact_block').length, openings);
+	}
 });

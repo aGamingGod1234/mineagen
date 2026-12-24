@@ -382,15 +382,20 @@ export function planObtain({ ids, count, also = [] }, { held = new Map(), seen =
 	// Fuel for every smelt: held coal or charcoal first, then planks (one plank smelts 1.5 items).
 	let fuel = null;
 	if (smelts > 0) {
-		const coal = Math.min(pool.get('coal') ?? 0, Math.ceil(smelts / 8)) + 0;
-		const coalUsed = take(['coal', 'charcoal'], Math.ceil(smelts / 8));
-		const coalTicks = (Math.ceil(smelts / 8) - coalUsed) * 1600;
+		const coalNeeded = Math.ceil(smelts * SMELT_TICKS / COAL_FUEL_TICKS);
+		const coal = Math.min(pool.get('coal') ?? 0, coalNeeded);
+		const missing = take(['coal', 'charcoal'], coalNeeded);
+		const coalTicks = (coalNeeded - missing) * COAL_FUEL_TICKS;
 		const remaining = Math.max(0, smelts * SMELT_TICKS - coalTicks);
 		const planks = Math.ceil(remaining / PLANK_FUEL_TICKS);
-		const wood = (index.tags['#planks'] ?? []).reduce((sum, id) => sum + (pool.get(id) ?? 0), 0)
+		// Crimson and warped planks count toward recipes, but cannot run a furnace.
+		const burnable = (index.tags['#planks'] ?? []).filter(id => index.fuels?.[id] >= PLANK_FUEL_TICKS);
+		const wood = burnable.reduce((sum, id) => sum + (pool.get(id) ?? 0), 0)
 			+ 4 * (index.tags['#logs_that_burn'] ?? []).reduce((sum, id) => sum + (pool.get(id) ?? 0), 0);
-		if (planks > wood && (coalFirst || seen.has('coal_ore') || seen.has('deepslate_coal_ore'))) demand('coal', Math.ceil(remaining / COAL_FUEL_TICKS), []);
-		else if (planks > 0) demand('#planks', planks, []);
+		if (planks > 0) {
+			if (!burnable.length || (planks > wood && (coalFirst || seen.has('coal_ore') || seen.has('deepslate_coal_ore')))) demand('coal', Math.ceil(remaining / COAL_FUEL_TICKS), []);
+			else demand(burnable.join('|'), planks, []);
+		}
 		fuel = { smelts, planks, coal: coal > 0 ? coal : 0 };
 		resolveStations();
 	}

@@ -147,3 +147,142 @@ test('a vein result that also reports its own drops still forgets the mined vein
 		message: 'mined: 3 minecraft:iron_ore in 3.4 s; no seen block of it is left; drops: picked up 1x minecraft:raw_iron uuid=0-0-0-0-1; left 1x minecraft:raw_iron uuid=0-0-0-0-2: over lava 1 below: burns' });
 	assert.deepEqual(knownResources(memory, at(7.5, 200, 35.5), { ids: ['iron_ore'] }).map((row) => row.x), [30]);
 });
+
+test('a direct replacement withdraws a remembered ore even on a simultaneous sighting or store copy', async () => {
+	const { rememberKnownBlocks } = await import('../src/seen-resources.mjs');
+	const ore = { blockId: 'minecraft:coal_ore', x: 3, y: 64, z: 0 };
+	const stone = { ...ore, blockId: 'minecraft:stone' };
+	const hit = { rayTarget: { type: 'block', ...stone } };
+	const sample = (facts) => at(0.5, 64, 0.5, facts);
+	for (const evidence of [{ interaction: hit }, { landmarks: [stone] }, { blocks: [stone] }]) {
+		const memory = newResourceMemory();
+		const read = () => knownResources(memory, sample(), { ids: ['coal_ore'] });
+		rememberResources(memory, sample({ blocks: [ore] }));
+		for (const other of [{ interaction: { rayTarget: { ...hit.rayTarget, x: 2 } } },
+			{ interaction: hit, world: { dimension: 'minecraft:the_nether' } },
+			{ interaction: hit, continuity: { rememberedSections: ['interaction'] } }]) {
+			rememberResources(memory, sample(other));
+			assert.equal(read().length, 1, 'only current evidence at this cell in this dimension counts');
+		}
+		const changed = sample({ ...evidence, sighted: { veins: [ore] } });
+		rememberResources(memory, changed);
+		rememberKnownBlocks(memory, changed, [ore]);
+		assert.deepEqual(read(), [], JSON.stringify(evidence));
+		rememberResources(memory, sample({ blocks: [ore] }));
+		assert.equal(read().length, 1, 'a fresh sighting can restore the lead');
+	}
+});
+
+test('old sections cannot refresh the age of a resource or restore one the body broke', () => {
+	const memory = newResourceMemory();
+	const ore = { blockId: 'minecraft:coal_ore', x: 3, y: 64, z: 0 };
+	const seen = at(0.5, 64, 0.5, { blocks: [ore] });
+	rememberResources(memory, seen, { now: 1 });
+	rememberResources(memory, { ...seen, blocks: [{ ...ore, blockId: 'minecraft:stone', stale: true }] }, { now: 2 });
+	assert.equal(knownResources(memory, seen).length, 1);
+	rememberResources(memory, { ...seen, continuity: { rememberedSections: ['blocks'] } }, { now: RESOURCE_TTL_MS + 2 });
+	assert.deepEqual(knownResources(memory, seen), []);
+	rememberResources(memory, seen);
+	forgetResourceResult(memory, seen, { actionType: 'break_block', arguments: ore, state: 'SUCCEEDED', reasonCode: 'BLOCK_BROKEN' });
+	rememberResources(memory, { ...seen, player: { ...seen.player, dead: true }, sighted: { veins: [ore] } });
+	assert.deepEqual(knownResources(memory, seen), []);
+});
+
+test('a rolled chest does not mark a replacement or another dimension opened', () => {
+	const memory = newResourceMemory();
+	const chest = { blockId: 'minecraft:chest', x: 3, y: 64, z: 0 };
+	const atHome = at(0.5, 64, 0.5);
+	const away = { ...atHome, world: { dimension: 'minecraft:the_nether' } };
+	const show = (opened) => rememberResources(memory, { ...atHome, sighted: { resources: [{ ...chest, count: 1, opened }] } });
+	const rows = (o = atHome) => knownResources(memory, o).map((row) => [row.id, row.opened]);
+	show(true);
+	rememberResources(memory, { ...away, blocks: [chest] });
+	assert.deepEqual(rows(away), [['minecraft:chest', undefined]]);
+	assert.deepEqual(rows(), [['minecraft:chest', true]]);
+	show(false);
+	assert.deepEqual(rows(), [['minecraft:chest', false]]);
+	show(true);
+	rememberResources(memory, { ...atHome, blocks: [{ ...chest, blockId: 'minecraft:stone' }] });
+	assert.deepEqual(rows(), []);
+	rememberResources(memory, { ...atHome, blocks: [chest] });
+	assert.deepEqual(rows(), [['minecraft:chest', undefined]]);
+	show(true);
+	rememberResources(memory, { ...atHome, sighted: { blocks: [{ ...chest, blockId: 'minecraft:barrel' }] } });
+	assert.deepEqual(rows(), [['minecraft:barrel', undefined]]);
+	rememberResources(memory, { ...atHome, sighted: { resources: [{ ...chest, count: 1, opened: true }] } }, { now: 10 });
+	rememberResources(memory, { ...atHome, blocks: [chest] }, { now: 11 + RESOURCE_TTL_MS });
+	assert.deepEqual(rows(), [['minecraft:chest', undefined]], 'an expired container fact cannot be refreshed by identity alone');
+});
+
+const tunnelOre = { x: -3, y: 64, z: 1, blockId: 'minecraft:coal_ore' };
+const afterTunnel = (overrides = {}) => ({
+	ready: true, world: { worldId: 'mine', dimension: 'minecraft:overworld', gameTime: 42 },
+	player: { x: -2.6, y: 64, z: 1.5, health: 20, gameMode: 'survival', onGround: true, pose: 'standing',
+		passenger: false, horizontalCollision: false, verticalCollision: true, suffocating: false, ...overrides },
+});
+const beforeTunnel = () => ({ ...afterTunnel({ x: -6.5 }), world: { ...afterTunnel().world, gameTime: 40 }, blocks: [tunnelOre] });
+
+test('live feet withdraw only the solid ore they occupy, keeping a fresh replacement', async () => {
+	const { rememberKnownBlocks } = await import('../src/seen-resources.mjs');
+	for (const pose of ['standing', 'crouching']) {
+		const memory = newResourceMemory();
+		const below = { ...tunnelOre, y: 63, blockId: 'minecraft:diamond_ore' };
+		const beside = { ...tunnelOre, x: -2 };
+		const prior = beforeTunnel();
+		rememberResources(memory, prior);
+		rememberKnownBlocks(memory, prior, [tunnelOre, below, beside]);
+		const after = afterTunnel({ pose });
+		rememberResources(memory, after);
+		rememberKnownBlocks(memory, after, [tunnelOre, below, beside]);
+		const where = () => knownResources(memory, after).map(({ x, y }) => [x, y]).sort();
+		assert.deepEqual(where(), [[-2, 64], [-3, 63]]);
+		rememberResources(memory, { ...afterTunnel({ x: -5.5 }), blocks: [tunnelOre] });
+		assert.ok(where().some(([x, y]) => x === -3 && y === 64));
+	}
+});
+
+test('live feet require current grounded survival coordinates and ordinary collision', () => {
+	for (const after of [
+		afterTunnel({ y: 65 }), afterTunnel({ y: 64.99999999 }), afterTunnel({ x: -3.01 }), afterTunnel({ z: 2 }), afterTunnel({ x: undefined }),
+		afterTunnel({ onGround: false }), afterTunnel({ passenger: undefined }), afterTunnel({ passenger: true }), afterTunnel({ vehicle: { type: 'minecraft:boat' } }),
+		afterTunnel({ horizontalCollision: true }), afterTunnel({ verticalCollision: false }), afterTunnel({ suffocating: true }),
+		afterTunnel({ pose: 'swimming' }), afterTunnel({ gameMode: 'spectator' }), afterTunnel({ health: 0 }),
+		{ ...afterTunnel(), ready: false }, { ...afterTunnel(), death: {} }, afterTunnel({ inWater: true }),
+		{ ...afterTunnel(), position: { x: -2.6, y: 64, z: 2.5 } },
+		{ ...afterTunnel(), continuity: { rememberedSections: ['world'] } },
+		{ ...afterTunnel(), world: { ...afterTunnel().world, worldId: undefined } },
+		{ ...afterTunnel(), continuity: { rememberedSections: ['player'] } },
+		{ ...afterTunnel(), continuity: { rememberedSections: ['position'] } },
+		{ ...afterTunnel(), world: { ...afterTunnel().world, dimension: 'minecraft:the_nether' } },
+		{ ...afterTunnel(), blocks: [tunnelOre] },
+	]) {
+		const memory = newResourceMemory();
+		rememberResources(memory, beforeTunnel());
+		rememberResources(memory, after);
+		assert.equal(knownResources(memory, beforeTunnel()).length, 1, JSON.stringify(after));
+	}
+});
+
+test('live feet do not disprove a partial block, a container or an unknown ore shape', () => {
+	for (const blockId of ['minecraft:oak_slab', 'minecraft:chest', 'example:thin_ore']) {
+		const memory = newResourceMemory();
+		rememberResources(memory, { ...beforeTunnel(), blocks: [], sighted: { resources: [{ ...tunnelOre, blockId }] } });
+		rememberResources(memory, afterTunnel());
+		assert.equal(knownResources(memory, afterTunnel())[0]?.id, blockId);
+	}
+});
+
+test('live feet keep an old vein report or store copy from restoring a spent target', async () => {
+	const { rememberKnownBlocks } = await import('../src/seen-resources.mjs');
+	const memory = newResourceMemory();
+	rememberResources(memory, beforeTunnel());
+	rememberResources(memory, afterTunnel());
+	const away = { ...afterTunnel({ x: -6.5 }), world: { ...afterTunnel().world, gameTime: 43 } };
+	rememberResources(memory, { ...away, sighted: { veins: [{ ...tunnelOre, visible: 1 }] } });
+	rememberKnownBlocks(memory, away, [{ ...tunnelOre, tick: 40 }], { tick: 43 });
+	assert.deepEqual(knownResources(memory, away), []);
+	rememberResources(memory, { ...away, blocks: [{ ...tunnelOre, lastSeenTick: 40 }] });
+	assert.deepEqual(knownResources(memory, away), []);
+	rememberResources(memory, { ...away, landmarks: [tunnelOre] });
+	assert.equal(knownResources(memory, away).length, 1);
+});

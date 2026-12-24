@@ -27,7 +27,7 @@ import { matchesAction, serverTimingTraceFields, modelActionObservation, termina
 import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent, UNSEARCHABLE_BLOCKS } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
-import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget } from './gather-targets.mjs';
+import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget, gatherSide, refusedGatherFloor } from './gather-targets.mjs';
 import { SkillJobs, mobSteer } from './skill-jobs.mjs';
 export { gatherStepTimeout } from './gather-targets.mjs';
 // Slots per menu page obtain's loot step asks for: one chest row.
@@ -38,7 +38,7 @@ import { runInventoryRepair } from './inventory-repair.mjs';
 import { PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
 import { ReflexBook } from './reflexes.mjs';
-import { searchFor } from './find-search.mjs';
+import { hostileIsDanger, searchFor } from './find-search.mjs';
 import { groundOfView, mergeSurveys, sweepKey, sweepSightings, sweepView, wrapDegrees } from './camera-sweep.mjs';
 export { groundOfView, mergeSurveys } from './camera-sweep.mjs';
 import { ORE_LEAD_STEPS, ORE_LEAD_STOP_CODE, STEP_ACTIONS, oreLeadRows, sameVein, stepOreLead } from './wake-filter.mjs';
@@ -1927,7 +1927,7 @@ export class NativeToolRuntime {
 		return result;
 	}
 
-	async #executeLookAround(request, record, tool, executionEpoch, blockingRun, { ground = false } = {}) {
+	async #executeLookAround(request, record, tool, executionEpoch, blockingRun, { ground = false, untilSeen = null } = {}) {
 		const source = this.#observations.get(record.agentId)?.observation ?? {};
 		const input = source.interaction?.input ?? {};
 		const selectedSlot = Number.isSafeInteger(input.selectedSlot) && input.selectedSlot >= 0 && input.selectedSlot <= 8
@@ -1955,6 +1955,15 @@ export class NativeToolRuntime {
 			if (result.state !== 'SUCCEEDED') return { state: result.state, completed: results.length, failedAt: index, results, ...sweepSightings(views) };
 			const facts = await this.#observe(record, { includeMetadata: false, afterResult: result, deliver: false });
 			if (facts.freshness.fresh !== true) throw codedError('FRESH_OBSERVATION_REQUIRED', 'Camera sweep needs a fresh observation at each heading');
+			// A search may stop turning at a target. Confirm it in a new sample before
+			// giving up the remaining headings; a vanished target costs no extra turn.
+			if (index + 1 < tool.steps && untilSeen?.(facts.observation)) {
+				const next = await this.#observe(record, { includeMetadata: false, deliver: false });
+				if (blockingRun.interruptedBy !== null) return { state: 'INTERRUPTED', completed: results.length };
+				const seen = next.freshness.fresh && next.observation.observedAtEpochMs > facts.observation.observedAtEpochMs
+					&& untilSeen(next.observation);
+				if (seen) return { state: 'SUCCEEDED', completed: results.length, seen };
+			}
 			views.push(sweepView(facts, action.arguments));
 			// Each heading is surveyed only once the body faces it: no free 360.
 			if (tool.survey !== undefined) surveys.push({ yaw: action.arguments.yaw, result: await this.#inspect({ kind: 'inspect', ...tool.survey }, record, { withSearch: false }) });
@@ -2145,7 +2154,7 @@ export class NativeToolRuntime {
 				try { request.extendLease?.((tool.arguments?.timeoutMs ?? 0) + FULL_IRON_TRIP_MS); } catch { /* the lease is the planner's */ }
 			}
 			kit = await keepKit(body, (item, count = 1, timeoutMs = KIT_CRAFT_TIMEOUT_MS) => runObtain({ item, count, timeoutMs }, body, { ...stations, loads: kitLoads }),
-				{ stopped: () => interrupted() || !current(), reserved, stop, topUp, onTopUp: () => {
+				{ stopped: () => interrupted() || !current(), reserved, stop, pendingStations: stations.placed, topUp, onTopUp: () => {
 					this.#ironTopUps.set(record.agentId, this.#stepNow());
 					this.#trace('native_iron_topup', { agentId: record.agentId, goalRevision: record.goalRevision, after: String(tool.arguments?.item ?? '') });
 				} });
@@ -2193,6 +2202,7 @@ export class NativeToolRuntime {
 		const wanted = new Set(blockIds);
 		const now = this.#stepNow, startedAt = now();
 		const failed = new Set(), triedItems = new Set(), reasons = [];
+		let floor = null, steppedAside = false;
 		let last = null, broken = 0, picked = 0, misses = 0, steps = 0, held = 0, startHeld = null, lookedUp = null, sweeps = 0, farWalks = 0;
 		const step = async (call, label) => {
 			if (this.#executionEpoch(record.agentId) !== executionEpoch) throw codedError('NATIVE_ACTION_CANCELLED', 'gather cancelled before its next step');
@@ -2231,8 +2241,50 @@ export class NativeToolRuntime {
 			if (misses >= 3) return end('FAILED', 'GATHER_STUCK', `3 targets in a row out of reach (${reasons.slice(-3).join('; ')})`);
 			const body = gatherBodyAt(o);
 			if (body === null) throw codedError('FRESH_OBSERVATION_REQUIRED', 'gather needs the body position');
+			// A refused floor block gets at most one ordinary walk per gather. Each action comes back through
+			// the fresh sample, inventory and time checks above. Turn back before checking both cells again.
+			let retry = null;
+			if (floor) {
+				const { target, stand } = floor, p = o.player;
+				if (blockingRun.interruptedBy) return end('INTERRUPTED', blockingRun.forkStop?.reasonCode ?? 'DANGER', 'Gather interrupted');
+				// A different wanted block already in reach needs no walk, whatever is near.
+				const other = stand ? null : gatherTarget({ blocks: o.blocks }, wanted, radius, body, last, failed);
+				if (other && gatherInReach(body, other)) { floor = null; misses += 1; continue; }
+				if (request.goalRevision !== record.goalRevision || !floor.worldId || !floor.dimension || o.world?.worldId !== floor.worldId || o.world.dimension !== floor.dimension
+					|| !Array.isArray(o.inventory?.items) || o.continuity?.rememberedSections?.includes('inventory')
+					|| p?.onGround !== true || p.dead || !Number.isFinite(health) || !(health >= floor.health)
+					|| p.onFire || p.inLava || p.inWater || p.suffocating || p.recentDamage || p.harm || p.clouds?.length
+					|| p.hazard || p.heardLava || p.lavaSeen || p.lavaFlow || p.incomingProjectiles?.length || hostileIsDanger(o)) {
+					// Not a place for the careful step aside, or no longer one: leave this block and go on.
+					floor = null; misses += 1; continue;
+				}
+				if (now() + 1_000 >= startedAt + timeoutMs) return end('TIMED_OUT', 'GATHER_TIMEOUT', 'No time left to mine from the side');
+				if (!stand) {
+					const side = gatherSide(o, target);
+					if (!side) { floor = null; misses += 1; continue; }
+					steppedAside = true;
+					floor.stand = side;
+					const move = await step({ name: 'moveTo', arguments: { x: side.x + 0.5, y: side.y + 1, z: side.z + 0.5, sprint: false,
+						tolerance: 0.15, timeoutMs: gatherStepTimeout(4_000, startedAt + timeoutMs, now()) } }, 'step aside');
+					if (move.interruptedBy || RUNNING_ACTION_STATES.has(move.state)) return move;
+					// No way onto that block: go on to the next target, as after any other walk that fails.
+					if (move.state !== 'SUCCEEDED') { reasons.push(`step aside: ${move.reasonCode ?? 'no move'}`); floor = null; misses += 1; continue; }
+					if (move.executionStarted !== true || move.physicalAttempted !== true) return end('FAILED', 'UNSEEN_BELOW', 'No verified step aside');
+					continue;
+				}
+				if (!floor.aimed) {
+					const aim = await step({ name: 'act', arguments: { actionType: 'look_at', arguments: { x: target.x + 0.5, y: target.y + 0.5, z: target.z + 0.5 } } }, 'look back');
+					if (aim.interruptedBy || RUNNING_ACTION_STATES.has(aim.state)) return aim;
+					if (aim.state !== 'SUCCEEDED') { reasons.push(`look back: ${aim.reasonCode ?? 'no turn'}`); floor = null; misses += 1; continue; }
+					floor.aimed = true;
+					continue;
+				}
+				if (!gatherSide(o, target, stand)) { reasons.push('UNSEEN_BELOW: could not verify the block and separate footing'); floor = null; misses += 1; continue; }
+				retry = target;
+				floor = null;
+			}
 			// Drops first: a broken log's item lies at the trunk until it is walked over.
-			const drop = (o.items ?? []).filter((row) => counted.has(row?.itemId) && typeof row.stableId === 'string' && !triedItems.has(row.stableId)
+			const drop = retry ? undefined : (o.items ?? []).filter((row) => counted.has(row?.itemId) && typeof row.stableId === 'string' && !triedItems.has(row.stableId)
 				&& [row.x, row.y, row.z].every(Number.isFinite) && Math.hypot(row.x - body.x, row.y - body.y, row.z - body.z) <= 8)
 				.sort((a, b) => Math.hypot(a.x - body.x, a.z - body.z) - Math.hypot(b.x - body.x, b.z - body.z))[0];
 			if (drop !== undefined) {
@@ -2241,7 +2293,7 @@ export class NativeToolRuntime {
 				if (result?.state === 'SUCCEEDED') picked += 1;
 				continue;
 			}
-			let target = gatherTarget(o, wanted, radius, body, last, failed);
+			let target = retry ?? gatherTarget(o, wanted, radius, body, last, failed);
 			// Nothing within the 6-block observation: as a player, look up the trunk just cut (its next log hides in the
 			// leaves), then search what is in view out to 24 blocks, then look round once and search every heading.
 			if (target === null && last !== null && lookedUp !== `${last.x},${last.y},${last.z}`) {
@@ -2282,7 +2334,7 @@ export class NativeToolRuntime {
 				const far = rows.sort((a, b) => Math.hypot(a.x - body.x, a.z - body.z) - Math.hypot(b.x - body.x, b.z - body.z))[0];
 				if (far !== undefined) target = { x: far.x, y: far.y, z: far.z, blockId: far.blockId, far: true };
 			}
-			if (target === null) return end(broken > 0 ? 'SUCCEEDED' : 'FAILED', 'NO_TARGET', `No seen ${[...wanted].map((id) => id.replace(/^minecraft:/, '')).join('/')} within ${radius} blocks${broken > 0 ? ' any more' : ''}: look around or move closer, then gather again`);
+			if (target === null) return end(broken > 0 && (!steppedAside || held > startHeld) ? 'SUCCEEDED' : 'FAILED', 'NO_TARGET', `No seen ${[...wanted].map((id) => id.replace(/^minecraft:/, '')).join('/')} within ${radius} blocks${broken > 0 ? ' any more' : ''}: look around or move closer, then gather again`);
 			const key = `${target.x},${target.y},${target.z}`;
 			if (!gatherInReach(body, target)) {
 				const stand = gatherStand(o, wanted, target, body);
@@ -2301,14 +2353,20 @@ export class NativeToolRuntime {
 					continue;
 				}
 			}
-			const result = await step({ name: 'mine', arguments: { x: target.x, y: target.y, z: target.z, expectedBlockId: target.blockId, autoAim: true, timeoutMs: gatherStepTimeout(15_000, startedAt + timeoutMs, now()) } }, 'break');
+			const result = await step({ name: 'mine', arguments: { x: target.x, y: target.y, z: target.z, expectedBlockId: target.blockId, autoAim: !retry, timeoutMs: gatherStepTimeout(15_000, startedAt + timeoutMs, now()) } }, 'break');
+			if (retry && (result.interruptedBy || RUNNING_ACTION_STATES.has(result.state))) return result;
 			// Broken but nothing dropped for want of the right tool (a worn-out pickaxe, stone by hand): a player sees nothing
 			// fall and stops. Scripted gate seed 1: 22 stone blocks punched by hand, 8 s each, for no cobblestone.
 			if (result?.state === 'SUCCEEDED' && /no block drops without correct tool/i.test(String(result?.message ?? '')))
 				return end('FAILED', 'NO_TOOL', `${target.blockId.replace(/^minecraft:/, '')} at ${key} broke with no drop: ${String(result.message).match(/needs [^;]+/)?.[0] ?? 'the right tool is not held'}`);
 			if (result?.state === 'SUCCEEDED') { broken += 1; last = target; misses = 0; sweeps = 0; continue; }
 			reasons.push(`${key}: ${result?.reasonCode ?? 'not broken'}`);
+			// Keep the key excluded even on a successful retry. A falling drop can leave stale memory of the block.
 			failed.add(key);
+			if (!steppedAside && refusedGatherFloor(result, target)) {
+				floor = { target, worldId: o.world?.worldId, dimension: o.world?.dimension, health };
+				continue;
+			}
 			misses += 1;
 		}
 	}
@@ -2351,12 +2409,12 @@ export class NativeToolRuntime {
 				return this.#withResources(agentId, facts.observation ?? {});
 			},
 			resources: (query = {}) => this.resourcesFor(agentId, query, latest()),
-			look: async ({ pitch, survey }) => {
+			look: async ({ pitch, survey, untilSeen }) => {
 				live();
 				steps += 1;
 				const yaw = Number.isFinite(latest().player?.yaw) ? latest().player.yaw : 0;
 				const sweep = normalizeMinecraftToolCall('lookAround', { centerYaw: ((yaw + 180) % 360 + 360) % 360 - 180, pitch, steps: 4, ticksPerStep: 2, survey });
-				try { return await this.#executeLookAround(request, record, sweep, executionEpoch, blockingRun, { ground: true }); }
+				try { return await this.#executeLookAround(request, record, sweep, executionEpoch, blockingRun, { ground: true, untilSeen }); }
 				catch (error) { if (error?.code === 'INSPECTION_UNAVAILABLE') return null; throw error; }
 			},
 			act: async (actionType, args, { watch = null } = {}) => {

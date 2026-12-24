@@ -429,6 +429,37 @@ test('the book remembers the cells its water reflex poured, per dimension, and f
 	book.clear('a');
 });
 
+test('a refill in the End retires the nearby pour through the real observation adapter', () => {
+	const book = new ReflexBook({ defaults: [] });
+	const runtime = new NativeToolRuntime({ reflexBook: book, bridge: { send: async () => {} } });
+	const sample = (seq, contents, dimension = 'minecraft:the_end') => {
+		const packet = wire();
+		packet.world.dimension = dimension;
+		packet.position = { x: 1.5, y: 64, z: 0.5 };
+		packet.inventory.items = contents.map((item, slot) => ({ slot, itemId: 'minecraft:' + item, count: 1 }));
+		const view = adaptObservation(packet);
+		runtime.updateObservation(record(), view, { eventSequence: seq });
+		return view;
+	};
+	const first = sample(1, ['bucket']);
+	book.apply('agent-a', normalizeReflexEntries([SWAP]));
+	const pour = (seq, x) => book.observe('agent-a', { revision: 1, rules: [], events: [{
+		seq, id: 'default-ender-water', outcome: 'done', ms: 50, detail: `placed minecraft:water_bucket at feet ${x},64,0; the source stays until scooped`,
+	}] });
+	pour(1, 2);
+	pour(2, 35);
+	const both = [{ x: 35, y: 64, z: 0 }, { x: 2, y: 64, z: 0 }];
+	assert.deepEqual(runtime.reflexPours(record(), first), both);
+	const pickup = sample(2, ['bucket', 'water_bucket']);
+	assert.deepEqual(runtime.reflexPours(record(), pickup), both, 'picking up a full bucket does not consume an empty one');
+	sample(3, ['bucket']);
+	const full = sample(4, ['water_bucket']);
+	assert.deepEqual(runtime.reflexPours(record(), full), [both[0]], 'do not walk back to a source already scooped');
+	pour(3, 2);
+	sample(5, ['bucket'], 'minecraft:overworld');
+	assert.deepEqual(runtime.reflexPours(record(), sample(6, ['water_bucket'])), both.toReversed(), 'inventory changes across dimensions are ambiguous');
+});
+
 test('a pour held against an angry enderman is remembered from its running report, whether its firing ends done or preempted', () => {
 	const book = new ReflexBook({ now: () => 0 });
 	const end = { ready: true, world: { dimension: 'minecraft:the_end' }, player: { health: 20 }, inventory: { items: [] }, blocks: [] };

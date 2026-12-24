@@ -7,6 +7,8 @@ import { TOOLS } from './plan-checks.mjs';
 import { howtoIndex } from './howto.mjs';
 import { goldSourceFact, GOLD_SOURCE_BYTES } from './gold-source-facts.mjs';
 import { RESOURCE_KEEP_RADIUS } from './seen-resources.mjs';
+import { nativeSteerInterruption } from './danger-lines.mjs';
+import { cellKey, directBlockEvidence } from './fact-provenance.mjs';
 
 export const OPTIONS_BYTES = 360;
 // Nether access needs a frame and a light: room for both resources' sources and sightings.
@@ -269,14 +271,18 @@ function knownRows(resource, known, position, placed) {
 }
 
 /** The ready next step for the nearest listed ore or cave, priced in the same minutes as the options. */
-function readyStep(rows, position, items) {
+function readyStep(rows, position, items, observation) {
+	// Keep the source on the map while escaping, without telling the player to act on it now.
+	if (observation?.reflexes?.firing != null || nativeSteerInterruption({ observation }) === 'danger') return null;
 	// do_step mine is a vein mine: it takes ore, and only ore a carried tool harvests (the body refuses the rest with NO_TOOL).
 	const ore = rows.find((entry) => entry.direct && ['vein', 'block'].includes(entry.row.kind) && /_ore$/.test(entry.row.what ?? '') && harvestable(entry.row.what, items));
 	const cave = rows.find((entry) => entry.row.kind === 'cave' && Math.hypot(entry.row.x - position.x, entry.row.y - position.y, entry.row.z - position.z) <= CAVE_WALK_REACH);
 	const at = (row) => `@${row.x},${row.y},${row.z}`;
 	// mine_vein cuts only what is in reach from where the body stands; it never walks to the vein, so a farther one is a travel_to first.
 	const near = ore && Math.hypot(ore.row.x - position.x, ore.row.y - position.y, ore.row.z - position.z) <= MINE_REACH;
-	const steps = [ore && `${near ? '' : `travel_to ${at(ore.row)} then `}do_step mine ${at(ore.row)} ${aboutMinutes(reach(position, ore.row) + LOOK_MIN)}`,
+	// A nearby remembered cell can be behind us or already mined. A live sighting must match it.
+	const confirmed = !near || !observation || directBlockEvidence(observation).get(cellKey(ore.row))?.blockId === ore.row.what;
+	const steps = [ore && confirmed && `${near ? '' : `travel_to ${at(ore.row)} then `}do_step mine ${at(ore.row)} ${aboutMinutes(reach(position, ore.row) + LOOK_MIN)}`,
 		cave && `travel_to cave ${at(cave.row)} and look in ${aboutMinutes(caveWalk(position, cave.row) + LOOK_MIN)}`].filter(Boolean);
 	return steps.length ? `ready: ${steps.join(', or ')}` : null;
 }
@@ -516,7 +522,7 @@ function resourceText(resource, known, position, placed, cap, context = {}) {
 		if (Buffer.byteLength(facts) <= cap) break;
 	}
 	// The ready step only repeats a shown row's place, so it goes in only when it still fits: it never displaces a source.
-	const ready = readyStep(rows, position, context.items);
+	const ready = readyStep(rows, position, context.items, context.observation);
 	if (ready !== null && Buffer.byteLength(`${facts}; ${ready}`) <= cap) facts = `${facts}; ${ready}`;
 	// Keep observed alternatives before generic methods: shortening the methods must not erase another source.
 	return boundBytes(`${facts}${ways}`, cap);

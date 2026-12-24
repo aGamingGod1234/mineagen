@@ -976,3 +976,14 @@ test('a seen spawner platform is listed for blaze rods with its coordinates, bef
 	assert.match(line, /spawner platform \(blaze spawner on top\) 50m SW dy\+6 y70 @-30,70,40/);
 	assert.ok(line.indexOf('spawner platform') < line.indexOf('nether fortress'), line);
 });
+
+test('a distant spawner never borrows the mob type of another block in its map cell', () => {
+	const search = createSearch();
+	const nether = { dimension: 'minecraft:the_nether' };
+	const block = { blockId: 'minecraft:spawner', ...place(84, 73, 92) };
+	recordSightings(search, {}, 10, undefined, { ...nether, blocks: [{ ...block, appearance: { mob: 'minecraft:blaze' } }] });
+	recordSightings(search, { blocks: [block] }, 20, undefined, nether);
+	assert.equal([...search.sightings.values()][0].mob, 'minecraft:blaze');
+	recordSightings(search, { blocks: [{ ...block, y: 66 }] }, 30, undefined, nether);
+	assert.equal([...search.sightings.values()][0].mob, undefined);
+});
