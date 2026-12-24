@@ -185,6 +185,8 @@ public final class AgentControlLayoutVerification {
 				"the step the bot is at is in view even when a later one is done");
 		assertEquals(9, BoardRoad.stretch(road, MissionBoardLayout.calculate(480, 270).lower().width()).size(), "the whole road fits at GUI scale 4 of a 1080p screen");
 		AgentControlLayout.Bounds strip = new AgentControlLayout.Bounds(16, 0, 624, 43);
+		assertTrue(BoardLiveView.leavesHotbar(strip, 440) && !BoardLiveView.leavesHotbar(new AgentControlLayout.Bounds(16, 0, 464, 34), 290),
+				"Watch and Take over stand beside the hotbar only where it keeps the middle");
 		assertEquals(36, BoardRoad.middles(strip, 9, 40)[0], "short names let the road run from edge to edge");
 		int[] columns = BoardRoad.middles(strip, 4, 156);
 		assertEquals(16 + 76, columns[0], "a long first name gets a column of its own");
@@ -192,7 +194,7 @@ public final class AgentControlLayoutVerification {
 		List<BoardRoad.Stop> stretch = BoardRoad.stretch(road, 200);
 		assertTrue(stretch.size() < 9 && stretch.stream().anyMatch(stop -> stop.mark() == BoardRoad.Mark.HERE),
 				"on a narrow screen the stretch round the bot is shown");
-		return 34;
+		return 35;
 	}
 
 	private static int verifyStates() {

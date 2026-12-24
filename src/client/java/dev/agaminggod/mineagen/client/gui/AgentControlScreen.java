@@ -866,15 +866,27 @@ public final class AgentControlScreen extends Screen {
 		ConsoleButton main = consoleButton(Component.literal(label), x, y, w, MissionBoardLayout.ROW, false, () -> submitBoardOperation(operation));
 		main.active = canControl() && AgentControlActions.supports(agent, operation) && (!operation.equals("resume") || canUseAutomation());
 		String takeLabel = tr("screen.mineagen.board.take_over"), watchLabel = tr("screen.mineagen.board.watch");
-		w = ConsoleButton.fittedWidth(font, takeLabel, false);
-		x -= 3 + w;
-		ConsoleButton take = consoleButton(Component.literal(takeLabel), x, y, w, MissionBoardLayout.ROW, false, () -> enterView("takeover"));
-		w = ConsoleButton.fittedWidth(font, watchLabel, false);
-		x -= 3 + w;
-		ConsoleButton watch = consoleButton(Component.literal(watchLabel), x, y, w, MissionBoardLayout.ROW, false, () -> enterView("spectate"));
-		take.active = watch.active = canControl();
-		for (ConsoleButton button : List.of(watch, take, main, menuButton)) addRenderableWidget(button);
+		int takeWidth = ConsoleButton.fittedWidth(font, takeLabel, false), watchWidth = ConsoleButton.fittedWidth(font, watchLabel, false);
+		viewsInMenu = !BoardLiveView.leavesHotbar(who, x - 6 - takeWidth - watchWidth);
+		if (!viewsInMenu) {
+			x -= 3 + takeWidth;
+			ConsoleButton take = viewButton(takeLabel, "takeover", x, y, takeWidth);
+			x -= 3 + watchWidth;
+			addRenderableWidget(viewButton(watchLabel, "spectate", x, y, watchWidth));
+			addRenderableWidget(take);
+		}
+		addRenderableWidget(main);
+		addRenderableWidget(menuButton);
 		return x;
+	}
+
+	/** Watch and Take over are in the "..." menu, because beside the others they would push the hotbar out. */
+	private boolean viewsInMenu;
+
+	private ConsoleButton viewButton(String label, String operation, int x, int y, int width) {
+		ConsoleButton button = consoleButton(Component.literal(label), x, y, width, MissionBoardLayout.ROW, false, () -> enterView(operation));
+		button.active = canControl();
+		return button;
 	}
 
 	/** The same command a player can type; the server answers in chat, so the screen makes way for the view. */
@@ -936,7 +948,7 @@ public final class AgentControlScreen extends Screen {
 		int widest = Math.max(120, 2 * ConsoleButton.fittedWidth(font, tr("screen.mineagen.board.all_agents"), false) + 3);
 		for (String line : lines) widest = Math.max(widest, ConsoleText.width(font, line));
 		int w = Math.min(layout.who().width(), widest + MENU_PAD * 2);
-		int h = MENU_PAD * 2 + lines.size() * MENU_LINE + 3 + MissionBoardLayout.ROW;
+		int h = MENU_PAD * 2 + lines.size() * MENU_LINE + 3 + MissionBoardLayout.ROW + (viewsInMenu ? MissionBoardLayout.ROW + 3 : 0);
 		int right = layout.who().right();
 		int top = Math.max(layout.shell().panelTop(), Math.min(layout.who().top() + 9 + MissionBoardLayout.ROW + 2, layout.frame().bottom() - 4 - h));
 		return new AgentControlLayout.Bounds(right - w, top, right, top + h);
@@ -945,12 +957,19 @@ public final class AgentControlScreen extends Screen {
 	private void addMenu(AgentControlLayout.Bounds menu, int lines) {
 		int y = menu.top() + MENU_PAD + lines * MENU_LINE + 3;
 		int left = menu.left() + MENU_PAD, w = (menu.width() - MENU_PAD * 2 - 3) / 2;
+		List<ConsoleButton> buttons = new ArrayList<>();
+		if (viewsInMenu) {
+			buttons.add(viewButton(tr("screen.mineagen.board.watch"), "spectate", left, y, w));
+			buttons.add(viewButton(tr("screen.mineagen.board.take_over"), "takeover", menu.right() - MENU_PAD - w, y, w));
+			y += MissionBoardLayout.ROW + 3;
+		}
 		ConsoleButton manage = consoleButton(Component.translatable("screen.mineagen.board.manage"), left, y, w, MissionBoardLayout.ROW, false,
 				() -> show(Page.MANAGE));
 		manage.active = canControl();
 		ConsoleButton all = consoleButton(Component.translatable("screen.mineagen.board.all_agents"), menu.right() - MENU_PAD - w, y, w,
 				MissionBoardLayout.ROW, false, () -> show(Page.ROSTER));
-		for (ConsoleButton button : List.of(manage, all)) {
+		buttons.addAll(List.of(manage, all));
+		for (ConsoleButton button : buttons) {
 			menuWidgets.add(button);
 			addWidget(button);
 		}

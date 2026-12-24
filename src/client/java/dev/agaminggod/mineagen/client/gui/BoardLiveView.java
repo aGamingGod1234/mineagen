@@ -78,6 +78,11 @@ final class BoardLiveView {
 	record Vitals(int x, boolean hotbar) {
 	}
 
+	/** The hotbar keeps its place in the middle with buttons from {@code buttonsLeft} on. */
+	static boolean leavesHotbar(AgentControlLayout.Bounds who, int buttonsLeft) {
+		return buttonsLeft - VITALS_GAP >= (who.left() + who.right() + HOTBAR_WIDTH) / 2;
+	}
+
 	/** In the middle, pushed left by the buttons, and never so far that the name has no room. */
 	static Vitals vitals(AgentControlLayout.Bounds who, int buttonsLeft, boolean hotbar) {
 		int limit = buttonsLeft - VITALS_GAP;
