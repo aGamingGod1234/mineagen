@@ -1,0 +1,6 @@
+side: coordinator
+default: on
+status: default-on
+reads: off-if:off/trim/any-case
+why: Keeps a shield, iron armour and food in reach after each obtain; off is the A/B off arm (#32).
+reader: coordinator/src/kit-habit.mjs kitHabitEnabled (per call)

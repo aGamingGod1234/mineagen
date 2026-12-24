@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import {
 	SIDES, STATUSES, SWITCHES, SwitchValueError, describeSwitches, flag, getSwitch, integer, list, listHas, number, oneOf,
-	checkTemporary, overdueTemporarySwitches, resolveSwitches, sgtDate, switchEntry,
+	checkTemporary, overdueTemporarySwitches, parseSwitchFile, resolveSwitches, sgtDate, switchEntry, switchFiles,
 } from '../src/switches.mjs';
 import { nightMoveStop } from '../src/night-cover.mjs';
 import { kitHabitEnabled } from '../src/kit-habit.mjs';
@@ -249,17 +249,33 @@ const READS = [
 	['fight.ownShelter', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerSpawnerHoldController.java', 'Switches.get("fight.ownShelter")'],
 ];
 
+function codeFiles() {
+	return ['coordinator/src', 'src/main/java', 'src/client/java'].flatMap((folder) => readdirSync(new URL(`${folder}/`, ROOT), { recursive: true })
+		.filter((file) => /\.(?:mjs|java)$/.test(file)).map((file) => `${folder}/${file.split('\\').join('/')}`))
+		.map((path) => ({ path, text: source(path) }));
+}
+
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {
 	for (const [name, path, expression] of READS) {
 		assert.ok(switchEntry(name), name);
 		assert.ok(source(path).includes(expression), `${path} should read ${name} as \`${expression}\``);
 	}
-	assert.deepEqual(SWITCHES.map((item) => item.name).filter((name) => !READS.some(([read]) => read === name)), [], 'every switch has a reader');
+	// A switch without a row above is looked for in all of the code: it needs a reader there, and no row here.
+	const code = codeFiles();
+	const named = code.flatMap(({ path, text }) => [...text.matchAll(/(?:Switches\.get|getSwitch)\(\s*['"]([\w.]+)['"]/g)].map(([, name]) => ({ path, name })));
+	assert.deepEqual(named.filter(({ name }) => !switchEntry(name)), [], 'the code reads a switch that has no file in coordinator/src/switches/');
+	for (const item of SWITCHES.filter(({ name }) => !READS.some(([read]) => read === name))) {
+		const files = code.filter(({ text }) => text.includes(`getSwitch('${item.name}'`) || text.includes(`Switches.get("${item.name}")`));
+		assert.ok(files.length > 0, `nothing reads ${item.name}`);
+		for (const file of files) {
+			if (item.side !== 'both') assert.equal(file.path.endsWith('.java'), item.side === 'server', `${item.name} is a ${item.side} switch but ${file.path} reads it`);
+		}
+	}
 	// No other source names a switch's variable or property in a read (the registry and its tests aside).
 	const names = SWITCHES.flatMap((item) => [item.env, item.property].filter(Boolean));
 	const reads = /(?:process\.env|environment\??|env)\??\.?\[?['"]?(MINEAGEN_[A-Z_]+)|System\.(?:getenv|getProperty)\("([^"]+)"|Boolean\.getBoolean\("([^"]+)"/g;
-	for (const path of new Set(READS.map(([, file]) => file))) {
-		for (const match of source(path).matchAll(reads)) {
+	for (const { path, text } of code) {
+		for (const match of text.matchAll(reads)) {
 			const found = match[1] ?? match[2] ?? match[3];
 			assert.ok(!names.includes(found), `${path} still reads ${found} itself`);
 		}
@@ -359,7 +375,8 @@ test('describeSwitches gives one log line and a JSON-safe record', () => {
 	const resolved = resolveSwitches({ MINEAGEN_FIND_DRY_START: 'off', MINEAGEN_KIT_HABIT: 'off' });
 	assert.equal(resolved.size, SWITCHES.length);
 	const { line, record } = describeSwitches(resolved);
-	assert.match(line, /^switches find\.dryStart=off@env /);
+	assert.match(line, /^switches \S+=/);
+	assert.match(line, / find\.dryStart=off@env /);
 	assert.match(line, / kit\.habit=off@env /);
 	assert.match(line, / obtain\.costs=on /);
 	assert.match(line, / experience=off /);
@@ -373,36 +390,45 @@ test('describeSwitches gives one log line and a JSON-safe record', () => {
 	assert.equal(Object.keys(coordinator.record).length, SWITCHES.filter((item) => item.side === 'coordinator').length);
 });
 
-// Switches.java mirrors every server and both-side entry; parse its source as java-wire-schema.test.mjs does.
-test('the Java Switches mirror has the same server entries, sources, defaults, parsers and statuses', () => {
-	const java = source('src/main/java/dev/agaminggod/mineagen/server/Switches.java');
-	const flags = new Map();
-	for (const match of java.matchAll(/static final Flag (\w+) = new Flag\("([^"]*)", (true|false), (true|false), (true|false), (true|false)\);/g)) {
-		const [, constant, token, meansOn, trim, anyCase, isList] = match;
-		flags.set(constant, isList === 'true' ? listHas(token).id
-			: flag({ token, means: meansOn === 'true' ? 'on' : 'off', trim: trim === 'true', anyCase: anyCase === 'true' }).id);
-	}
-	assert.ok(flags.size >= 5, 'Flag constants found');
-	const text = (value) => (value === 'null' ? null : value.slice(1, -1));
-	const entries = [...java.matchAll(/new Switch\("([^"]+)", (null|"[^"]+"), (null|"[^"]+"), "(\w+)", (true|false), (\w+), (\w+), "([^"]+)"\)/g)]
-		.map(([, name, env, property, side, defaultValue, parser, propertyParser, status]) => ({
-			name, env: text(env), property: text(property), side, default: defaultValue === 'true',
-			parser: flags.get(parser), propertyParser: propertyParser === 'null' ? null : flags.get(propertyParser), status,
-		}));
-	const expected = SWITCHES.filter((item) => item.side !== 'coordinator').map((item) => ({
-		name: item.name, env: item.env, property: item.property, side: item.side, default: item.default,
-		parser: item.parser.id, propertyParser: item.propertyParser?.id ?? null, status: item.status,
-	}));
-	assert.deepEqual(entries, expected);
-	assert.equal((java.match(/new Switch\(/g) ?? []).length, expected.length, 'every Java entry parsed');
-	// The Java describe() writes the same `switches name=value@source` line.
-	assert.ok(java.includes('new StringBuilder("switches")'));
+const FILE = `side: server
+default: off
+status: experimental
+why: The bot lays a floor before it digs over a hole.
+reader: DigLayFloor.java on (per dig)
+`;
+// Files both languages refuse, so a typing mistake never turns a switch off quietly.
+const BROKEN = {
+	'a word that is no key': `${FILE}retired: 2027-01-31\n`,
+	'a line without a value': `${FILE}env:\n`,
+	'the same line twice': `${FILE}default: on\n`,
+	'no default': FILE.replace('default: off\n', ''),
+	'a default that is neither on nor off': FILE.replace('default: off', 'default: true'),
+	'no side': FILE.replace('side: server\n', ''),
+	'an unknown side': FILE.replace('side: server', 'side: mod'),
+	'no status': FILE.replace('status: experimental\n', ''),
+	'an unknown way to read it': `${FILE}reads: maybe\n`,
+	'neither variable nor property': `${FILE}env: none\nproperty: none\n`,
+};
+
+test('a switch is one file: names come from the file name, and a line that cannot be read is refused', () => {
+	const item = parseSwitchFile('dig.layFloor', FILE);
+	assert.deepEqual([item.env, item.property, item.default, item.parser.id, item.propertyParser.id],
+		['MINEAGEN_DIG_LAY_FLOOR', 'mineagen.dig.layFloor', false, 'on-if:on/trim/any-case', 'on-if:true/any-case']);
+	assert.equal(parseSwitchFile('dig.layFloor', FILE.replace('server', 'coordinator')).property, null);
+	assert.deepEqual({ ...parseSwitchFile('dig.layFloor', FILE.replaceAll('\n', '\r\n')).readers }, { 0: 'DigLayFloor.java on (per dig)' });
+	for (const [what, text] of Object.entries(BROKEN)) assert.throws(() => parseSwitchFile('dig.layFloor', text), TypeError, what);
+	assert.throws(() => parseSwitchFile('dig.layFloor', `${FILE}retire by: 2027-01-31\n`), /go together/);
+	assert.throws(() => parseSwitchFile('dig layFloor', FILE), /not a switch name/);
+	const others = readdirSync(new URL('coordinator/src/switches/', ROOT)).filter((file) => !file.endsWith('.txt'));
+	assert.deepEqual(others, ['README.md'], 'a switch file ends in .txt');
+	assert.equal(new Set(SWITCHES.flatMap(({ env }) => env ?? [])).size, SWITCHES.filter(({ env }) => env).length, 'no two switches share a variable');
 });
 
 // Runs the Java mirror itself: compiles Switches.java with a small harness and feeds the same typed values to Java
 // resolve()/describe() and to the coordinator's describe line. Skips when this machine has no JDK. ASCII values only:
 // the two languages trim and fold case differently for some non-ASCII text (see coordinator/src/switches.mjs).
-const HARNESS = `import dev.agaminggod.mineagen.server.Switches;
+const HARNESS = `package dev.agaminggod.mineagen.server;
+
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -516,6 +542,12 @@ public class SwitchesParity {
 		BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
 		Base64.Decoder decoder = Base64.getDecoder();
 		for (String line; (line = in.readLine()) != null; ) {
+			if (line.startsWith("F,")) {
+				String file = new String(decoder.decode(line.substring(2)), StandardCharsets.UTF_8), answer;
+				try { answer = "read " + Switches.parseAll(file).size(); } catch (IllegalStateException refused) { answer = "refused"; }
+				System.out.print(answer + '\\n');
+				continue;
+			}
 			Map<String, String> env = new HashMap<>();
 			Map<String, String> properties = new HashMap<>();
 			for (String token : line.isEmpty() ? new String[0] : line.split(" ")) {
@@ -562,22 +594,28 @@ test('the Java Switches mirror resolves and describes the same values as the coo
 		...Object.entries(env).map(([key, value]) => `E,${b64(key)},${b64(value)}`),
 		...Object.entries(properties).map(([key, value]) => `P,${b64(key)},${b64(value)}`),
 	].join(' ')).join('\n');
+	const files = [FILE, ...Object.values(BROKEN)].map((text) => `F,${b64(`[dig.layFloor]\n${text}`)}`);
 	const work = mkdtempSync(join(tmpdir(), 'switches-parity-'));
 	try {
 		writeFileSync(join(work, 'SwitchesParity.java'), HARNESS);
 		const switchesJava = fileURLToPath(new URL('src/main/java/dev/agaminggod/mineagen/server/Switches.java', ROOT));
 		const compiled = spawnSync(javac, ['-J-XX:TieredStopAtLevel=1', '-d', join(work, 'classes'), switchesJava, join(work, 'SwitchesParity.java')], { encoding: 'utf8' });
 		assert.equal(compiled.status, 0, compiled.stderr);
-		const ran = spawnSync(java, ['-XX:TieredStopAtLevel=1', '-Xms16m', '-Xmx64m', '-cp', join(work, 'classes'), 'SwitchesParity'], { input: `${input}\n`, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+		// The build's joinSwitchFiles task writes this file into the jar.
+		writeFileSync(join(work, 'classes', 'mineagen-switches.txt'), switchFiles().map(({ name, text }) => `[${name}]\n${text.trim()}\n`).join('\n'));
+		const ran = spawnSync(java, ['-XX:TieredStopAtLevel=1', '-Xms16m', '-Xmx64m', '-cp', join(work, 'classes'), 'dev.agaminggod.mineagen.server.SwitchesParity'], { input: `${input}\n${files.join('\n')}\n`, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 		assert.equal(ran.status, 0, ran.stderr);
 		const lines = ran.stdout.split(/\r?\n/).filter(Boolean);
+		assert.deepEqual(lines.splice(cases.length), ['read 1', ...Object.keys(BROKEN).map(() => 'refused')], 'the mod refuses the same files');
 		assert.equal(lines.length, cases.length, 'one Java line per case');
 		cases.forEach(({ env, properties }, index) => {
 			const [line, old] = lines[index].split('\t');
 			const expected = describeSwitches(resolveSwitches(env, { properties, sides: ['server', 'both'] })).line;
 			assert.equal(line, expected, `env ${JSON.stringify(env)} -D ${JSON.stringify(properties)}`);
 			// And each value is what the old Java reader gave for the same environment and properties.
-			assert.equal(line.replace(/ fight\.blazeSurvival=\S+/, '').replace(/@\w+/g, ''), old, `old readers: env ${JSON.stringify(env)} -D ${JSON.stringify(properties)}`);
+			// Switches that never had one are not in its list.
+			const values = new Set(line.replace(/@\w+/g, '').split(' '));
+			assert.deepEqual(old.split(' ').filter((word) => !values.has(word)), [], `old readers: env ${JSON.stringify(env)} -D ${JSON.stringify(properties)}`);
 		});
 	} finally {
 		rmSync(work, { recursive: true, force: true });

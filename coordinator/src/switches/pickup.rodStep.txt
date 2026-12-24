@@ -1,0 +1,8 @@
+side: server
+default: on
+status: default-on
+env: MINEAGEN_ROD_STEP
+property: none
+reads: off-if:off/trim/any-case
+why: pick_up_item takes one seen, safe block step down to a landed blaze rod; off never leaves the deck level for a rod, as main did before.
+reader: ServerItemPickupController.java ROD_STEP (class load)

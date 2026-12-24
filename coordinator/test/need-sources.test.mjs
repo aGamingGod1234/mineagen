@@ -203,7 +203,7 @@ test('mining options describe excavation costs without ranking them slowest', ()
 	const iron = needOptions({ ids: ['minecraft:iron_ingot'] });
 	assert.match(iron, /stone\+ pick, smelt raw iron/);
 	assert.match(iron, /ruined portal nuggets/);
-	assert.match(iron, /stone tunnel or staircase near y16 or above y140 in mountains \(many blocks per vein: ~80 breaks, ~3 min; 25 empty breaks are normal\)/);
+	assert.match(iron, /stone tunnel or staircase near y16 or above y140 in mountains \(many blocks per vein: ~135 breaks, ~3 min; 25 empty breaks are normal\)/);
 });
 
 test('nearby opening samples leave room for other leads and show vertical access cost', () => {

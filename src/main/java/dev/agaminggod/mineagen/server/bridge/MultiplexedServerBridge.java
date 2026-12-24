@@ -878,6 +878,11 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
+	/** The world is about to be saved: the record of the orders it holds starts for the disk too, without waiting for it. */
+	public void worldSaving() {
+		actionJournal.worldSaving();
+	}
+
 	private void closeTransport() {
 		List<Session> candidates;
 		synchronized (publicationLock) {
@@ -1414,10 +1419,9 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			if (activatedResult.isPresent()) {
 				recordActivatedGoalSpecRequest(requestId, agentId, decodedPredicate);
 				if (player != null) {
-					String operation = activatedResult.orElseThrow().operation() == dev.agaminggod.mineagen.server.goal.GoalDraftResolution.Operation.QUEUE
-							? "queued" : "started";
-					player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-							"Validated goal " + operation + ": " + summary));
+					boolean queued = activatedResult.orElseThrow().operation() == dev.agaminggod.mineagen.server.goal.GoalDraftResolution.Operation.QUEUE;
+					player.sendSystemMessage(net.minecraft.network.chat.Component.literal(dev.agaminggod.mineagen.server.CommandVoice.taken(
+							manager.displayName(manager.registry().require(agentId)), queued, summary)));
 				}
 				sendGoalSpecResult(agentId, requestIdValue, "accepted", "PROPOSAL_ACTIVATED");
 				return;
@@ -1460,7 +1464,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		char lastCharacter = cleanSummary.charAt(cleanSummary.length() - 1);
 		String sentence = ".!?".indexOf(lastCharacter) >= 0 ? cleanSummary : cleanSummary + ".";
 		return "Proposed goal for \"" + draft.originalRequest() + "\": " + sentence
-				+ " Confirm or cancel draft " + draft.draftId() + ".";
+				+ " To go ahead, type /mineagen goal confirm " + draft.draftId()
+				+ ". To drop it, type /mineagen goal cancel " + draft.draftId() + ".";
 	}
 
 	private void recordActivatedGoalSpecRequest(UUID requestId, AgentId agentId, GoalPredicate predicate) {
@@ -2582,6 +2587,10 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		result.addProperty("observedAtEpochMs", System.currentTimeMillis());
 		result.addProperty("executionStarted", false);
 		result.addProperty("physicalAttempted", false);
+		Session target = session;
+		// A new order can pass this command on its way here, and the coordinator then no longer knows the old order's steps.
+		if (target != null && target.authenticated.get()) result.addProperty("replayProof", actionResultReplayProof(
+				secret, target.clientNonce, target.serverNonce, serverInstanceId, identity.agentId(), identity.goalRevision(), identity.actionId()));
 		send("action_result", identity.agentId(), result);
 		BridgeTap.result(AgentId.parse(identity.agentId()), identity.actionType(), "FAILED", result.get("reasonCode").getAsString());
 		return true;

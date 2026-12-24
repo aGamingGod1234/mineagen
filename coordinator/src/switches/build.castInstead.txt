@@ -1,0 +1,8 @@
+side: server
+default: on
+status: default-on
+why: A portal build that finds no site, or nowhere to work from, beside a pool big enough for the frame casts it as cast_obsidian does, at up to four spots round that pool, before it gives up; cast_obsidian lights the frame it finishes. Before, build stopped with the lava in view at 8 pools in 7 of 24 full games on main (18 to 22 Dec). Four of those pools rebuilt: portal lit in 11 of 16 plays with it on, 0 of 16 with it off, 0 damage.
+reader: ServerBuildController.java castsInstead (per call)
+reader: ServerActionExecutor.java CAST_OBSIDIAN (per call)
+retire by: 2027-01-31
+retire test: On by default since 22 Dec. Keep it if the refused-pool rooms (scripts/quality/refused-pool-spots.json) still light at least half and a paired fresh-game check shows no more lava deaths or burns; then drop this label.

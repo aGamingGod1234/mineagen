@@ -1,0 +1,7 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_DESCENT_STOCK_GATE
+reads: off-if:off/trim/any-case
+why: A call that leaves the Overworld surface for the mine (dig or walk below y 48, an obtain of kit iron, obsidian or lava, a find for lava or ore) while the route still asks for the food minimum before going down runs that obtain instead (twice per life at most, with a stone pickaxe held); 6 of 7 fresh games of 27 Nov went down with 1-8 food and built the portal underground, where stock.portalGate is off; off leaves the minimum as route advice.
+reader: coordinator/src/system1/habits.mjs #descentStockGate (per call)

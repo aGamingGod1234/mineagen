@@ -1,0 +1,9 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_READY_CROSSING
+reads: off-if:off/trim/any-case
+why: At a nearby lit portal keep a healthy, protected player on the route when food or outer armour is short. Require extra food with partial armour.
+reader: coordinator/src/skill-fits.mjs routeLine and portalNextStage (per call)
+reader: coordinator/src/system1/habits.mjs #prepareNetherKit (per walk)
+reader: coordinator/src/minecraft-agent-workspace.mjs agentInstructions (per workspace)
