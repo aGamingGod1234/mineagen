@@ -292,6 +292,7 @@ public final class VerificationMain {
 		passedAssertions += GoalDraftAdvancementRevalidationVerification.verify();
 		passedAssertions += runSuite(QueuedGoalRevalidationVerification.class, QueuedGoalRevalidationVerification::verify);
 		passedAssertions += AgentSavedDataGoalDraftVerification.verify();
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.OwnersWorldFilesVerification.class, dev.agaminggod.mineagen.server.OwnersWorldFilesVerification::verify);
 		passedAssertions += runSuite(PendingDragonKillVerification.class, PendingDragonKillVerification::verify);
 		passedAssertions += runSuite(GoalCompilerVerification.class, GoalCompilerVerification::verify);
 		dev.agaminggod.mineagen.server.voice.VoiceProfileVerification.main(new String[0]);
@@ -380,6 +381,8 @@ public final class VerificationMain {
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.perception.BurnEstimateContractVerification.class, dev.agaminggod.mineagen.server.perception.BurnEstimateContractVerification::verify);
 		passedAssertions += ServerObservationRayTargetVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.UnfinishedGroundVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.world.LevelReadsVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.world.LoadedKindsVerification.verify();
 		passedAssertions += ServerObservationWireBudgetVerification.verify();
 		passedAssertions += runSuite(ObservationWirePipelineVerification.class, ObservationWirePipelineVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.perception.ObservationBlockTagsVerification.verify();

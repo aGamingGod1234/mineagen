@@ -192,6 +192,8 @@ test('a switch counts as taken only when every server of the side reports the va
 	assert.deepEqual(missed([right, new Set()]), ['travel.wayOn', 'travel.tries'], 'a server that says nothing');
 	assert.deepEqual(missed([]), ['travel.wayOn', 'travel.tries']);
 	assert.deepEqual(missed([right], new Set(['travel.wayOn=on'])), ['travel.wayOn'], 'main had it on as well');
+	assert.deepEqual(switchesNotTaken(asked, [right], new Set(['travel.wayOn=on']), { 'travel.wayOn': 'on' }), [], 'the build it is measured against was asked for it too');
+	assert.deepEqual(switchesNotTaken(asked, [new Set(['travel.wayOn=off', 'travel.tries=80'])], new Set(['travel.wayOn=on']), { 'travel.wayOn': 'on' }), ['travel.wayOn'], 'and still every server must have it');
 });
 
 test('time lost in unfinished orders may grow by half a minute for each extra order finished, or by luck', () => {
@@ -217,6 +219,8 @@ test('a side that finishes more first orders but wears its tool out sooner may j
 test('a tunnel by heading and length that turned back does not count as finished', () => {
 	const tunnel = (heading, end, more = {}) => ({ type: 'dig_to', code: 'DIG_LIMIT_REACHED', done: true, order: { heading, maxBlocks: 32 }, start: [0.5, 40, 0.5], end, ...more });
 	assert.deepEqual([tunnel('east', [16.5, 40, 0.5]), tunnel('east', [8.5, 40, 0.5]), tunnel('east', [-6.5, 40, 0.5]), tunnel('north', [0.5, 40, -15.5]), tunnel('north', [0.5, 40, 16.5]), tunnel('west', [0.5, 40, 0.5], { done: false })].map(turnedBack), [false, false, true, false, true, false]);
+	// The length is the one this side was given, not the recorded one.
+	assert.deepEqual([tunnel('east', [8.5, 40, 0.5], { given: { heading: 'east', maxBlocks: 64 } }), tunnel('east', [-6.5, 40, 0.5], { order: { heading: 'east' }, given: { heading: 'east', maxBlocks: 64 } })].map(turnedBack), [true, true]);
 	const row = withoutTurnedBack({ name: 'a', planned: 2, finished: 2, orders: [tunnel('east', [-6.5, 40, 0.5]), { type: 'travel_to', code: 'ARRIVED', done: true }] });
 	assert.deepEqual([row.finished, row.orders.map(order => order.done)], [1, [false, true]]);
 	assert.deepEqual(stopsOf([row]), { DIG_LIMIT_REACHED: 1 });

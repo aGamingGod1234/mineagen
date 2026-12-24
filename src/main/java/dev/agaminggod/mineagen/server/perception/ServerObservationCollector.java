@@ -19,6 +19,7 @@ import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuCapabilityRegistry;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuInspection;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuStackIdentity;
+import dev.agaminggod.mineagen.world.LevelReads;
 import dev.agaminggod.mineagen.world.ReadyChunks;
 import dev.agaminggod.mineagen.world.WorldMutationRevisionAccess;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -42,8 +43,6 @@ import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.BlockGetter;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
@@ -58,8 +57,6 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -1291,16 +1288,24 @@ public final class ServerObservationCollector {
 		ArrayList<BlockObservationOrdering.Candidate> candidates = new ArrayList<>();
 		ArrayList<RawSpatialObservation.ContainerCandidate> containers = new ArrayList<>();
 		BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
+		LevelReads reads = new LevelReads(level);
+		// The box touches at most two chunks each way: asked once per chunk, not once per cell.
+		int westChunk = center.getX() - BLOCK_RADIUS >> 4, northChunk = center.getZ() - BLOCK_RADIUS >> 4;
+		boolean[] ready = new boolean[4];
 		boolean pending = false;
+		for (int index = 0; index < 4; index++) {
+			int chunkX = westChunk + (index >> 1), chunkZ = northChunk + (index & 1);
+			if (chunkX > center.getX() + BLOCK_RADIUS >> 4 || chunkZ > center.getZ() + BLOCK_RADIUS >> 4) continue;
+			position.set(chunkX << 4, center.getY(), chunkZ << 4);
+			ready[index] = ReadyChunks.ready(level, position);
+			if (!ready[index]) pending |= ReadyChunks.pending(level, position);
+		}
 		for (int y = -BLOCK_VERTICAL_RADIUS; y <= BLOCK_VERTICAL_RADIUS; y++) {
 			for (int x = -BLOCK_RADIUS; x <= BLOCK_RADIUS; x++) {
 				for (int z = -BLOCK_RADIUS; z <= BLOCK_RADIUS; z++) {
 					position.set(center.getX() + x, center.getY() + y, center.getZ() + z);
-					if (!ReadyChunks.ready(level, position)) {
-						pending |= ReadyChunks.pending(level, position);
-						continue;
-					}
-					BlockState state = level.getBlockState(position);
+					if (!ready[((position.getX() >> 4) - westChunk << 1) + (position.getZ() >> 4) - northChunk]) continue;
+					BlockState state = reads.getBlockState(position);
 					if (state.isAir()) continue;
 					String blockId = blockId(state.getBlock());
 					candidates.add(new BlockObservationOrdering.Candidate(
@@ -1599,9 +1604,7 @@ public final class ServerObservationCollector {
 		java.util.LinkedHashSet<BlockPos> hits = new java.util.LinkedHashSet<>();
 		java.util.LinkedHashSet<BlockPos> openings = new java.util.LinkedHashSet<>();
 		Long2ObjectOpenHashMap<Boolean> loadedChunks = new Long2ObjectOpenHashMap<>();
-		Long2ObjectOpenHashMap<LevelChunk> sightChunks = new Long2ObjectOpenHashMap<>();
-		Long2ObjectOpenHashMap<Boolean> nonAirSightSections = new Long2ObjectOpenHashMap<>();
-		SightSectionMemo lastSection = new SightSectionMemo();
+		LevelReads reads = new LevelReads(level);
 		Vec3 eye = agent.getEyePosition();
 		for (int pitchOffset : SIGHT_PITCH_OFFSETS) {
 			float pitch = net.minecraft.util.Mth.clamp(agent.getXRot() + pitchOffset, -90.0F, 90.0F);
@@ -1618,9 +1621,7 @@ public final class ServerObservationCollector {
 					ClipContext.Fluid.ANY,
 					agent
 				);
-				if (!rayContainsNonAir(eye, endpoint, clip,
-						position -> hasNonAirSightState(level, position, loadedChunks, sightChunks, nonAirSightSections, lastSection))) continue;
-				BlockHitResult hit = level.clip(clip);
+				BlockHitResult hit = reads.clip(clip);
 				if (hit.getType() != HitResult.Type.BLOCK) continue;
 				BlockPos position = hit.getBlockPos();
 				if (!hasLoadedChunk(level, position, loadedChunks)) continue;
@@ -1657,75 +1658,6 @@ public final class ServerObservationCollector {
 			if (!chunk.getValue() && ReadyChunks.pending(level, new BlockPos(chunkX << 4, center.getY(), chunkZ << 4))) pending = true;
 		}
 		return new SightSample(List.copyOf(ordered), List.copyOf(hits), List.copyOf(openings), pending);
-	}
-
-	static boolean rayContainsNonAir(
-			Vec3 start,
-			Vec3 end,
-			ClipContext clip,
-			Predicate<BlockPos> nonAirAt
-	) {
-		return BlockGetter.traverseBlocks(start, end, clip,
-				(context, position) -> nonAirAt.test(position) ? Boolean.TRUE : null,
-				context -> false);
-	}
-
-	/** The section the previous sight cell resolved to; its maps are write-once within one sightRays call, so a repeat lookup is the same. */
-	private static final class SightSectionMemo {
-		private boolean valid;
-		private int chunkX;
-		private int sectionY;
-		private int chunkZ;
-		private LevelChunk chunk;
-		private int sectionIndex;
-		private boolean nonAir;
-	}
-
-	private static boolean hasNonAirSightState(
-			ServerLevel level,
-			BlockPos position,
-			Long2ObjectOpenHashMap<Boolean> loadedChunks,
-			Long2ObjectOpenHashMap<LevelChunk> sightChunks,
-			Long2ObjectOpenHashMap<Boolean> nonAirSightSections,
-			SightSectionMemo last
-	) {
-		if (level.getChunkSource() == null) return !level.getBlockState(position).isAir();
-		int chunkX = position.getX() >> 4;
-		int chunkZ = position.getZ() >> 4;
-		int sectionY = position.getY() >> 4;
-		if (!last.valid || last.chunkX != chunkX || last.sectionY != sectionY || last.chunkZ != chunkZ) {
-			if (!hasLoadedChunk(level, position, loadedChunks)) return true;
-			long chunkKey = ChunkPos.pack(chunkX, chunkZ);
-			LevelChunk chunk = sightChunks.get(chunkKey);
-			if (chunk == null) {
-				// A chunk not yet present is asked again on the next cell.
-				chunk = level.getChunkSource().getChunkNow(chunkX, chunkZ);
-				if (chunk == null) return true;
-				sightChunks.put(chunkKey, chunk);
-			}
-			int sectionIndex = level.getSectionIndexFromSectionY(sectionY);
-			LevelChunkSection[] sections = chunk.getSections();
-			boolean nonAir = false;
-			if (sectionIndex >= 0 && sectionIndex < sections.length) {
-				long sectionKey = BlockPos.asLong(chunkX, sectionY, chunkZ);
-				Boolean cachedNonAir = nonAirSightSections.get(sectionKey);
-				if (cachedNonAir == null) {
-					cachedNonAir = !sections[sectionIndex].hasOnlyAir();
-					nonAirSightSections.put(sectionKey, cachedNonAir);
-				}
-				nonAir = cachedNonAir;
-			}
-			last.valid = true;
-			last.chunkX = chunkX;
-			last.sectionY = sectionY;
-			last.chunkZ = chunkZ;
-			last.chunk = chunk;
-			last.sectionIndex = sectionIndex;
-			last.nonAir = nonAir;
-		}
-		if (!last.nonAir) return false;
-		return !last.chunk.getSections()[last.sectionIndex].getBlockState(
-				position.getX() & 15, position.getY() & 15, position.getZ() & 15).isAir();
 	}
 
 	static boolean withinLocalBlockScan(BlockPos center, BlockPos position) {

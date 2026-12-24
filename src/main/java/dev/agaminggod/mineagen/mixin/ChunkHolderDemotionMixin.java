@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.mixin;
 
 import dev.agaminggod.mineagen.server.perception.FarSight;
 import dev.agaminggod.mineagen.world.ChunkDemotionHook;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.FullChunkStatus;
@@ -15,8 +16,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Tells far sight which chunk dropped below full status. This runs inside runDistanceManagerUpdates before
- * getChunkNow's cache is cleared, and no far-sight look runs in there, so far sight always hears of it first.
+ * Tells far sight and ReadyChunks which chunk dropped below full status. This runs inside runDistanceManagerUpdates
+ * before getChunkNow's cache is cleared, and no look runs in there, so both always hear of it first.
  */
 @Mixin(ChunkHolder.class)
 abstract class ChunkHolderDemotionMixin implements ChunkDemotionHook {
@@ -24,6 +25,9 @@ abstract class ChunkHolderDemotionMixin implements ChunkDemotionHook {
 
 	@Inject(method = "demoteFullChunk", at = @At("HEAD"))
 	private void mineagen$reportDemotion(ChunkMap chunkMap, FullChunkStatus status, CallbackInfo callback) {
-		if (levelHeightAccessor instanceof ServerLevel level) FarSight.chunkDemoted(level, ((ChunkHolder) (Object) this).getPos().pack());
+		if (!(levelHeightAccessor instanceof ServerLevel level)) return;
+		long key = ((ChunkHolder) (Object) this).getPos().pack();
+		ReadyChunks.demoted(level, key);
+		FarSight.chunkDemoted(level, key);
 	}
 }

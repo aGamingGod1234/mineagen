@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.mixin.AbstractArrowInvoker;
+import dev.agaminggod.mineagen.world.LoadedKinds;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -46,7 +47,7 @@ public final class ProjectilePerception {
 		Tracked cached = latest.get(id);
 		if (cached != null && cached.tick() == tick) return cached.snapshot();
 		long started = PerceptionTiming.start();
-		List<Projectile> nearby = agent.level().getEntitiesOfClass(Projectile.class, agent.getBoundingBox().inflate(RANGE), Projectile::isAlive);
+		List<Projectile> nearby = LoadedKinds.near(agent.level(), Projectile.class, agent.getBoundingBox().inflate(RANGE), Projectile::isAlive);
 		Set<String> signals = raised.get(id);
 		if (nearby.isEmpty()) {
 			if (signals != null && !signals.isEmpty()) signals.clear();
