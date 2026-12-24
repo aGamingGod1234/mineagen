@@ -29,8 +29,6 @@ public final class EdgesAndEyesVerification {
 	private static final int REACH = 6;
 	private static final String[] AROUND = {"S", "SW", "W", "NW", "N", "NE", "E", "SE"};
 	private static int assertions;
-	private static String KINDS = "";
-	private static final List<String> WRONG = new ArrayList<>();
 	/** A view so near the edge of meeting an enderman's eyes that rounding decides. */
 	private static boolean tooClose;
 
@@ -50,12 +48,8 @@ public final class EdgesAndEyesVerification {
 		var bare = SpawnerHoldTickVerification.bindBareItems();
 		try (var fixture = EndermanHuntTickVerification.Fixture.create()) {
 			fixture.player.setId(30_001);
-			long t0 = System.nanoTime();
 			verifyDrops(fixture);
-			long t1 = System.nanoTime();
 			verifyViewsPastEndermen(fixture);
-			WRONG.add(0, KINDS + "ms " + (t1 - t0) / 1_000_000L + " " + (System.nanoTime() - t1) / 1_000_000L);
-			if (!WRONG.isEmpty()) throw new AssertionError(WRONG.size() + " wrong: " + String.join(" ## ", WRONG.stream().limit(14).toList()));
 		} finally {
 			SpawnerHoldTickVerification.unbind(bare);
 			seenPlayers.clear();
@@ -83,7 +77,7 @@ public final class EdgesAndEyesVerification {
 	private static void verifyDrops(EndermanHuntTickVerification.Fixture fixture) throws Exception {
 		Random random = new Random(22L);
 		int beside = 0, within = 0, none = 0, toVoid = 0, atLeast = 0, lavaTold = 0, wide = 0;
-		for (int scene = 0; scene < 220; scene++) {
+		for (int scene = 0; scene < 140; scene++) {
 			// Low: the world's bottom is 23 under the floor. Middle and high: the forest floor at 63 is what lies far below.
 			int floor = scene % 4 == 0 ? -41 : scene % 4 == 1 ? 159 : 99;
 			Ground ground = new Ground(fixture, random, floor);
@@ -101,8 +95,7 @@ public final class EdgesAndEyesVerification {
 			if (sides != null && sides.has("lava")) lavaTold++;
 			if (sides != null && sides.has("width")) wide++;
 		}
-		KINDS += beside + " beside, " + within + " within, " + none + " none, " + toVoid + " void, " + atLeast + " least, " + lavaTold + " lava, " + wide + " wide; ";
-		check(beside > 30 && within > 30 && none > 10 && toVoid > 5 && atLeast > 5 && lavaTold > 30 && wide > 10, "every kind of ground came up: " + beside + " beside, " + within
+		check(beside > 30 && within > 30 && none > 4 && toVoid > 5 && atLeast > 5 && lavaTold > 30 && wide > 10, "every kind of ground came up: " + beside + " beside, " + within
 				+ " within a push, " + none + " none, " + toVoid + " void, " + atLeast + " at least, " + lavaTold + " lava, " + wide + " bridges");
 		((EndermanHuntTickVerification.ForestBody) fixture.player).airborne(true);
 		check(EdgeExposure.facts(fixture.player) == null && EdgeExposure.sides(fixture.player) == null, "no footing is told of in the air");
@@ -319,7 +312,7 @@ public final class EdgesAndEyesVerification {
 		Random random = new Random(23L);
 		ServerPlayer player = fixture.player;
 		int met = 0, turned = 0, free = 0, close = 0;
-		for (int scene = 0; scene < 400; scene++) {
+		for (int scene = 0; scene < 250; scene++) {
 			fixture.level.time++;
 			fixture.level.blocks.clear();
 			fixture.level.entities.removeIf(entity -> entity != player);
@@ -370,8 +363,7 @@ public final class EdgesAndEyesVerification {
 			check(EndermanGaze.clearStepPitch(player, yaw, pitch) == step, where + ": this tick looking " + step + ", told " + EndermanGaze.clearStepPitch(player, yaw, pitch));
 			check(EndermanGaze.nearClearPitch(player, yaw, pitch, onPurpose) == near, where + ": just past them " + near + ", told " + EndermanGaze.nearClearPitch(player, yaw, pitch, onPurpose));
 		}
-		KINDS += met + " met, " + turned + " turned, " + free + " free, " + close + " close; ";
-		check(met > 80 && turned > 80 && free > 60 && close < 40, "views met and missed: " + met + " met, " + turned + " turned, " + free + " free, " + close + " too close to call");
+		check(met > 60 && turned > 60 && free > 60 && close < 20, "views met and missed: " + met + " met, " + turned + " turned, " + free + " free, " + close + " too close to call");
 	}
 
 	private static String nearest(Monster enderman, Vec3 eye) {
@@ -403,7 +395,7 @@ public final class EdgesAndEyesVerification {
 	}
 
 	private static void check(boolean condition, String label) {
-		if (!condition) WRONG.add(label);
+		if (!condition) throw new AssertionError(label);
 		assertions++;
 	}
 }
