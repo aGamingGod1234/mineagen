@@ -176,7 +176,7 @@ public final class CommandAnswersVerification {
 				CommandVoice.status(working, "Build a house.", 0, true));
 		says("Rook is waking up.", CommandVoice.status(new CommandVoice.Who("Rook", "Rook", AgentLifecycleState.STARTING), "", 0, false));
 		says("Rook is already paused.", CommandVoice.transition("stop", new CommandVoice.Who("Rook", "Rook", AgentLifecycleState.PAUSED), false, 0));
-		says("You've agreed that Rook 2 is done. If part of the task is still missing, it keeps going.", CommandVoice.confirmed(working));
+		says("You've agreed that Rook 2 is done. Its task only ends if nothing else is missing.", CommandVoice.confirmed(working));
 	}
 
 	private static void says(String expected, String actual) { check(expected.equals(actual), "expected: " + expected + "\n   heard: " + actual); }
