@@ -58,6 +58,11 @@ public final class AgentChatSanitizer {
 		return bound(compact);
 	}
 
+	/** Whether chat would show one of the fixed lines above in place of this message. */
+	public static boolean hides(String message) {
+		return !sanitizeMessage(message).equals(bound(compact(message)));
+	}
+
 	public static String sanitizeMessage(AgentRecord record, String message) {
 		String safe = sanitizeMessage(message);
 		if (safe.endsWith("redacted.")) return safe;
