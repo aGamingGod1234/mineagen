@@ -2,7 +2,11 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.List;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
 
 public final class RestSpotVerification {
 	private RestSpotVerification() {
@@ -36,7 +40,26 @@ public final class RestSpotVerification {
 		check(ServerRestController.sideOf(2, -1) == Direction.EAST && ServerRestController.sideOf(-1, -2) == Direction.NORTH,
 				"(2, -1) faces east and (-1, -2) faces north");
 		assertions++;
-		return assertions;
+		return assertions + standingBeds();
+	}
+
+	/** Either half names the same bed; one with someone in it is no bed to use. Beds open a little after the sun is down. */
+	private static int standingBeds() {
+		net.minecraft.SharedConstants.tryDetectVersion();
+		net.minecraft.server.Bootstrap.bootStrap();
+		BlockPos foot = new BlockPos(10, 64, -5);
+		BlockState east = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_bed")).defaultBlockState()
+				.setValue(BedBlock.FACING, Direction.EAST);
+		var spot = new ServerRestController.BedSpot(foot, Direction.EAST);
+		check(spot.equals(ServerRestController.bedAt(east.setValue(BedBlock.PART, BedPart.FOOT), foot)), "the foot half names its bed");
+		check(spot.equals(ServerRestController.bedAt(east.setValue(BedBlock.PART, BedPart.HEAD), foot.east())), "the head half names the same bed");
+		check(ServerRestController.bedAt(east.setValue(BedBlock.OCCUPIED, true), foot) == null, "a bed someone lies in is left alone");
+		check(ServerRestController.bedAt(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), foot) == null && ServerRestController.bedAt(null, foot) == null,
+				"stone and unseen cells are no beds");
+		check(ServerRestController.tooEarlyForBed(false, 12_000L) && ServerRestController.tooEarlyForBed(false, 12_541L), "at sundown the body waits by the bed");
+		check(!ServerRestController.tooEarlyForBed(true, 12_010L), "in rain beds open sooner");
+		check(!ServerRestController.tooEarlyForBed(false, 12_600L) && !ServerRestController.tooEarlyForBed(false, 6_000L), "the wait has an end, and there is none by day");
+		return 7;
 	}
 
 }

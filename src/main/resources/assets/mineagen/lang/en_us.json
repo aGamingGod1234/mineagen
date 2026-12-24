@@ -75,7 +75,7 @@
   "screen.mineagen.board.boat": "boat",
   "screen.mineagen.board.found": "Found on this machine",
   "screen.mineagen.board.keys": "API keys",
-  "screen.mineagen.boat.consent": "Your Codex and Claude sign-in will be sent to the boat machine for this session only. It is never saved there.",
+  "screen.mineagen.boat.consent": "Your Codex and Claude sign-in and saved API keys will be sent to the boat machine for this session only. They are never saved there.",
   "screen.mineagen.boat.consent_accept": "Switch to boat",
   "screen.mineagen.boat.consent_cancel": "Cancel",
   "screen.mineagen.boat.unavailable.title": "Boat is not available here",

@@ -16,6 +16,7 @@ import { randomBytes } from 'node:crypto';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const LINE = 'node scripts/quality/test-build-live.mjs scripts/quality/carve-hidden-fluid-spots.json $OUT $JAR --descriptive';
 const room = name => ({ room: name, lines: [{ arm: 'new', env: {}, args: [] }, { arm: 'old', env: {}, args: [] }], planned: 1 });
 async function writeRoom(out, roomName, arm, rows, planned = rows.length) {
@@ -40,6 +41,47 @@ const fakeWindows = ({ claim = async () => JSON.stringify({ node: 'C:\\node.exe'
 });
 
 describe('room-batch unit', { concurrency: 8 }, () => {
+
+async function runRoomCli(t, commands, options = ['--dry-run']) {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'practice-cli-'));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const file = path.join(dir, 'commands.txt'), out = path.join(dir, 'out');
+	await writeFile(file, commands);
+	const result = spawnSync(process.execPath, [path.join(repoRoot, 'scripts/quality/room-batch.mjs'),
+		'--commands', file, '--out', out, '--arm', `new=${file}`, '--arm', `old=${file}`, ...options],
+		{ encoding: 'utf8', env: { ...process.env, TMPDIR: dir, TMP: dir, TEMP: dir, ROOM_BATCH_MACHINES: '' } });
+	return { ...result, dir, out, file };
+}
+
+for (const key of ['MINEAGEN_NETHER_TABLE_RECOVERY', 'MINEAGEN_REFLEX_AIR_UNDER_LEDGE']) {
+	test(`room launch rejects ${key} comparisons but historical commands still parse`, async t => {
+		const commands = `@escape ${key}=on ${LINE}\n@escape:old ${key}=off ${LINE}`;
+		assert.deepEqual(parseCommands(commands, ['new', 'old'])[0].lines.map(line => line.env[key]), ['on', 'off']);
+		const result = await runRoomCli(t, commands);
+		assert.equal(result.status, 2, result.stderr);
+		assert.match(result.stderr, new RegExp(`escape.*new.*${key}.*does nothing`));
+		assert.equal(existsSync(result.out), false);
+	});
+}
+
+test('room launch keeps a real air comparison and ignores a superseded shared line', { skip: !existsSync(path.join(repoRoot, '.git')) }, async t => {
+	const result = await runRoomCli(t, `@escape MINEAGEN_REFLEX_AIR_UNDER_LEDGE=on ${LINE}
+@escape:new MINEAGEN_REFLEX_AIR_CEILING=on ${LINE}
+@escape:old MINEAGEN_REFLEX_AIR_CEILING=off ${LINE}`);
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /MINEAGEN_REFLEX_AIR_CEILING=on/);
+	assert.match(result.stdout, /MINEAGEN_REFLEX_AIR_CEILING=off/);
+});
+
+test('failed room bundle releases its own scratch and leaves commands and output intact', { skip: !existsSync(path.join(repoRoot, '.git')) }, async t => {
+	// A blob resolves as a revision but cannot supply a tree for the bundle.
+	const result = await runRoomCli(t, LINE, ['--no-lithium', '--snapshot', 'unused', '--code', 'HEAD:AGENTS.md']);
+	assert.equal(result.status, 1);
+	assert.match(result.stderr, /buildBundle/);
+	assert.equal(await readFile(result.file, 'utf8'), LINE);
+	assert.equal(await readFile(path.join(result.out, 'commands.txt'), 'utf8'), LINE);
+	assert.deepEqual((await readdir(result.dir)).filter(name => name.startsWith('room-batch-')), []);
+});
 
 test('a room line runs once per arm, an arm line overrides it, and bad lines are refused', () => {
 	const rooms = parseCommands(`# comment\n\n@lava BUILD_ONLY=a,b ${LINE}\n@water BUILD_ONLY=w ${LINE}\n@water:old BUILD_ONLY=w EXTRA="x y" ${LINE}\n`, ['new', 'old']);
@@ -185,16 +227,22 @@ test('a batch over a fake pool re-queues the room of a machine that dies, delete
 				return { seconds: 5, arms: { new: { exit: 0, seconds: 5 }, old: { exit: 0, seconds: 5 } }, machine: {} };
 			},
 			async keepAlive() {},
-			async usage(vm) { return { seconds: 10 }; },
+			// boat bills a machine from its start: these two ran for other batches for an hour before this one leased them.
+			async usage() { return { seconds: 3600, dollars: 0.036, since: hourAgo, until: new Date().toISOString() }; },
 			async destroy(vm) { events.push(`delete ${vm.id}`); machines.get(vm.id).alive = false; },
 		};
+		const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
 		const rooms = parseCommands(`@a BUILD_ONLY=a ${LINE}\n@b BUILD_ONLY=b ${LINE}\n@c BUILD_ONLY=c ${LINE}`, ['new', 'old']);
 		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 2, out, pollMs: 1, replacements: 0, log: () => {} });
 		assert.ok(result.outcomes.every(outcome => !outcome.lost));
 		const lostRoom = events.find(event => event.startsWith('start vm1')).split(' ')[2];
 		assert.equal(result.outcomes.find(outcome => outcome.room === lostRoom).worker, 'vm2');
 		assert.deepEqual(events.filter(event => event.startsWith('delete')).sort(), ['delete vm1', 'delete vm2']);
-		assert.ok(result.machines.every(vm => vm.destroyed && vm.usage.seconds === 10));
+		assert.ok(result.machines.every(vm => vm.destroyed && vm.usage.seconds === 3600));
+		assert.ok(result.machines.every(vm => vm.billed.seconds < 120), 'a batch is billed its own lease, not the hour before it');
+		assert.equal(result.cost.seconds, result.machines[0].billed.seconds + result.machines[1].billed.seconds);
+		assert.deepEqual([result.cost.playedCopies, result.cost.playSeconds, result.cost.validCopies], [3, 15, 3]);
+		assert.match(result.text, /^cost: billed [\d.]+ min \(\$[\d.]+\); 0\.3 min of play over 3 copies, 3 of them valid on every arm$/m);
 		assert.equal(result.merged.new.summary.status, 'PASS');
 		assert.equal(result.merged.old.summary.planned, 3);
 		const job = [...machines.get('vm2').jobs.values()][0];
@@ -741,7 +789,6 @@ test('a worker that finds the queue empty is released at once; a room lost after
 	assert.deepEqual(played, ['w1:a', 'w2:b', 'r1:b']);
 });
 
-const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const covered = relative => relative === '' || BUNDLE_PATHS.some(entry => relative === entry || relative.startsWith(`${entry}/`));
 
 test('the batch bundle holds every file the live fixtures import and every repository file they name', () => {

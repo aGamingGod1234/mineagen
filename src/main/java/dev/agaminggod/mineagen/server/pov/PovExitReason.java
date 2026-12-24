@@ -7,19 +7,19 @@ import java.util.Optional;
 
 /** Why a POV session ended, with the operator-facing explanation. */
 public enum PovExitReason {
-	MANUAL("You returned to your body."),
-	REPLACED("You switched to another agent view."),
-	OPERATOR_DISCONNECTED("You disconnected."),
-	OPERATOR_DIED("Your body died."),
-	OPERATOR_DIMENSION_CHANGED("Your body changed dimension."),
-	OPERATOR_TELEPORTED("Your body was teleported."),
-	PERMISSION_LOST("You no longer have operator permission."),
-	AGENT_REMOVED("The agent was removed."),
-	AGENT_DIMENSION_CHANGED("The agent moved to another dimension."),
-	BODY_DAMAGED("Your body lost 2 hearts, so the takeover ended."),
-	CLAIMED_BY_SCENARIO("A scenario claimed the agent."),
-	SERVER_STOPPING("The server is stopping."),
-	FAILED("The agent view stopped after an error. Check the server log.");
+	MANUAL("You're back in your own body."),
+	REPLACED("You switched views."),
+	OPERATOR_DISCONNECTED("You left the game."),
+	OPERATOR_DIED("Your own body died."),
+	OPERATOR_DIMENSION_CHANGED("Your own body went to another dimension."),
+	OPERATOR_TELEPORTED("Your own body was teleported."),
+	PERMISSION_LOST("You're not an operator anymore."),
+	AGENT_REMOVED("That agent has left your world."),
+	AGENT_DIMENSION_CHANGED("That agent went to another dimension."),
+	BODY_DAMAGED("Your own body lost 2 hearts, so you're back in it."),
+	CLAIMED_BY_SCENARIO("A test is using that agent now."),
+	SERVER_STOPPING("The world is closing."),
+	FAILED("Something went wrong, so you're back in your own body. The server log has the details.");
 
 	/** Any larger jump between two ticks is a teleport; the client keeps the body still in both modes. */
 	public static final double TELEPORT_DISTANCE_BLOCKS = 32.0D;
@@ -35,10 +35,18 @@ public enum PovExitReason {
 	}
 
 	/** Only a takeover ends on a dimension change; a spectator's body follows the agent. */
-	public static String agentDimensionMessage(String dimensionId, PovMode mode, String agentName) {
+	public static String agentDimensionMessage(String dimensionId, PovMode mode, String agentName, String agentSelector) {
 		String command = "/" + AgentControlCommandBuilder.ROOT + (mode == PovMode.TAKEOVER ? " takeover " : " spectate ");
-		return "Agent moved to " + dimensionId + ". Run " + command + agentName
-				+ " again once you are in the same dimension.";
+		return agentName + " went to " + place(dimensionId) + ". Go there too, then type " + command + agentSelector + " again.";
+	}
+
+	static String place(String dimensionId) {
+		return switch (dimensionId) {
+			case "minecraft:the_nether" -> "the Nether";
+			case "minecraft:the_end" -> "the End";
+			case "minecraft:overworld" -> "the Overworld";
+			default -> "the " + dimensionId.substring(dimensionId.indexOf(':') + 1).replaceAll("[_/]", " ").replaceFirst("^the ", "");
+		};
 	}
 
 	/**

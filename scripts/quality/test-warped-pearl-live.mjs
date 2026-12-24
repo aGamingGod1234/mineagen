@@ -269,7 +269,7 @@ try{
    if(r.reasonCode==='AGENT_DEAD'||dead)break;
    empty=after>held?0:empty+1;
    if(empty>=giveUp){result.stoppedBecause='GAVE_UP';break;}
-   if(['NO_TARGET_SEEN','AREA_CLEARED','FOREST_SEARCHED_OUT'].includes(r.reasonCode)){
+   if(['NO_TARGET_SEEN','AREA_CLEARED'].includes(r.reasonCode)){
     heading=((heading+180+97)%360)-180;await act('travel_to',{yaw:heading,distance:walkOn,tolerance:2,timeoutMs:30000});
    }
   }
