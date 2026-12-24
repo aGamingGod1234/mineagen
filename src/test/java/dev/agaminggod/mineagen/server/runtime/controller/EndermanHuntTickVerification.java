@@ -398,6 +398,8 @@ public final class EndermanHuntTickVerification {
 		@Override public <T extends Entity> List<T> getEntitiesOfClass(Class<T> type, AABB bounds, java.util.function.Predicate<? super T> predicate) {
 			return entities.stream().filter(type::isInstance).map(type::cast).filter(entity -> entity.getBoundingBox().intersects(bounds)).filter(predicate).toList();
 		}
+		/** Under the forest floor there is no sky. */
+		@Override public boolean canSeeSky(BlockPos position) { return position.getY() >= 64; }
 		@Override public int getMinY() { return -64; }
 		@Override public int getMaxY() { return 320; }
 		@Override public net.minecraft.world.level.material.FluidState getFluidState(BlockPos position) {
@@ -415,6 +417,7 @@ public final class EndermanHuntTickVerification {
 		void health(float health);
 		void lava(boolean lava);
 		void airborne(boolean airborne);
+		void crouched(boolean crouched);
 		void onHit(java.util.function.Consumer<Entity> onHit);
 		int armSwings();
 	}
@@ -441,6 +444,7 @@ public final class EndermanHuntTickVerification {
 		private float health;
 		private boolean lava;
 		private boolean airborne;
+		private boolean crouched;
 		private java.util.function.Consumer<Entity> onHit;
 		private int armSwings;
 
@@ -452,6 +456,7 @@ public final class EndermanHuntTickVerification {
 		@Override public void health(float health) { this.health = health; }
 		@Override public void lava(boolean lava) { this.lava = lava; }
 		@Override public void airborne(boolean airborne) { this.airborne = airborne; }
+		@Override public void crouched(boolean crouched) { this.crouched = crouched; }
 		@Override public void onHit(java.util.function.Consumer<Entity> onHit) { this.onHit = onHit; }
 		@Override public int armSwings() { return armSwings; }
 		@Override public EntityPlayerActionPack getActionPack() { return pack; }
@@ -479,7 +484,7 @@ public final class EndermanHuntTickVerification {
 		public void swing(net.minecraft.world.InteractionHand hand, boolean toSelf) { armSwings++; }
 		@Override public void setShiftKeyDown(boolean value) { }
 		@Override public void setSprinting(boolean value) { }
-		@Override public boolean isShiftKeyDown() { return false; }
+		@Override public boolean isShiftKeyDown() { return crouched; }
 		@Override public boolean isEyeInFluid(net.minecraft.tags.TagKey<net.minecraft.world.level.material.Fluid> fluid) { return false; }
 	}
 

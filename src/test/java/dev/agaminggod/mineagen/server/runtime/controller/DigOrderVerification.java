@@ -1,0 +1,381 @@
+package dev.agaminggod.mineagen.server.runtime.controller;
+
+import dev.agaminggod.mineagen.server.perception.SeenTerrain;
+import dev.agaminggod.mineagen.server.runtime.controller.ServerDigController.Pattern;
+import dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime;
+import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.TreeMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.tags.TagKey;
+import net.minecraft.util.Mth;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.Tool;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Whole dig orders, from the first tick to the last, by a body that walks, falls, looks and mines as its keys say. In solid
+ * rock the blocks gone are exactly those of the asked shape; through caves, pools and lava the body ends the order safe.
+ * On {@link EndermanHuntTickVerification}'s level and body.
+ */
+public final class DigOrderVerification {
+	private static int assertions;
+
+	private DigOrderVerification() {
+	}
+
+	public static int verify() throws Exception {
+		assertions = 0;
+		net.minecraft.SharedConstants.tryDetectVersion();
+		net.minecraft.server.Bootstrap.bootStrap();
+		Map<ServerPlayer, Object> seenPlayers = EndermanHuntTickVerification.seenTerrainPlayers();
+		Field sweptAt = SeenTerrain.class.getDeclaredField("sweptAt");
+		sweptAt.setAccessible(true);
+		Map<ServerPlayer, Object> savedPlayers = new IdentityHashMap<>(seenPlayers);
+		long savedSweptAt = sweptAt.getLong(null);
+		seenPlayers.clear();
+		var bare = SpawnerHoldTickVerification.bindBareItems();
+		Map<Holder.Reference<Fluid>, List<TagKey<Fluid>>> fluids = new HashMap<>();
+		for (Fluid fluid : List.of(Fluids.WATER, Fluids.FLOWING_WATER, Fluids.LAVA, Fluids.FLOWING_LAVA)) {
+			var holder = fluid.builtInRegistryHolder();
+			fluids.put(holder, holder.tags().toList());
+			bindTags(holder, List.of(fluid == Fluids.WATER || fluid == Fluids.FLOWING_WATER ? FluidTags.WATER : FluidTags.LAVA));
+		}
+		try (var fixture = EndermanHuntTickVerification.Fixture.create()) {
+			fixture.player.setId(30_005);
+			verifySolidRock(fixture);
+			verifyCaves(fixture);
+		} finally {
+			for (var entry : fluids.entrySet()) bindTags(entry.getKey(), entry.getValue());
+			SpawnerHoldTickVerification.unbind(bare);
+			seenPlayers.clear();
+			seenPlayers.putAll(savedPlayers);
+			sweptAt.setLong(null, savedSweptAt);
+		}
+		return assertions;
+	}
+
+	private static void bindTags(Holder.Reference<Fluid> holder, List<TagKey<Fluid>> tags) throws Exception {
+		var bind = Holder.Reference.class.getDeclaredMethod("bindTags", java.util.Collection.class);
+		bind.setAccessible(true);
+		bind.invoke(holder, tags);
+	}
+
+	/** Every shape in every direction: the body ends where the shape leads and only the shape's blocks are gone. */
+	private static void verifySolidRock(EndermanHuntTickVerification.Fixture fixture) throws Exception {
+		Random random = new Random(26L);
+		for (int order = 0; order < 10; order++) {
+			Pattern pattern = Pattern.values()[order % Pattern.values().length];
+			Direction heading = Direction.from2DDataValue(random.nextInt(4));
+			int far = 3 + random.nextInt(3);
+			World world = new World(fixture, random, heading);
+			BlockPos start = world.start, end = start;
+			Set<BlockPos> shape = new HashSet<>();
+			int steps = 0;
+			while (pattern == Pattern.STEEP_DOWN ? start.getY() - end.getY() < far : steps < far) {
+				BlockPos ahead = pattern == Pattern.SHAFT && steps % 2 == 1 ? end.relative(heading.getOpposite()) : end.relative(heading);
+				shape.add(ahead);
+				shape.add(ahead.above());
+				switch (pattern) {
+					case STAIRS_DOWN, SHAFT -> shape.add(end = ahead.below());
+					case STEEP_DOWN -> {
+						shape.add(ahead.below());
+						shape.add(end = ahead.below(2));
+					}
+					case STAIRS_UP -> {
+						shape.remove(ahead);
+						shape.add(ahead.above(2));
+						shape.add(end.above(2));
+						end = ahead.above();
+					}
+					case TUNNEL -> end = ahead;
+				}
+				steps++;
+			}
+			shape.removeAll(Set.of(start, start.above()));
+			Integer goalY = pattern == Pattern.TUNNEL ? null : pattern.down() ? Integer.valueOf(start.getY() - far) : Integer.valueOf(start.getY() + far);
+			Integer goalX = pattern == Pattern.TUNNEL && heading.getStepX() != 0 ? Integer.valueOf(end.getX()) : null;
+			Integer goalZ = pattern == Pattern.TUNNEL && heading.getStepZ() != 0 ? Integer.valueOf(end.getZ()) : null;
+			var dig = new ServerDigController(pattern, goalY, goalX, goalZ, pattern == Pattern.TUNNEL ? null : heading, 200, 120_000L, fixture.now, world)
+					.continuationOptions("small", false, List.of());
+			var result = world.run(dig, 1_500);
+			String where = pattern.wireName() + " " + heading.getName() + " by " + far + " from " + start.toShortString() + ": " + result;
+			check(result.state() == ServerController.State.SUCCEEDED && result.reasonCode().equals("DIG_GOAL_REACHED"), "reaches the goal, " + where + world.trail());
+			check(fixture.player.blockPosition().equals(end), "stands at " + end.toShortString() + ", " + where);
+			check(world.mined.equals(shape), "digs " + shape + " and not " + world.mined + ", " + where);
+			check(result.message().contains(shape.size() + " blocks mined in " + steps + " steps"), "tells what it dug, " + shape.size() + " in " + steps + ", " + where);
+			check(world.keysUp(), "lets go of the keys, " + where);
+			check(world.hurt == 0.0F, "comes to no harm, " + where);
+		}
+	}
+
+	private static void verifyCaves(EndermanHuntTickVerification.Fixture fixture) throws Exception {
+		Random random = new Random(27L);
+		Map<String, Integer> ends = new TreeMap<>();
+		List<String> stuck = new ArrayList<>();
+		for (int order = 0; order < 40; order++) {
+			Pattern pattern = Pattern.values()[order % Pattern.values().length];
+			Direction heading = Direction.from2DDataValue(random.nextInt(4));
+			int far = 5 + random.nextInt(5);
+			World world = new World(fixture, random, heading);
+			world.caves(random, order % 3);
+			boolean blocks = random.nextInt(4) > 0;
+			fixture.player.getInventory().setItem(3, blocks ? new ItemStack(Items.COBBLESTONE, 32) : ItemStack.EMPTY);
+			BlockPos start = world.start, goal = start.relative(heading, far);
+			var dig = new ServerDigController(pattern, pattern == Pattern.TUNNEL ? null : pattern.down() ? Integer.valueOf(start.getY() - far) : Integer.valueOf(start.getY() + far),
+					pattern == Pattern.TUNNEL ? Integer.valueOf(goal.getX()) : null, pattern == Pattern.TUNNEL ? Integer.valueOf(goal.getZ()) : null,
+					pattern == Pattern.TUNNEL ? null : heading, 200, 120_000L, fixture.now, world)
+					.continuationOptions("small", random.nextBoolean(), List.of()).climbsInTheOpen(true);
+			var result = world.run(dig, 3_000);
+			String where = "caves " + order + ", " + pattern.wireName() + " " + heading.getName() + " by " + far + " from " + start.toShortString() + ": " + result;
+			ends.merge(result.reasonCode(), 1, Integer::sum);
+			if (result.state() == ServerController.State.RUNNING || result.state() == ServerController.State.TIMED_OUT || result.reasonCode().equals("DIG_STUCK"))
+				stuck.add(where + world.trail());
+			check(!world.burned, "never touches lava, " + where + world.trail());
+			check(world.hurt <= 1.0F, "never falls more than four blocks: " + world.hurt + " health, " + where + world.trail());
+			check(result.state() == ServerController.State.RUNNING || world.keysUp(), "lets go of the keys, " + where);
+			if (result.reasonCode().equals("DIG_GOAL_REACHED")) {
+				BlockPos at = fixture.player.blockPosition();
+				check(pattern == Pattern.TUNNEL ? at.getX() == goal.getX() && at.getZ() == goal.getZ()
+						: pattern.down() ? at.getY() <= start.getY() - far : at.getY() >= start.getY() + far, "is where it says, " + at + ", " + where);
+			}
+		}
+		check(stuck.isEmpty(), "ends " + ends + ", stuck " + stuck.size() + ": " + String.join("\n", stuck));
+		check(false, "TRIAL ends " + ends);
+	}
+
+	private static void check(boolean condition, String what) {
+		assertions++;
+		if (!condition) throw new AssertionError(what);
+	}
+
+	/** Rock round a two-high pocket the body stands in, and vanilla's walk, fall and mining for it. */
+	private static final class World implements ServerDigController.Environment {
+		private static final double WIDTH = 0.6D, HEIGHT = 1.8D;
+		private final EndermanHuntTickVerification.Fixture fixture;
+		private final ServerPlayer player;
+		final BlockPos start;
+		final Set<BlockPos> mined = new HashSet<>();
+		private final List<String> trail = new ArrayList<>();
+		private Vec3 at, speed = Vec3.ZERO;
+		private boolean ground = true, crouched;
+		private double fell;
+		private BlockPos hitting;
+		private int hits;
+		boolean burned;
+		float hurt;
+
+		World(EndermanHuntTickVerification.Fixture fixture, Random random, Direction facing) throws Exception {
+			this.fixture = fixture;
+			this.player = fixture.player;
+			start = new BlockPos(random.nextInt(60) - 30, 30 + random.nextInt(10), random.nextInt(60) - 30);
+			fixture.level.blocks.clear();
+			set(start, Blocks.AIR);
+			set(start.above(), Blocks.AIR);
+			at = Vec3.atBottomCenterOf(start);
+			fixture.body.health(20.0F);
+			fixture.body.lava(false);
+			player.setYRot(facing.toYRot() + random.nextFloat() * 90.0F - 45.0F);
+			player.setXRot(0.0F);
+			player.getInventory().setItem(3, ItemStack.EMPTY);
+			ItemStack pickaxe = new ItemStack(Items.IRON_PICKAXE);
+			pickaxe.set(DataComponents.TOOL, new Tool(List.of(Tool.Rule.minesAndDrops(HolderSet.direct(Blocks.WARPED_NYLIUM.builtInRegistryHolder(),
+					Blocks.COBBLESTONE.builtInRegistryHolder()), 6.0F)), 1.0F, 1, true));
+			player.getInventory().setItem(1, pickaxe);
+			put();
+			fixture.level.time += 5L;
+			SeenTerrain.forget(player);
+			SeenTerrain.of(player);
+		}
+
+		/** Rooms of air near the way, and with {@code wet} lava (1) or water (2) on the floor of some. */
+		void caves(Random random, int wet) {
+			for (int room = 4 + random.nextInt(5); room > 0; room--) {
+				BlockPos low = start.offset(random.nextInt(17) - 8, random.nextInt(17) - 9, random.nextInt(17) - 8);
+				BlockPos high = low.offset(random.nextInt(5), random.nextInt(4), random.nextInt(5));
+				boolean pool = wet > 0 && random.nextInt(3) == 0;
+				for (BlockPos cell : BlockPos.betweenClosed(low, high)) {
+					// The pocket keeps its walls and floor.
+					if (Math.abs(cell.getX() - start.getX()) + Math.abs(cell.getZ() - start.getZ()) <= 1 && Math.abs(cell.getY() - start.getY()) <= 2) continue;
+					set(cell.immutable(), pool && cell.getY() == low.getY() ? wet == 1 ? Blocks.LAVA : Blocks.WATER : Blocks.AIR);
+				}
+			}
+			SeenTerrain.forget(player);
+		}
+
+		private void set(BlockPos cell, net.minecraft.world.level.block.Block block) {
+			fixture.level.blocks.put(cell, block.defaultBlockState());
+		}
+
+		private boolean solid(BlockPos cell) {
+			BlockState state = fixture.level.getBlockState(cell);
+			return !state.isAir() && state.getFluidState().isEmpty();
+		}
+
+		ServerController.TickResult run(ServerDigController dig, int ticks) throws Exception {
+			ServerController.TickResult result = null;
+			for (int tick = 0; tick < ticks; tick++) {
+				fixture.level.time++;
+				fixture.now += 50L;
+				player.tickCount++;
+				result = dig.tick(player, fixture.now);
+				if (result.state() != ServerController.State.RUNNING) return result;
+				AgentInputState keys = AgentInputRuntime.controller(player).currentState(AgentInputRuntime.requireAgentId(player)).orElse(null);
+				if (trail.size() > 12) trail.removeFirst();
+				trail.add(String.format(java.util.Locale.ROOT, "%n  %d: %.2f %.2f %.2f %s", tick, at.x, at.y, at.z, keys));
+				live(keys);
+			}
+			return result;
+		}
+
+		boolean keysUp() {
+			return AgentInputRuntime.controller(player).currentState(AgentInputRuntime.requireAgentId(player)).isEmpty();
+		}
+
+		String trail() {
+			return String.join("", trail);
+		}
+
+		/** One game tick of a body holding these keys. */
+		private void live(AgentInputState keys) throws Exception {
+			boolean sneak = crouched = keys != null && keys.sneak();
+			double forward = keys == null ? 0.0D : keys.forward() * 0.98D * (sneak ? 0.3D : 1.0D), strafe = keys == null ? 0.0D : keys.strafe() * 0.98D * (sneak ? 0.3D : 1.0D);
+			if (keys != null) {
+				player.setYRot(keys.yaw());
+				player.setXRot(keys.pitch());
+			}
+			mine(keys != null && keys.attack());
+			if (keys != null && keys.jump() && ground) speed = new Vec3(speed.x, 0.42D, speed.z);
+			double push = ground ? 0.1D : 0.02D, sin = Math.sin(Math.toRadians(player.getYRot())), cos = Math.cos(Math.toRadians(player.getYRot()));
+			double vx = speed.x + (strafe * cos - forward * sin) * push, vy = speed.y, vz = speed.z + (forward * cos + strafe * sin) * push;
+			// A crouched body stops at an edge.
+			if (sneak && ground && vy <= 0.0D) {
+				while (vx != 0.0D && free(at.add(vx, -0.6D, 0.0D))) vx = Math.abs(vx) < 0.05D ? 0.0D : vx - Math.signum(vx) * 0.05D;
+				while (vz != 0.0D && free(at.add(0.0D, -0.6D, vz))) vz = Math.abs(vz) < 0.05D ? 0.0D : vz - Math.signum(vz) * 0.05D;
+				while (vx != 0.0D && vz != 0.0D && free(at.add(vx, -0.6D, vz))) {
+					vx = Math.abs(vx) < 0.05D ? 0.0D : vx - Math.signum(vx) * 0.05D;
+					vz = Math.abs(vz) < 0.05D ? 0.0D : vz - Math.signum(vz) * 0.05D;
+				}
+			}
+			double movedY = slide(1, vy);
+			boolean landed = vy < 0.0D && movedY != vy;
+			if (movedY < 0.0D) fell -= movedY;
+			double movedX, movedZ;
+			if (Math.abs(vx) < Math.abs(vz)) {
+				movedZ = slide(2, vz);
+				movedX = slide(0, vx);
+			} else {
+				movedX = slide(0, vx);
+				movedZ = slide(2, vz);
+			}
+			double drag = ground ? 0.546D : 0.91D;
+			speed = new Vec3(movedX == vx ? vx * drag : 0.0D, ((movedY == vy ? vy : 0.0D) - 0.08D) * 0.98D, movedZ == vz ? vz * drag : 0.0D);
+			ground = landed;
+			if (landed) {
+				float damage = Mth.ceil(fell - 3.0D - 1.0E-6D);
+				if (damage > 0.0F) {
+					hurt += damage;
+					fixture.body.health(player.getHealth() - damage);
+				}
+				fell = 0.0D;
+			}
+			put();
+			AABB box = player.getBoundingBox();
+			for (BlockPos cell : BlockPos.betweenClosed(BlockPos.containing(box.minX, box.minY, box.minZ), BlockPos.containing(box.maxX, box.maxY, box.maxZ)))
+				if (fixture.level.getBlockState(cell).is(Blocks.LAVA)) burned = true;
+		}
+
+		private void put() throws Exception {
+			fixture.move(at);
+			player.setDeltaMovement(speed);
+			player.fallDistance = 0;
+			fixture.body.airborne(!ground);
+			fixture.body.crouched(crouched);
+		}
+
+		private boolean free(Vec3 feet) {
+			for (BlockPos cell : BlockPos.betweenClosed(Mth.floor(feet.x - WIDTH / 2.0D + 1.0E-7D), Mth.floor(feet.y + 1.0E-7D), Mth.floor(feet.z - WIDTH / 2.0D + 1.0E-7D),
+					Mth.floor(feet.x + WIDTH / 2.0D - 1.0E-7D), Mth.floor(feet.y + HEIGHT - 1.0E-7D), Mth.floor(feet.z + WIDTH / 2.0D - 1.0E-7D)))
+				if (solid(cell)) return false;
+			return true;
+		}
+
+		/** Moves along one axis up to the first wall, and says how far. */
+		private double slide(int axis, double distance) {
+			if (distance == 0.0D) return 0.0D;
+			Vec3 to = moved(axis, distance);
+			if (free(to)) {
+				at = to;
+				return distance;
+			}
+			// Against the face: the body's leading side stops at a whole block.
+			double side = axis == 1 ? distance > 0.0D ? HEIGHT : 0.0D : Math.signum(distance) * WIDTH / 2.0D;
+			double now = (axis == 0 ? at.x : axis == 1 ? at.y : at.z) + side;
+			double face = distance > 0.0D ? Math.ceil(now - 1.0E-7D) : Math.floor(now + 1.0E-7D);
+			double left = face - now;
+			at = moved(axis, left);
+			return Math.abs(left) < 1.0E-7D ? 0.0D : left;
+		}
+
+		private Vec3 moved(int axis, double distance) {
+			return at.add(axis == 0 ? distance : 0.0D, axis == 1 ? distance : 0.0D, axis == 2 ? distance : 0.0D);
+		}
+
+		/** The held attack key breaks the block in the crosshair after four ticks on it. */
+		private void mine(boolean attack) {
+			BlockPos aimed = attack && carpet.script.utils.Tracer.rayTrace(player, 1.0F, player.blockInteractionRange(), false) instanceof BlockHitResult hit
+					&& hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos().immutable() : null;
+			hits = aimed != null && aimed.equals(hitting) ? hits + 1 : 0;
+			hitting = aimed;
+			if (aimed == null || hits < 4) return;
+			set(aimed, Blocks.AIR);
+			mined.add(aimed);
+			hitting = null;
+		}
+
+		@Override
+		public String lavaBehind(ServerPlayer body, BlockPos cell) {
+			var seen = SeenTerrain.of(body);
+			for (Direction side : Direction.values()) {
+				BlockPos beside = cell.relative(side);
+				BlockState known = seen.known(beside.getX(), beside.getY(), beside.getZ());
+				if (known != null && known.is(Blocks.LAVA)) return "seen at " + beside.toShortString();
+			}
+			return null;
+		}
+
+		@Override
+		public String place(ServerPlayer body, BlockPos cell, Direction face, String itemId) {
+			ItemStack held = body.getInventory().getItem(3);
+			if (held.isEmpty()) return "no " + itemId;
+			if (!fixture.level.getBlockState(cell).canBeReplaced()) return "something is there";
+			if (!solid(cell.relative(face.getOpposite()))) return "nothing to place against";
+			if (body.getBoundingBox().deflate(1.0E-7D).intersects(new AABB(cell))) return "the body is in the way";
+			set(cell, Blocks.COBBLESTONE);
+			held.shrink(1);
+			return null;
+		}
+	}
+}
