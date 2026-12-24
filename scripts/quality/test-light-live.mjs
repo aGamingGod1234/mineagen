@@ -111,7 +111,7 @@ function nearLine([ax, az], [bx, bz]) {
 	return (px, pz) => { const t = Math.min(1, Math.max(0, ((px - ax) * dx + (pz - az) * dz) / all)); return Math.hypot(px - ax - t * dx, pz - az - t * dz) <= WAY_HALF; };
 }
 
-const counted = async (s, selector) => Number(/count:?\s*(\d+)/i.exec(String(await s.command(`execute if entity ${selector}`)))?.[1] ?? 0);
+async function counted(s, selector) { return Number(/count:?\s*(\d+)/i.exec(String(await s.command(`execute if entity ${selector}`)))?.[1] ?? 0); }
 
 /** A marker on every second spot of the open ground; how many stand. */
 async function mark(s, low, high, inside) {
