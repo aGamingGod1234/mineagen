@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 
 process.env.MINEAGEN_WORK_FARM ??= 'on';
 const { boot, fixtureTickRate } = await import('./watch-replay.mjs');
-const { damageCounter } = await import('./lib/damage-counter.mjs');
+const { damageCounter, deathCounter } = await import('./lib/damage-counter.mjs');
 
 const args = process.argv.slice(2), option = (name, fallback) => args.includes(name) ? Number(args[args.indexOf(name) + 1]) : fallback;
 const out = resolve(args[0]), places = option('--places', 10), seed = option('--seed', 24122026);
@@ -57,7 +57,7 @@ try {
 			await run('forceload remove all');
 		}
 	};
-	let agent = false, readDamage = null;
+	let agent = false, readDamage = null, readDeaths = null;
 	const join1 = async (x, z) => {
 		const registered = s.inbox.wait('agent_registered', () => true, 60_000);
 		await surface(x, z, 'mineagen summon gpt-6.1-sol low Probe');
@@ -70,6 +70,7 @@ try {
 		await s.bridge.send('agent_ready', s.record.agentId, { goalRevision: s.record.goalRevision, reconciled: false });
 		await run('gamemode survival Probe');
 		readDamage = await damageCounter(text => s.command(text), 'Probe');
+		readDeaths = () => deathCounter(text => s.command(text), 'Probe', { objective: 'deaths', unsetIsZero: true });
 		agent = true;
 	};
 	const kit = async items => { await run('clear Probe'); for (const item of items) await run(`give Probe minecraft:${item}`); await run('effect give Probe minecraft:saturation 1 20 true'); };
@@ -83,7 +84,10 @@ try {
 		return row;
 	};
 	const push = async (row, pass) => {
-		row.pass = pass; results.rows.push(row); await save();
+		// Counted from the first join on, so a death between two orders shows too.
+		row.deathsSoFar = await readDeaths();
+		if (row.deathsSoFar === null) throw new Error('the death counter could not be read');
+		row.pass = pass; results.rows.push(row); results.deaths = row.deathsSoFar; await save();
 		console.log(`${row.place} ${row.order} ${pass ? 'DONE' : 'MISSED'} ${row.code} ${row.seconds}s hurt ${row.hurt} ${JSON.stringify(row.world)} | ${row.message.slice(0, 330)}`);
 	};
 	if (args.includes('--rooms')) {
@@ -200,6 +204,7 @@ try {
 		});
 		await run('forceload remove all');
 	}
+	results.deaths = await readDeaths?.() ?? null;
 	results.finished = true;
 } finally {
 	await save();
@@ -207,5 +212,5 @@ try {
 }
 const tally = {};
 for (const row of results.rows) { const t = tally[row.order] ??= { orders: 0, done: 0, invalid: 0 }; t.orders++; if (row.error) t.invalid++; else if (row.pass) t.done++; }
-console.log(JSON.stringify({ thrownAgain: results.thrownAgain, tally }));
+console.log(JSON.stringify({ deaths: results.deaths, thrownAgain: results.thrownAgain, tally }));
 process.exitCode = !results.finished || results.rows.some(row => row.error) ? 2 : results.rows.every(row => row.pass) ? 0 : 1;
