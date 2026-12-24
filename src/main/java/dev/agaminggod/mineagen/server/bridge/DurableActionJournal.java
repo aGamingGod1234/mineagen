@@ -50,7 +50,9 @@ final class DurableActionJournal implements AutoCloseable {
 	private final Path path;
 	private final int maximumEntries;
 	private final int compactionEventLimit;
-	private final ForceHook forceHook;
+	private final AppendHook appendHook;
+	/** Null for a journal in memory. */
+	private final JournalDiskSync diskSync;
 	private LinkedHashMap<ActionKey, Entry> entries;
 	private final Map<ProvenanceKey, ActionKey> provenanceIndex = new HashMap<>();
 	private final LinkedHashSet<ActionKey> acknowledgedKeys = new LinkedHashSet<>();
@@ -88,11 +90,13 @@ final class DurableActionJournal implements AutoCloseable {
 		}
 	}
 
-	private DurableActionJournal(Path path, int maximumEntries, int compactionEventLimit, Loaded loaded, ForceHook forceHook) {
+	private DurableActionJournal(Path path, int maximumEntries, int compactionEventLimit, Loaded loaded, AppendHook appendHook,
+			JournalDiskSync.Force force) {
 		this.path = path;
 		this.maximumEntries = maximumEntries;
 		this.compactionEventLimit = compactionEventLimit;
-		this.forceHook = forceHook;
+		this.appendHook = appendHook;
+		this.diskSync = path == null ? null : new JournalDiskSync(path, force);
 		this.entries = loaded.entries();
 		this.persistedEventCount = loaded.eventCount();
 		this.persistedBytes = loaded.persistedBytes();
@@ -122,12 +126,14 @@ final class DurableActionJournal implements AutoCloseable {
 	}
 
 	static DurableActionJournal open(Path path, int maximumEntries, int compactionEventLimit) {
-		return open(path, maximumEntries, compactionEventLimit, ForceHook.NONE);
+		return open(path, maximumEntries, compactionEventLimit, AppendHook.NONE, JournalDiskSync.Force.DISK);
 	}
 
-	static DurableActionJournal open(Path path, int maximumEntries, int compactionEventLimit, ForceHook forceHook) {
+	static DurableActionJournal open(Path path, int maximumEntries, int compactionEventLimit, AppendHook appendHook,
+			JournalDiskSync.Force force) {
 		Objects.requireNonNull(path, "path must not be null");
-		Objects.requireNonNull(forceHook, "forceHook must not be null");
+		Objects.requireNonNull(appendHook, "appendHook must not be null");
+		Objects.requireNonNull(force, "force must not be null");
 		if (maximumEntries <= 0) throw new IllegalArgumentException("maximumEntries must be positive");
 		if (compactionEventLimit <= 0) throw new IllegalArgumentException("compactionEventLimit must be positive");
 		Path normalized = path.toAbsolutePath().normalize();
@@ -138,12 +144,12 @@ final class DurableActionJournal implements AutoCloseable {
 		} else if (loaded.persistedBytes() >= 0L && Files.exists(normalized)) {
 			truncateTail(normalized, loaded.persistedBytes());
 		}
-		return new DurableActionJournal(normalized, maximumEntries, compactionEventLimit, loaded, forceHook);
+		return new DurableActionJournal(normalized, maximumEntries, compactionEventLimit, loaded, appendHook, force);
 	}
 
 	static DurableActionJournal inMemory() {
 		return new DurableActionJournal(null, MAX_ENTRIES, Integer.MAX_VALUE,
-				new Loaded(new LinkedHashMap<>(), 0, 0L, false, newDigest()), ForceHook.NONE);
+				new Loaded(new LinkedHashMap<>(), 0, 0L, false, newDigest()), AppendHook.NONE, JournalDiskSync.Force.DISK);
 	}
 
 	synchronized void accept(ServerActionRequest request, UUID logicalGoalId) {
@@ -307,7 +313,12 @@ final class DurableActionJournal implements AutoCloseable {
 		stagedSizeDelta = 0;
 	}
 
-	/** Converts crash-stranded acceptances with one durable append and one fsync. */
+	/** The world is about to be saved: the frames of what it holds go to the disk now, not up to a second later. */
+	synchronized void worldSaving() {
+		if (diskSync != null && !closed) diskSync.hurry();
+	}
+
+	/** Converts crash-stranded acceptances with one durable append. */
 	synchronized void terminalizeAccepted(Function<ServerActionRequest, ServerActionResult> resultFactory) {
 		Objects.requireNonNull(resultFactory, "resultFactory must not be null");
 		List<ServerActionResult> terminalized = new ArrayList<>();
@@ -594,7 +605,7 @@ final class DurableActionJournal implements AutoCloseable {
 		LinkedHashMap<ActionKey, Entry> compacted = new LinkedHashMap<>(entries);
 		applyMutation(compacted, mutation);
 		closePersistentChannel();
-		committedPrefix = writeSnapshot(path, compacted);
+		diskSync.replacing(() -> committedPrefix = writeSnapshot(path, compacted));
 		entries = compacted;
 		rebuildIndices();
 		persistedEventCount = entries.size();
@@ -663,7 +674,7 @@ final class DurableActionJournal implements AutoCloseable {
 	private void compact() {
 		long started = System.nanoTime();
 		closePersistentChannel();
-		committedPrefix = writeSnapshot(path, entries);
+		diskSync.replacing(() -> committedPrefix = writeSnapshot(path, entries));
 		persistedEventCount = entries.size();
 		persistedBytes = fileSize(path);
 		openPersistentChannel();
@@ -694,6 +705,7 @@ final class DurableActionJournal implements AutoCloseable {
 				ByteBuffer header = ByteBuffer.wrap(bytes, offset, FRAME_HEADER_BYTES);
 				int payloadLength = header.getInt();
 				int expectedChecksum = header.getInt();
+				if (onlyZerosFrom(bytes, frameStart)) break;
 				offset += FRAME_HEADER_BYTES;
 				if (payloadLength <= 0 || payloadLength > MAX_FRAME_BYTES) throw corrupt("invalid event frame length");
 				if (bytes.length - offset < payloadLength) {
@@ -703,7 +715,7 @@ final class DurableActionJournal implements AutoCloseable {
 				CRC32C checksum = new CRC32C();
 				checksum.update(bytes, offset, payloadLength);
 				if ((int) checksum.getValue() != expectedChecksum) {
-					if (offset + payloadLength == bytes.length) {
+					if (onlyZerosFrom(bytes, offset + payloadLength)) {
 						offset = frameStart;
 						break;
 					}
@@ -848,9 +860,9 @@ final class DurableActionJournal implements AutoCloseable {
 			persistentChannel.position(originalSize);
 			appendStarted = true;
 			writeFully(persistentChannel, ByteBuffer.wrap(frame));
-			forceHook.beforeForce();
-			forceIfDurable(persistentChannel);
-			forceHook.afterForce();
+			appendHook.written();
+			if (forced()) diskSync.request();
+			appendHook.recorded();
 			persistedBytes += frame.length;
 			committedPrefix.update(frame);
 		} catch (IOException exception) {
@@ -1044,8 +1056,18 @@ final class DurableActionJournal implements AutoCloseable {
 	}
 
 	private static void forceIfDurable(FileChannel channel) throws IOException {
-		// Warm fixture worlds are discarded after each room, so they skip the fsync stall.
-		if (!dev.agaminggod.mineagen.server.fixture.FixtureHostState.isActive()) channel.force(true);
+		if (forced()) channel.force(true);
+	}
+
+	/** Warm fixture worlds are discarded after each room, so nothing in them is forced to the disk. */
+	private static boolean forced() {
+		return !dev.agaminggod.mineagen.server.fixture.FixtureHostState.isActive();
+	}
+
+	/** A power cut can leave the end of the file as zeros where frames were written but not yet forced. */
+	private static boolean onlyZerosFrom(byte[] bytes, int offset) {
+		for (int index = offset; index < bytes.length; index++) if (bytes[index] != 0) return false;
+		return true;
 	}
 
 	private static void truncateTail(Path path, long validBytes) {
@@ -1308,6 +1330,13 @@ final class DurableActionJournal implements AutoCloseable {
 	public synchronized void close() {
 		if (closed) return;
 		closed = true;
+		if (diskSync != null && diskSync.close() && persistentChannel != null) {
+			try {
+				persistentChannel.force(true);
+			} catch (IOException exception) {
+				throw ioFailure("Could not force the action journal to the disk", exception);
+			}
+		}
 		closePersistentChannel();
 	}
 
@@ -1351,14 +1380,15 @@ final class DurableActionJournal implements AutoCloseable {
 		void write(FileChannel channel) throws IOException;
 	}
 
-	interface ForceHook {
-		ForceHook NONE = new ForceHook() {
-			@Override public void beforeForce() { }
-			@Override public void afterForce() { }
+	/** Stops verification at the two ends of an append: the frame is in the file, then the disk has been asked for it. */
+	interface AppendHook {
+		AppendHook NONE = new AppendHook() {
+			@Override public void written() { }
+			@Override public void recorded() { }
 		};
 
-		void beforeForce();
-		void afterForce();
+		void written();
+		void recorded();
 	}
 
 	record ActionKey(AgentId agentId, long goalRevision, String actionId) {
