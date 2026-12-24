@@ -74,12 +74,13 @@ final class ModelTaskRequestHandler {
 				nonnegative(payload, "conversationSequence"), request, resume.getAsBoolean(), change);
 	}
 
-	/** chat.sideJobs: "instead", "after" or "stop"; with the switch off the key is refused like any other unknown one. */
+	/** chat.sideJobs: "instead", "after", "correct" or "stop"; with the switch off the key is refused like any other unknown one. */
 	private static ModelTaskAdoption.Change change(JsonObject payload) {
 		if (payload == null || !payload.has("change") || !Switches.get("chat.sideJobs")) return ModelTaskAdoption.Change.NONE;
 		return switch (text(payload, "change", 16).orElse("")) {
 			case "instead" -> ModelTaskAdoption.Change.REPLACE;
 			case "after" -> ModelTaskAdoption.Change.AFTER;
+			case "correct" -> ModelTaskAdoption.Change.CORRECT;
 			case "stop" -> ModelTaskAdoption.Change.STOP;
 			default -> ModelTaskAdoption.Change.NONE;
 		};

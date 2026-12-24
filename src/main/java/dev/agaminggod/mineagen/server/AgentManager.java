@@ -668,6 +668,11 @@ public final class AgentManager {
 			spokenRequests().consume(agentId, request.conversationSequence());
 			return ModelTaskAdoption.Outcome.accepted("TASK_STOPPED", "Stopped the task; it can be resumed.", stopped.after().goalRevision());
 		}
+		if (operation == ModelTaskAdoption.Operation.CORRECT) {
+			AgentTransition corrected = steer(agentId.toString(), task);
+			spokenRequests().consume(agentId, request.conversationSequence());
+			return ModelTaskAdoption.Outcome.accepted("TASK_CORRECTED", "Added to the task; it goes on.", corrected.after().goalRevision());
+		}
 		GoalSubmission submission = submitGoal(agentId.toString(), task, requester.level(),
 				Optional.of(request.requesterId()), switch (operation) {
 					case REPLACE -> GoalSubmission.Operation.REPLACE;

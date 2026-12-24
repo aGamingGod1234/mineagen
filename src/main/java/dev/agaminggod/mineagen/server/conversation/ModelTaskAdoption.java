@@ -17,10 +17,10 @@ import java.util.stream.Stream;
  * panel and speech paths do that), and a taken-over agent accepts no new task.
  */
 public final class ModelTaskAdoption {
-	public enum Operation { START, RESUME, REPLACE, QUEUE, STOP }
+	public enum Operation { START, RESUME, REPLACE, QUEUE, CORRECT, STOP }
 
 	/** chat.sideJobs: what the operator wants done with the task the bot is on. NONE: nothing was said about it. */
-	public enum Change { NONE, REPLACE, AFTER, STOP }
+	public enum Change { NONE, REPLACE, AFTER, CORRECT, STOP }
 
 	private ModelTaskAdoption() {
 	}
@@ -49,18 +49,19 @@ public final class ModelTaskAdoption {
 	}
 
 	/**
-	 * As above, and with chat.sideJobs an operator may also end the running task for this one, put this one after it, or
-	 * stop it (it stays paused, to be resumed).
+	 * As above, and with chat.sideJobs an operator may also end the running task for this one, put this one after it,
+	 * add these words to it, or stop it (it stays paused, to be resumed).
 	 */
 	public static Operation operation(AgentLifecycleState state, boolean resumeRequested, Change change, boolean operator, boolean reserved) {
 		if (change == Change.NONE || resumeRequested || reserved || !operator) return operation(state, resumeRequested, operator, reserved);
 		if (!state.isActive()) {
-			if (change == Change.STOP) throw new AgentDomainException("NOTHING_TO_STOP", "I have no running task to stop.");
+			if (change == Change.STOP || change == Change.CORRECT) throw new AgentDomainException("NOTHING_TO_STOP", "I have no running task.");
 			return operation(state, false, true, false);
 		}
 		return switch (change) {
 			case REPLACE -> Operation.REPLACE;
 			case AFTER -> Operation.QUEUE;
+			case CORRECT -> Operation.CORRECT;
 			case STOP -> Operation.STOP;
 			case NONE -> throw new AssertionError("handled above");
 		};

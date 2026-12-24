@@ -2153,7 +2153,7 @@ function normalizeDeath(value) {
 }
 
 function taskChange(value) {
-	if (value === 'first' || !TASK_CHANGES.includes(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'task_request.change must be one of after, instead, stop');
+	if (value === 'first' || !TASK_CHANGES.includes(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'task_request.change must be one of after, correct, instead, stop');
 	return value;
 }
 

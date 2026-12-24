@@ -40,7 +40,7 @@ function working(entries) {
 	const sent = [];
 	const requests = new TaskRequests({ timeoutMs: 1_000, trace: () => {}, send: async (_epoch, type, _agent, payload) => {
 		sent.push(validateProtocolV2Payload(type, payload));
-		const reasonCode = { after: 'TASK_QUEUED', stop: 'TASK_STOPPED', instead: 'TASK_STARTED' }[payload.change];
+		const reasonCode = { after: 'TASK_QUEUED', stop: 'TASK_STOPPED', correct: 'TASK_CORRECTED', instead: 'TASK_STARTED' }[payload.change];
 		requests.answer({ agentId: 'agent-a', payload: { requestId: payload.requestId, status: 'accepted', reasonCode, message: 'Done.', goalRevision: 3 } });
 	} });
 	return { sent, requests, work: { agentId: 'agent-a', goalRevision: 2, connectionEpoch: 1, request: { deliveredPlayerRequests: entries } } };
@@ -59,6 +59,9 @@ test('a working bot changes its task only for an operator and only when it says 
 	assert.equal(work.taskAdopted, undefined, 'the running task is untouched');
 	assert.equal((await requests.adopt(work, { kind: 'take_task', resume: false, change: 'stop' })).reasonCode, 'TASK_STOPPED');
 	assert.deepEqual(sent.map(({ change, request }) => [change, request]), [['after', operator.text], ['stop', operator.text]]);
+	const correct = working([{ ...operator, text: 'spruce not oak' }]);
+	assert.equal((await correct.requests.adopt(correct.work, { kind: 'take_task', resume: false, change: 'correct' })).reasonCode, 'TASK_CORRECTED');
+	assert.deepEqual([correct.sent[0].change, correct.sent[0].request], ['correct', 'spruce not oak']);
 	const other = working([{ ...operator, operator: false }]);
 	assert.equal((await other.requests.adopt(other.work, { kind: 'take_task', resume: false, change: 'instead' })).reasonCode, 'NOT_OPERATOR');
 	assert.equal((await other.requests.adopt(other.work, { kind: 'take_task', resume: false, change: 'first' })).reasonCode, 'NOT_OPERATOR');
@@ -71,7 +74,7 @@ test('a player who is not an operator cannot end or swap the task, alone or besi
 	const thanks = { sequence: 4, sourceId: OPERATOR, operator: true, text: 'thanks!' };
 	const tries = [{}, { requesterId: player.sourceId }, { request: player.text }, { requesterId: OPERATOR, request: player.text }];
 	for (const heard of [[player], [thanks, player], [player, thanks]]) {
-		for (const change of ['instead', 'stop']) for (const extra of tries) {
+		for (const change of ['after', 'correct', 'instead', 'stop']) for (const extra of tries) {
 			const { sent, requests, work } = working(heard);
 			assert.equal((await requests.adopt(work, { kind: 'take_task', resume: false, change, ...extra })).state, 'REJECTED');
 			assert.equal(sent.length, 0);

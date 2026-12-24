@@ -933,6 +933,7 @@ export const FAILURE_CODES = Object.freeze({
 	TASK_MEMORY_WRITTEN: ['ok'],
 	TASK_RESUMED: ['ok'],
 	SIDE_JOB: ['ok'],
+	TASK_CORRECTED: ['ok'],
 	TASK_QUEUED: ['ok'],
 	TASK_STARTED: ['ok'],
 	TASK_STOPPED: ['ok'],

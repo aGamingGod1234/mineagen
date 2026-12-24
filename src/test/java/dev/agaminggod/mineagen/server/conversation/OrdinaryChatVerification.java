@@ -52,17 +52,19 @@ public final class OrdinaryChatVerification {
 		for (AgentLifecycleState state : List.of(AgentLifecycleState.STARTING, AgentLifecycleState.PLANNING, AgentLifecycleState.ACTING)) {
 			assertEquals(Operation.REPLACE, ModelTaskAdoption.operation(state, false, Change.REPLACE, true, false), "an operator may swap the task");
 			assertEquals(Operation.QUEUE, ModelTaskAdoption.operation(state, false, Change.AFTER, true, false), "or put one after it");
+			assertEquals(Operation.CORRECT, ModelTaskAdoption.operation(state, false, Change.CORRECT, true, false), "or change a detail of it");
 			assertEquals(Operation.STOP, ModelTaskAdoption.operation(state, false, Change.STOP, true, false), "or stop it");
 			for (Change change : Change.values()) {
 				refused("NOT_OPERATOR", state, change, false, false);
 				refused("AGENT_TAKEN_OVER", state, change, true, true);
 			}
 			refused("AGENT_BUSY", state, Change.NONE, true, false);
-			assertions += 12;
+			assertions += 15;
 		}
 		assertEquals(Operation.START, ModelTaskAdoption.operation(AgentLifecycleState.IDLE, false, Change.REPLACE, true, false), "with no task it is simply the task");
 		refused("NOTHING_TO_STOP", AgentLifecycleState.IDLE, Change.STOP, true, false);
-		return assertions + 2;
+		refused("NOTHING_TO_STOP", AgentLifecycleState.IDLE, Change.CORRECT, true, false);
+		return assertions + 3;
 	}
 
 	private static void refused(String code, AgentLifecycleState state, Change change, boolean operator, boolean reserved) {
