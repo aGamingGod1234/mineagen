@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.IconSet;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.textures.GpuTexture;
+import dev.agaminggod.mineagen.client.compat.mixin.LevelRendererProgressAccessor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
@@ -105,5 +106,10 @@ public final class McClientCompat {
 		try (var mapped = com.mojang.blaze3d.systems.RenderSystem.getDevice().createCommandEncoder().mapBuffer(buffer, true, false)) {
 			reader.accept(mapped.data());
 		}
+	}
+
+	/** Who is how far with digging which block; the level keeps it since 26.2, its renderer before. */
+	public static it.unimi.dsi.fastutil.longs.Long2ObjectMap<java.util.SortedSet<net.minecraft.server.level.BlockDestructionProgress>> destructionProgress(net.minecraft.client.multiplayer.ClientLevel level) {
+		return ((LevelRendererProgressAccessor) Minecraft.getInstance().levelRenderer).mineagen$destructionProgress();
 	}
 }

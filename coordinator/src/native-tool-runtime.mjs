@@ -3053,10 +3053,11 @@ export class NativeToolRuntime {
 	// Reject conflicting evidence before it can reach either the caller or the durable acknowledgement path.
 	conflictingRespawnReceipt(agentId, payload) {
 		if (payload.commandId !== undefined && payload.commandId !== payload.actionId) return true;
-		if (payload.state === 'SUCCEEDED' && payload.reasonCode !== 'VANILLA_RESPAWNED') return true;
+		// The bridge puts RESULT_UNREADABLE for a reason, and the action ID for a trace, that it could not read.
+		if (payload.state === 'SUCCEEDED' && payload.reasonCode !== 'VANILLA_RESPAWNED' && payload.reasonCode !== 'RESULT_UNREADABLE') return true;
 		const active = this.#pendingRespawns.get(agentId) ?? this.#actions.get(agentId);
 		return active?.actionId === payload.actionId && active?.actionType === 'respawn'
-			&& (!active.dispatched || (payload.traceId !== undefined && active.traceId !== payload.traceId));
+			&& (!active.dispatched || (payload.traceId !== undefined && active.traceId !== payload.traceId && payload.traceId !== payload.actionId));
 	}
 
 	// Admission can precede or follow the lifecycle change. Only the original caller may hear a detached result.

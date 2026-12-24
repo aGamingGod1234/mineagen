@@ -63,6 +63,12 @@ public final class PovMessageRelay {
 		return agentPlayerUuid != null && TARGETS.containsKey(agentPlayerUuid);
 	}
 
+	/** Shows whoever drives this body a line the body itself was not sent. */
+	public static void show(ServerPlayer body, Component message) {
+		Target target = TARGETS.get(body.getUUID());
+		if (target != null) PENDING.add(new Pending(target.operatorId(), target.agentName(), message, false));
+	}
+
 	/** Costs one map check while nobody is taken over. */
 	public static void observe(ServerPlayer player, Packet<?> packet) {
 		if (TARGETS.isEmpty() || player == null) return;
