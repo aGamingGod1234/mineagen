@@ -117,7 +117,7 @@ test('agent planning guidance leaves suggestions revisable and preparation bound
 	const skill = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md', import.meta.url), 'utf8');
 	assert.match(agent, /now\.route suggests the usual next step and starts nothing; take it or choose better\./);
 	assert.match(agent, /The casting tools are an iron pickaxe, 2 buckets and flint_and_steel/);
-	assert.match(agent, /Stock cooked food before mining\. Aim for full iron and a shield before lighting\. Follow now\.route at the portal/);
+	assert.match(agent, /Stock cooked food before mining\. Before building a portal, wear an iron chestplate and leggings and hold a shield in the off hand\. Follow now\.route at the portal/);
 	assert.match(agent, /count 2 with no filled bucket, count 1 with one filled bucket/);
 	assert.match(agent, /Next: water_bucket, find lava, build nether_portal/);
 	assert.match(agent, /Stage facts: capabilities strategy topics/);

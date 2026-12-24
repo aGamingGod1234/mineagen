@@ -94,7 +94,7 @@ test('a portal cast underground is entered with what is carried: no climb back u
 	const deep = line(sample([item('iron_pickaxe'), item('cooked_beef', 2), item('oak_log', 3)], { y: -54, skyOpen: false }), { known });
 	assert.ok(deep.startsWith(`usual next step: ${PORTAL_ENTRY_NEXT}`), deep);
 	assert.doesNotMatch(deep, /obtain|before entering/);
-	assert.match(deep, /offhand shield, full iron or better, and 16 cooked food or 128 food points before crossing/);
+	assert.match(deep, /offhand shield, iron chest and legs, and 16 cooked food or 128 food points before crossing/);
 	// Raw meat already carried is cooked there first, with no hunt: a furnace held or stone for one, and fuel.
 	const raw = line(sample([item('iron_pickaxe'), item('cooked_beef', 2), item('beef', 3), item('cobblestone', 20), item('oak_log', 3)], { y: -54, skyOpen: false }), { known });
 	assert.match(raw, /^usual next step: obtain cooked_beef count 5 using a furnace before entering the portal \(3 raw beef held: cook it here, no hunt/);

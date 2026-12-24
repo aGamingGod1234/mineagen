@@ -1,5 +1,5 @@
 import { getSwitch } from './switches.mjs';
-import { missingNetherEquipment } from './kit-habit.mjs';
+import { missingNetherEquipment, netherMust } from './kit-habit.mjs';
 import { heldCounts } from './obtain-plan.mjs';
 import { liveSample } from './fact-provenance.mjs';
 import { survivalDangerShown } from './observation-facts.mjs';
@@ -67,9 +67,9 @@ export function portalReadiness(o, { foodNeed = null, foodHeld = true, stored = 
 	const held = heldCounts(o);
 	const get = (name, reason) => givenUp.has(`minecraft:${name}`) ? null : wait(`obtain ${name}${held.get(name) > 0 ? ` count ${held.get(name) + 1}` : ''}`, reason);
 	const missing = missingNetherEquipment({ ...o.inventory, items });
-	const piece = missing.find(i => i.carried || !['feet', 'head'].includes(i.slot));
+	const piece = missing.find(i => i.carried) ?? netherMust(missing)[0];
 	if (piece?.carried) return wait(`equip_item ${piece.carried.itemId.slice(10)} to ${piece.slot}`, 'protection for the portal');
-	if (piece) return get(piece.itemId.slice(10), 'protection for the portal');
+	if (piece) return get(piece.itemId.slice(10), 'protection for the portal; going in without it is your choice');
 	const tools = items.filter(i => TOOL.test(i.itemId));
 	if (!tools.some(i => i.itemId.endsWith('_pickaxe'))) return get('stone_pickaxe', 'keep a way to dig out');
 	if (!tools.some(i => /_(sword|axe)$/.test(i.itemId))) return get('stone_sword', 'defend the exit');

@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { applyWindowsOwnerOnlyDacl } from './private-artifact-permissions.mjs';
+import { NETHER_MUST_WORDS } from './kit-habit.mjs';
 import { crossingEnabled } from './portal-readiness.mjs';
 import { getSwitch } from './switches.mjs';
 
@@ -12,13 +13,13 @@ const SKILL_TEMPLATE = path.join('.codex', 'skills', 'minecraft-control', 'SKILL
 const CONTROL_REFERENCE_TEMPLATE = path.join('.codex', 'skills', 'minecraft-control', 'references', 'control-reference.md');
 // The in-game instructions as portal.door and prep.rulesOff change them: the workspace copy swaps these sentences,
 // so an arm's saved workspace AGENTS.md shows what that arm read.
-const KIT_RULE = 'Stock cooked food before mining. Aim for full iron and a shield before lighting. Follow now.route at the portal. If ready, cross safely, step clear and guard the exit. Skip supply trips.';
+export const KIT_RULE = `Stock cooked food before mining. Before building a portal, ${NETHER_MUST_WORDS}. Follow now.route at the portal. If ready, cross safely, step clear and guard the exit. Skip supply trips.`;
 const FULL_KIT_RULE = 'Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock 16–32 cooked food or at least 128 prepared food points.';
 const DOOR_FOOD = 'cross with the food you carry: cook raw meat you hold if a furnace is at hand, and with no food at all take one meal from animals already in view. Never leave a lit portal to hunt.';
 const DOOR_RULE = `Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots and equip a shield in the off hand, then ${DOOR_FOOD}`;
 const DOOR_ONLY_RULE = `At a lit portal, ${DOOR_FOOD}`;
-const KIT_IRON = ' Casting tools and armour take 35 iron with the shield.';
-const KIT_FOLLOW = ' Follow kit preparation returned by the portal walk.';
+const KIT_IRON = ' That and the casting tools take 26 iron, helmet and boots 9.';
+const KIT_FOLLOW = ' The portal job and lit portal say once what is missing; order again to go on.';
 const HUNGER_RULE = 'At hunger or health <=14/20, eat or get food before moving on.';
 const HUNGER_NEAR = 'At hunger or health <=14/20, eat carried food or get nearby food, then resume.';
 

@@ -7,7 +7,7 @@ import { getSwitch } from './switches.mjs';
 import { endKit } from './end-readiness.mjs';
 import { foodAdviceNeeded, portalBedSource } from './survival-advice.mjs';
 import { heldCounts, keepPickaxeMakings, planObtain } from './obtain-plan.mjs';
-import { IRON_KIT_ITEMS, ironTripArmourEnabled, kitHabitEnabled, missingNetherEquipment, needsIronLevel, netherKitEnabled, tripOverruleEnabled } from './kit-habit.mjs';
+import { IRON_KIT_ITEMS, ironTripArmourEnabled, kitHabitEnabled, missingNetherEquipment, needsIronLevel, netherKitEnabled, netherMust, tripOverruleEnabled } from './kit-habit.mjs';
 
 // One wake fact: a goal skill whose preconditions hold right now. It names a call the model may make; nothing runs from it.
 
@@ -126,10 +126,12 @@ const ENTRY_FOOD = 'food stocks are optional unless health or hunger is low';
 const ENTRY_KIT = 'offhand shield, full iron or better, and 16 cooked food or 128 food points before crossing';
 // portal.door: at a lit portal the bot crosses with the food it carries; the iron and shield stay required.
 export const doorOn = (environment = process.env) => getSwitch('portal.door', environment).value;
+const ENTRY_MUST = 'offhand shield, iron chest and legs, and 16 cooked food or 128 food points before crossing';
+const entryKit = environment => crossingEnabled(environment) ? ENTRY_MUST : ENTRY_KIT;
 const ENTRY_DOOR = 'offhand shield, full iron or better; cross with the food carried, no quota, no hunt';
 const ENTRY_DOOR_FOOD = 'cross with the food carried, no quota, no hunt';
 const entryText = (environment = process.env) => doorOn(environment) ? (netherKitEnabled(environment) ? ENTRY_DOOR : ENTRY_DOOR_FOOD)
-	: netherKitEnabled(environment) ? ENTRY_KIT : ENTRY_FOOD;
+	: netherKitEnabled(environment) ? entryKit(environment) : ENTRY_FOOD;
 // Also the PORTAL_LIT result's hint, which cannot see the inventory, so it names the bed step's condition.
 export const portalEntryPrep = (environment = process.env) => `place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach; ${entryText(environment)}`;
 export const portalNextStage = (environment = process.env) => crossingEnabled(environment)
@@ -309,11 +311,13 @@ const EYES = 12;
 // The armour step: a carried kit piece put on, else the next piece crafted from iron the rest of the kit does not need.
 function armourStep(f) {
 	if (f.netherKit) {
-		const missing = f.netherEquipment.find(piece => piece.slot !== 'offhand');
+		const armour = f.netherEquipment.filter(piece => piece.slot !== 'offhand');
+		const kept = f.rekit ? 0 : f.kitOther;
+		// The helmet and boots never hold the portal back: only when carried, or from iron already held.
+		const missing = f.mustOnly ? armour.find(piece => piece.carried) ?? netherMust(armour)[0] ?? armour.find(piece => f.iron - kept >= piece.iron) : armour[0];
 		if (!missing) return null;
 		const id = (missing.carried?.itemId ?? missing.itemId).slice(10);
-		if (missing.carried) return [`equip_item ${id} to ${missing.slot}`, 'Nether kit needs iron or better in all four slots'];
-		const kept = f.rekit ? 0 : f.kitOther;
+		if (missing.carried) return [`equip_item ${id} to ${missing.slot}`, f.mustOnly ? `${id} carried, not worn` : 'Nether kit needs iron or better in all four slots'];
 		if (kept > 0 && f.iron - kept < missing.iron) return null;
 		return [`obtain ${id}, then equip_item it to ${missing.slot}`, `Nether kit needs ${id}, ${missing.iron} iron`];
 	}
@@ -496,7 +500,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 	const kit = kitLeft(count);
 	const netherKit = netherKitEnabled(environment);
 	const netherEquipment = netherKit && dimension === 'minecraft:overworld' ? missingNetherEquipment(o.inventory) : [];
-	Object.assign(facts, { kitIron: kit.iron, kitParts: kit.parts, kitOther: kit.other, netherKit, netherEquipment, ironLevel: netherKit && needsIronLevel(o), kitFoodHeld: netherKit && Array.isArray(o.inventory?.items) && netherFoodNeed(o) === null });
+	Object.assign(facts, { kitIron: kit.iron, kitParts: kit.parts, kitOther: kit.other, netherKit, netherEquipment, mustOnly: crossingEnabled(environment), ironLevel: netherKit && needsIronLevel(o), kitFoodHeld: netherKit && Array.isArray(o.inventory?.items) && netherFoodNeed(o) === null });
 	const armourForTrip = netherEquipment.filter(piece => piece.slot !== 'offhand' && !piece.carried)
 		.map(piece => ({ id: piece.itemId.slice(10), count: 1 }));
 	// Planned only when the route reaches the step: a whole-kit obtain plan per wake is not free.
@@ -666,7 +670,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 			const stock = facts.door ? doorStock() : portalStock(true);
 			if (stock !== null) return stock;
 			const survival = foodAdviceNeeded(o) ? `low health/hunger, food ${food} held: recover first; ` : '';
-			const entry = facts.door ? entryText(environment) : netherKit ? ENTRY_KIT : 'active portal needs no iron pick or ignition; use held tools';
+			const entry = facts.door ? entryText(environment) : netherKit ? entryKit(environment) : 'active portal needs no iron pick or ignition; use held tools';
 			return line(`return via known Overworld portal at ${portal.x},${portal.y},${portal.z} to the Nether`, `${survival}${!netherKit && !facts.door && survival === '' ? 'food stocking optional while healthy; ' : ''}${entry}`);
 		}
 		// Without a retained portal, keep the existing preparation route; no coordinates are inferred from history.
@@ -694,7 +698,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		if (bed.step) return line(...bed.step);
 		if (facts.door) return doorStock() ?? line(PORTAL_ENTRY_NEXT, `${bed.skip}; ${entryText(environment)}`);
 		const back = diedSincePortal === true;
-		const held = facts.floorOn && portalFoodHeld(facts, back) ? `food ${facts.foodPoints}/${portalFloor(facts, back)} points held` : netherKit ? ENTRY_KIT : ENTRY_FOOD;
+		const held = facts.floorOn && portalFoodHeld(facts, back) ? `food ${facts.foodPoints}/${portalFloor(facts, back)} points held` : netherKit ? entryKit(environment) : ENTRY_FOOD;
 		return portalStock(back) ?? line(PORTAL_ENTRY_NEXT, `${bed.skip}; ${held}`);
 	}
 	const stage = (instincts === true ? INSTINCT_ROUTE : ROUTE).find(row => !done(row));

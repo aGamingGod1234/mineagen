@@ -27,10 +27,12 @@ const RETURN = /^usual next step: return via known Overworld portal at 30,-20,7 
 
 test('the Nether kit route continues the after-death rebuild through all four armour slots', () => {
 	const kit = [...TOOLS, SHIELD, ...ARMOUR];
-	const step = items => routeLine({ observation: sample(items), known: visitedNether(), memory: portalMemory,
-		diedSincePortal: true, evaluate: evaluatePlanCheck, environment: { MINEAGEN_NETHER_KIT: 'on', MINEAGEN_FOOD_FLOOR: 'off' } });
-	assert.match(step(kit), /^usual next step: obtain iron_leggings/);
+	const step = (items, crossing = 'off') => routeLine({ observation: sample(items), known: visitedNether(), memory: portalMemory,
+		diedSincePortal: true, evaluate: evaluatePlanCheck, environment: { MINEAGEN_NETHER_KIT: 'on', MINEAGEN_FOOD_FLOOR: 'off', MINEAGEN_READY_CROSSING: crossing } });
+	for (const crossing of ['on', 'off']) assert.match(step(kit, crossing), /^usual next step: obtain iron_leggings/);
 	kit.push(['diamond_leggings', 1, 'legs']);
+	// By default the chestplate and leggings are enough; the old rule goes on to the helmet.
+	assert.match(step(kit, 'on'), RETURN);
 	assert.match(step(kit), /^usual next step: obtain iron_helmet/);
 	kit.push(['netherite_helmet', 1, 'head']);
 	assert.match(step(kit), RETURN);

@@ -15,7 +15,7 @@ const sample = (health = 20, foodLevel = 20) => ({ ready: true, observedAtEpochM
 });
 const assertEntry = (message) => {
 	assert.match(message, /enter the Nether through the lit portal now/);
-	assert.match(message, /offhand shield, full iron or better, and 16 cooked food or 128 food points before crossing/);
+	assert.match(message, /offhand shield, (?:iron chest and legs|full iron or better), and 16 cooked food or 128 food points before crossing/);
 };
 
 for (const [health, hunger] of [[20, 20], [15, 20], [5, 20], [20, 6], [5, 6]]) test(`lit portal route names entry with recovery exception at health${health}/hunger${hunger}`, () => {
@@ -49,6 +49,8 @@ for (const scenario of [
 		trace: (event, fields) => { if (event === 'native_tool_action_completed') completed.push(fields); },
 	});
 	const observation = sample();
+	// The whole list on: the portal job has nothing to ask first.
+	for (const [slot, id] of Object.entries({ chest: 'iron_chestplate', legs: 'iron_leggings', offhand: 'shield' })) observation.inventory.items.push({ itemId: `minecraft:${id}`, slot, count: 1 });
 	if (scenario.dimension) observation.world.dimension = scenario.dimension;
 	runtime.updateObservation(record, observation, { eventSequence: 1 });
 	try {

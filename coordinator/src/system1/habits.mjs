@@ -5,7 +5,7 @@ import { usesItem, flightKeys, pickUpThrownEye, eyePickupLine, EYE_PICKUP_MS } f
 import { eyesHeld } from '../find-eyes.mjs';
 import { bucketHotbarMove } from '../end-readiness.mjs';
 import { normalizeMinecraftToolCall } from '../native-minecraft-tools.mjs';
-import { missingNetherEquipment, netherKitEnabled } from '../kit-habit.mjs';
+import { missingNetherEquipment, netherKitEnabled, netherMustShort } from '../kit-habit.mjs';
 import { nightFor, restsFirst } from '../night-cover.mjs';
 import { crossingEnabled, leavingPortal } from '../portal-readiness.mjs';
 import { completeInventory } from '../order-evidence.mjs';
@@ -100,6 +100,8 @@ export class Habits {
 	#descentStock;
 	#portalStockTurns = new Map();
 	#netherKitAttempts = new Map();
+	/** What was already asked for once this life, before the portal job and at the lit portal: agentId -> { scope, job, door }. */
+	#netherAsked = new Map();
 	#endBucketTries = new Map();
 	#descentStockTurns = new Map();
 	/** Agents that respawned and have not rested or seen day since (night-cover.mjs restsFirst). */
@@ -122,6 +124,8 @@ export class Habits {
 		if (stage !== 'order' && stage !== 'after') throw new TypeError(`unknown habit stage ${stage}`);
 		const bucketFirst = stage === 'order' ? this.#endBucketFirst(request, record) : null;
 		if (bucketFirst !== null) return this.#orderAfterMove(stage, request, record, bucketFirst);
+		const jobAsk = this.#portalJobAsk(record, request);
+		if (jobAsk !== null) return { request, turned: jobAsk, eyeThrow: null };
 		const checkingKit = this.#netherKitGate(record, request);
 		if (checkingKit !== null) return checkingKit.then(netherKit => this.#settleOrder(stage, request, record, netherKit));
 		return this.#settleOrder(stage, request, record, null);
@@ -141,6 +145,7 @@ export class Habits {
 			else this.#retreats.delete(agentId);
 		}
 		if (dead || nether) this.#netherKitAttempts.delete(agentId);
+		if (dead) this.#netherAsked.delete(agentId);
 	}
 
 	/** Before a new order can make the mod yield its ongoing sprint, cover or meal. */
@@ -167,6 +172,7 @@ export class Habits {
 	forget(agentId) {
 		this.#retreats.delete(agentId);
 		this.#netherKitAttempts.delete(agentId);
+		this.#netherAsked.delete(agentId);
 	}
 
 	async #orderAfterMove(stage, request, record, bucketFirst) {
@@ -272,6 +278,64 @@ export class Habits {
 			hotbarSlot: move.hotbarSlot, state: result?.state ?? null, reasonCode: result?.reasonCode ?? null });
 	}
 
+	/** Whether this ask was already made this life in this world; marks it made. */
+	#askedBefore(record, o, what) {
+		const scope = `${record.goalRevision}|${observationWorldId(o)}`;
+		let asked = this.#netherAsked.get(record.agentId);
+		if (asked?.scope !== scope) this.#netherAsked.set(record.agentId, asked = { scope });
+		const before = asked[what] === true;
+		asked[what] = true;
+		return before;
+	}
+
+	/**
+	 * The portal job names the armour still missing and the iron it takes, once a life, before anything is built: in the
+	 * games of 24 Dec three of four bots lit a portal with 0 to 2 armour points and then left it to find iron. Ordered
+	 * again, it builds. A frame already begun is finished without asking.
+	 */
+	#portalJobAsk(record, request) {
+		if (!crossingEnabled(this.#environment)) return null;
+		const tool = request.tool;
+		const jobs = (tool.kind === 'sequence' ? tool.actions : ['action', 'start_action', 'replace_action'].includes(tool.kind) ? [tool] : []);
+		const starts = ({ actionType, arguments: a = {} }) => actionType === 'build' && a.structure === 'nether_portal'
+			|| actionType === 'cast_obsidian' && a.frame === true && a.resume !== true;
+		if (!jobs.some(starts)) return null;
+		const latest = this.#body.latest(record.agentId);
+		const o = latest?.goalRevision === record.goalRevision ? latest.observation : null;
+		if (o?.ready !== true || o.world?.dimension !== 'minecraft:overworld' || !completeInventory(o)
+			|| (o.sighted?.portalFrames ?? []).length > 0) return null;
+		const short = netherMustShort(o.inventory);
+		if (short === null || this.#askedBefore(record, o, 'job')) return null;
+		const message = `Before the portal, ${short}. Get these first, or order the portal again to build it now.`;
+		this.#body.trace('native_portal_job_asked', { agentId: record.agentId, goalRevision: record.goalRevision, short });
+		return { request, result: { state: 'FAILED', reasonCode: 'NETHER_KIT_SHORT', message } };
+	}
+
+	/**
+	 * A walk into a lit portal hears once a life what is short, and the next one goes in. It never becomes an errand: in
+	 * one game of 24 Dec 15 walks did, and that bot never crossed.
+	 */
+	#askAtPortal(record, request, sample) {
+		const short = this.#shortAtPortal(record, sample);
+		if (short === null || this.#askedBefore(record, sample, 'door')) return null;
+		this.#body.trace('native_portal_short_asked', { agentId: record.agentId, goalRevision: record.goalRevision, short });
+		return { request, result: { state: 'FAILED', reasonCode: 'NETHER_KIT_SHORT',
+			message: `Before you go in, ${short}. Get these first, or order the walk again to go in as you are.` } };
+	}
+
+	/** Everything still short at a lit portal, in one line; null when nothing is. */
+	#shortAtPortal(record, sample) {
+		const parts = [];
+		const armour = netherMustShort(sample.inventory);
+		if (armour !== null) parts.push(armour);
+		const food = netherFoodNeed(sample);
+		let stock = null;
+		try { stock = getSwitch('stock.portalGate', this.#environment).value ? this.#portalStock?.(record) ?? null : null; } catch { /* the route could not say */ }
+		if (typeof stock?.line === 'string') parts.push(stock.line.replace(/^usual next step: /, ''));
+		else if (food !== null) parts.push(`${food.points} food points held, 128 wanted`);
+		return parts.length > 0 ? parts.join('. ') : null;
+	}
+
 	#netherKitGate(record, request) {
 		if (!netherKitEnabled(this.#environment) || request.tool.after !== undefined) return null;
 		const latest = this.#body.latest(record.agentId);
@@ -315,6 +379,9 @@ export class Habits {
 		if (plan?.ready && plan.targets(crossing.arguments)) {
 			this.#body.trace('native_portal_ready', { agentId: record.agentId, goalRevision: record.goalRevision, reason: plan.reason });
 			return KEEP_WALK;
+		}
+		if (crossingEnabled(this.#environment)) {
+			return this.#askAtPortal(record, request, sample) ?? KEEP_WALK;
 		}
 		const scope = `${record.goalRevision}|${observationWorldId(sample)}`;
 		let life = this.#netherKitAttempts.get(record.agentId);
@@ -423,6 +490,7 @@ export class Habits {
 		const latest = this.#body.latest(record.agentId);
 		if (latest?.goalRevision === record.goalRevision && stock.worldId === observationWorldId(latest.observation)
 			&& sameSideApproach(tool, latest.observation, stock.portals, this.#environment)) return null;
+		if (crossingEnabled(this.#environment)) return latest?.goalRevision === record.goalRevision ? this.#askAtPortal(record, request, latest.observation) : null;
 		const life = `${record.agentId}|${stock.worldId}|${stock.deaths}`;
 		const turns = this.#portalStockTurns.get(life) ?? 0;
 		// portal.door: one turned walk per life, then the crossing.

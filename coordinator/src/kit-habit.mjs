@@ -34,6 +34,21 @@ const NETHER_ARMOUR = ARMOUR.map(piece => Object.freeze({
 	part: new RegExp(`^minecraft:(iron|diamond|netherite)${piece.part.source}`),
 }));
 const NETHER_EQUIPMENT = [{ itemId: 'minecraft:shield', slot: 'offhand', iron: 1, part: /^minecraft:shield$/ }, ...NETHER_ARMOUR];
+// The one list of what the body has on before a portal is built or walked into. The standing instruction, the portal job,
+// the lit portal and the route line all ask for these; the helmet and boots go on when carried or when iron is spare.
+const NETHER_MUST_SLOTS = new Set(['offhand', 'chest', 'legs']);
+export const NETHER_MUST_WORDS = 'wear an iron chestplate and leggings and hold a shield in the off hand';
+export const netherMust = missing => missing.filter(piece => NETHER_MUST_SLOTS.has(piece.slot));
+
+/** What of that list is not on yet, with the iron it still takes; null when it is all on. */
+export function netherMustShort(inventory) {
+	const must = netherMust(missingNetherEquipment(inventory));
+	if (must.length === 0) return null;
+	const iron = (inventory?.items ?? []).filter(item => /^minecraft:(iron_ingot|raw_iron)$/.test(item?.itemId ?? '')).reduce((n, item) => n + item.count, 0);
+	const rows = must.map(piece => piece.carried ? `${piece.carried.itemId.slice(10)} (carried, put it on)` : `${piece.itemId.slice(10)} (${piece.iron} iron)`);
+	const more = must.reduce((n, piece) => n + (piece.carried ? 0 : piece.iron), 0) - iron;
+	return `not on yet: ${rows.join(', ')}; ${iron} iron held${more > 0 ? `, ${more} more to get` : ''}`;
+}
 export const netherKitEnabled = (environment = process.env) => getSwitch('kit.netherEntry', environment).value;
 
 export function needsIronLevel(o) {

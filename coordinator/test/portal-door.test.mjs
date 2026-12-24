@@ -2,7 +2,7 @@ import { leavingPortal } from '../src/portal-readiness.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { agentInstructions } from '../src/minecraft-agent-workspace.mjs';
+import { agentInstructions, KIT_RULE } from '../src/minecraft-agent-workspace.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
@@ -120,30 +120,33 @@ test('prep.rulesOff turns the five preparation rules off together and leaves the
 test('the in-game instructions swap the kit sentence per arm, and refuse a changed file', () => {
 	const text = readFileSync(new URL('../config/minecraft-agent/AGENTS.md', import.meta.url), 'utf8');
 	assert.equal(agentInstructions(text, {}), text);
+	assert.ok(text.includes(KIT_RULE), 'the file asks for the same list as the code');
 	const door = agentInstructions(text, DOOR);
 	assert.doesNotMatch(door, /16–32 cooked food|128 prepared food points/);
 	assert.match(door, /wear an iron-or-better helmet, chestplate, leggings and boots and equip a shield in the off hand, then cross with the food you carry/);
 	assert.match(door, /Never leave a lit portal to hunt\./);
 	assert.match(door, /eat carried food or get nearby food, then resume\./);
-	assert.match(door, /Follow kit preparation returned by the portal walk\./);
+	assert.match(door, /The portal job and lit portal say once what is missing; order again to go on\./);
 	const off = agentInstructions(text, { MINEAGEN_PREP_RULES_OFF: 'on' });
-	assert.doesNotMatch(off, /Before entering the Nether|Follow kit preparation|35 iron/);
+	assert.doesNotMatch(off, /Before entering the Nether|say once what is missing|26 iron/);
 	assert.match(off, /Carry a sword and cover blocks\./);
 	const both = agentInstructions(text, DOOR_NO_PREP);
 	assert.match(both, /At a lit portal, cross with the food you carry/);
-	assert.doesNotMatch(both, /helmet, chestplate|Follow kit preparation/);
+	assert.doesNotMatch(both, /helmet, chestplate|say once what is missing/);
 	assert.throws(() => agentInstructions(text.replace('Stock cooked food', 'Carry meals'), DOOR), /no longer holds/);
 });
 
 // The runtime gates, with the door read from the process environment as in a game.
 const record = { agentId: 'door', provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', goalRevision: 1 };
 const PORTAL = { dimension: 'minecraft:overworld', x: 104, y: 64, z: 695, lit: true };
-const atPortal = items => ({ ready: true, observedAtEpochMs: Date.now(), world: { worldId: 'w', dimension: 'minecraft:overworld' },
+const portalView = items => ({ ready: true, observedAtEpochMs: Date.now(), world: { worldId: 'w', dimension: 'minecraft:overworld' },
 	player: { x: 110.5, y: 64, z: 695.5, health: 20, foodLevel: 20, skyOpen: true, onGround: true }, position: { x: 110.5, y: 64, z: 695.5 },
 	inventory: { selectedSlot: 0, items }, blocks: [], items: [], entities: [], sighted: { portalFrames: [PORTAL] } });
+const atPortal = portalView;
 const walk = () => normalizeMinecraftToolCall('do_step', { verb: 'travel_to', target: { x: 104.5, y: 64, z: 695.5, tolerance: 1 }, why: 'use the lit portal' });
 
-async function harness(t, { environment, items, stock = () => null }) {
+async function harness(t, { environment, items, stock = () => null, frames = [PORTAL] }) {
+	const atPortal = rows => ({ ...portalView(rows), sighted: { portalFrames: frames } });
 	const saved = Object.fromEntries(['MINEAGEN_READY_CROSSING', 'MINEAGEN_PORTAL_DOOR', 'MINEAGEN_PREP_RULES_OFF'].map(key => [key, process.env[key]]));
 	const put = values => { for (const [key, value] of Object.entries(values)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } };
 	put({ MINEAGEN_READY_CROSSING: undefined, MINEAGEN_PORTAL_DOOR: undefined, MINEAGEN_PREP_RULES_OFF: undefined, ...environment });
@@ -172,12 +175,13 @@ async function harness(t, { environment, items, stock = () => null }) {
 	};
 	const walksIn = () => commands.filter(row => row.type === 'action_command' && row.payload.actionType === 'travel_to'
 		&& Math.abs(row.payload.arguments?.x - PORTAL.x) <= 3 && Math.abs(row.payload.arguments?.z - PORTAL.z) <= 3).length;
-	return { step, traces, walksIn };
+	const actions = () => commands.filter(row => row.type === 'action_command').map(row => row.payload.actionType);
+	return { step, traces, walksIn, actions };
 }
 
 test('the kit check at the frame asks for no food with the door on', async t => {
 	const items = [...KIT, item('iron_sword', 1, 0), item('cooked_beef', 2, 1)];
-	const main = await harness(t, { environment: {}, items });
+	const main = await harness(t, { environment: { MINEAGEN_READY_CROSSING: 'off' }, items });
 	assert.match((await main.step(walk())).stockedFirst, /^Nether kit first: obtain/);
 	assert.equal(main.walksIn(), 0);
 	const door = await harness(t, { environment: DOOR, items });
@@ -187,7 +191,7 @@ test('the kit check at the frame asks for no food with the door on', async t => 
 
 test('the kit check lets go after one failed iron errand with the door on, two on main', async t => {
 	const items = [...KIT.filter(piece => piece.slot !== 'chest'), item('iron_sword', 1, 0), item('cooked_beef', 20, 1)];
-	const main = await harness(t, { environment: {}, items });
+	const main = await harness(t, { environment: { MINEAGEN_READY_CROSSING: 'off' }, items });
 	for (let i = 0; i < 2; i++) assert.match((await main.step(walk())).stockedFirst, /^Nether kit first: obtain 1 iron_chestplate/);
 	const door = await harness(t, { environment: DOOR, items });
 	assert.match((await door.step(walk())).stockedFirst, /^Nether kit first: obtain 1 iron_chestplate/);
@@ -381,4 +385,47 @@ test('a missing height applies only to the current floor and a visible opening, 
 	assert.equal(matches([{ ...frame, dimension: 'minecraft:the_nether' }]), false);
 	assert.equal(matches([frame, { ...frame, y: 68 }]), false);
 	assert.equal(matches([frame, { ...frame, y: 68 }], { ...target, y: 64 }), true);
+});
+
+test('at a lit portal the missing kit is said once and the second walk goes in, with no errand', async t => {
+	const bare = [item('stone_pickaxe', 1, 0), item('stone_sword', 1, 1), item('iron_ingot', 3, 2)];
+	const stock = () => ({ line: 'usual next step: obtain log count 15 before entering the portal (wood 5/15 logs)', item: 'log', count: 15, portals: [PORTAL], worldId: 'w', deaths: 0, floor: 256 });
+	const h = await harness(t, { environment: READY, items: bare, stock });
+	const first = await h.step(walk());
+	assert.equal(first.reasonCode, 'NETHER_KIT_SHORT');
+	assert.match(first.message, /shield \(1 iron\), iron_chestplate \(8 iron\), iron_leggings \(7 iron\); 3 iron held, 13 more to get\. obtain log count 15 .*order the walk again to go in as you are/);
+	assert.equal(h.walksIn(), 0);
+	await h.step(walk());
+	assert.equal(h.walksIn(), 1);
+	assert.deepEqual(h.traces.filter(row => /turned/.test(row.event)), []);
+});
+
+const build = () => normalizeMinecraftToolCall('do_step', { verb: 'build', target: { structure: 'nether_portal' }, why: 'cast the frame here' });
+test('the portal job names the missing armour and its iron once, then builds', async t => {
+	const h = await harness(t, { environment: READY, items: [item('shield', 1, 'offhand'), item('iron_chestplate', 1, 'chest'), item('raw_iron', 2, 2)], frames: [] });
+	const first = await h.step(build());
+	assert.equal(first.reasonCode, 'NETHER_KIT_SHORT');
+	assert.match(first.message, /^Before the portal, not on yet: iron_leggings \(7 iron\); 2 iron held, 5 more to get\./);
+	assert.deepEqual(h.actions(), []);
+	await h.step(build());
+	assert.deepEqual(h.actions(), ['build']);
+});
+
+test('the portal job starts at once with the list on, with a frame already in view, or with the old rule', async t => {
+	for (const [items, environment, frames] of [[core, READY, []], [gear, READY, [PORTAL]], [gear, STRICT, []]]) {
+		const h = await harness(t, { environment, items, frames });
+		await h.step(build());
+		assert.deepEqual(h.actions(), ['build']);
+	}
+});
+
+test('the route asks for the chestplate and leggings before the portal, and for a helmet or boots only from spare iron', () => {
+	const kit = [item('iron_pickaxe', 1, 0), item('stone_sword', 1, 1), item('shield', 1, 'offhand'), item('water_bucket', 1, 2), item('bucket', 1, 3),
+		item('flint_and_steel', 1, 4), item('cooked_beef', 48, 5), item('oak_log', 20, 6), item('cobblestone', 64, 7), item('furnace', 1, 9)];
+	const at = items => { const o = atPortal(items); o.sighted = {}; return route(o, { environment: READY, known: emptyKnown() }); };
+	assert.match(at([...kit, item('iron_chestplate', 1, 'chest')]), /obtain iron_leggings/);
+	const both = [...kit, item('iron_chestplate', 1, 'chest'), item('iron_leggings', 1, 'legs')];
+	assert.match(at(both), /nether_portal/);
+	assert.match(at([...both, item('iron_ingot', 4, 8)]), /obtain iron_boots/);
+	assert.match(at([...both, item('iron_helmet', 1, 8)]), /equip_item iron_helmet/);
 });

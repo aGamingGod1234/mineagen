@@ -17,7 +17,10 @@ const STOCK = { line: 'usual next step: obtain cooked_porkchop count 9 using a f
 	item: 'cooked_porkchop', count: 9, portals: [PORTAL], worldId: 'w', deaths: 0 };
 const walk = (x, z) => normalizeMinecraftToolCall('do_step', { verb: 'travel_to', target: { x, y: 64, z, tolerance: 1 }, why: 'use the lit portal' });
 
-async function harness(t, { stock = () => STOCK, gate, observation = sample } = {}) {
+// crossing: portal.readyCrossing. Off, a short walk becomes an errand (the old rule, tested here); on, it is told once.
+async function harness(t, { stock = () => STOCK, gate, observation = sample, crossing = 'off' } = {}) {
+	const beforeCrossing = process.env.MINEAGEN_READY_CROSSING;
+	process.env.MINEAGEN_READY_CROSSING = crossing;
 	const before = process.env.MINEAGEN_PORTAL_STOCK_GATE;
 	if (gate === undefined) delete process.env.MINEAGEN_PORTAL_STOCK_GATE; else process.env.MINEAGEN_PORTAL_STOCK_GATE = gate;
 	const commands = [], traces = [];
@@ -37,6 +40,7 @@ async function harness(t, { stock = () => STOCK, gate, observation = sample } = 
 	t.after(async () => {
 		await runtime.dispose(record.agentId, 'test_complete');
 		if (before === undefined) delete process.env.MINEAGEN_PORTAL_STOCK_GATE; else process.env.MINEAGEN_PORTAL_STOCK_GATE = before;
+		if (beforeCrossing === undefined) delete process.env.MINEAGEN_READY_CROSSING; else process.env.MINEAGEN_READY_CROSSING = beforeCrossing;
 	});
 	let call = 0;
 	const leases = [];
@@ -242,7 +246,7 @@ for (const axis of ['x', 'z']) test(`the walk to a landing beside a remembered $
 	o.world.gameTime = 100;
 	o.blocks = [{ x: frame.x, y: frame.y, z: frame.z, blockId: 'minecraft:nether_portal', state: { axis } }];
 	o.sighted = { poi: [{ x: frame.x, y: frame.y, z: frame.z, blockId: 'minecraft:nether_portal' }] };
-	const h = await harness(t, { observation: () => structuredClone(o), stock: () => ({ ...STOCK, portals: [frame] }) });
+	const h = await harness(t, { observation: () => structuredClone(o), stock: () => ({ ...STOCK, portals: [frame] }), crossing: 'on' });
 	o.world.gameTime++;
 	o.blocks = [];
 	delete o.sighted;
@@ -256,15 +260,16 @@ for (const axis of ['x', 'z']) test(`the walk to a landing beside a remembered $
 	assert.equal(result.stockedFirst, undefined);
 	assert.deepEqual(h.commands.filter(c => c.type === 'action_command').map(c => c.payload.arguments), [target]);
 	const crossing = await h.step(walk(104.5, 695.5));
-	assert.equal(crossing.stockedTool?.arguments.item, axis === 'x' ? 'cooked_beef' : 'minecraft:shield');
+	assert.equal(crossing.reasonCode, 'NETHER_KIT_SHORT');
+	assert.match(crossing.message, axis === 'x' ? /^Before you go in, obtain cooked_porkchop/ : /^Before you go in, not on yet: shield/);
 });
 
 test('the portal stock check still catches a crossing after a same-side approach without a kit check', async t => {
 	const o = sample();
-	const h = await harness(t, { observation: () => structuredClone(o), stock: () => ({ ...STOCK, portals: [{ ...PORTAL, axis: 'z' }] }) });
+	const h = await harness(t, { observation: () => structuredClone(o), stock: () => ({ ...STOCK, portals: [{ ...PORTAL, axis: 'z' }] }), crossing: 'on' });
 	assert.equal((await h.step(walk(106.5, 695.5))).stockedFirst, undefined);
 	assert.equal(h.walksToPortal(), 1);
-	assert.match((await h.step(walk(104.5, 695.5))).stockedFirst, /^Stock first/);
+	assert.match((await h.step(walk(104.5, 695.5))).message, /^Before you go in, .*obtain cooked_porkchop count 9 .*order the walk again/);
 });
 
 test('with portal.readyCrossing off a walk to the near side is checked as before', async t => {
