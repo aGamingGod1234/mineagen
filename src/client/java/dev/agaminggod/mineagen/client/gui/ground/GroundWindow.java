@@ -139,7 +139,12 @@ public final class GroundWindow {
 		if (picture != null && picture.bodies().isEmpty() && sameSize(x0, y0, x1, y1, scale)) {
 			show(graphics, picture.at(x0, y0, x1, y1, new Matrix3x2f(graphics.pose())));
 		} else if (shown.real != null) {
-			real(graphics, x0, y0, x1, y1, scale, edge, last, 0F, NOBODY);
+			try {
+				real(graphics, x0, y0, x1, y1, scale, edge, last, 0F, NOBODY);
+			} catch (RuntimeException | LinkageError error) {
+				RealGroundRenderer.fail(error);
+				return false;
+			}
 		} else {
 			backdrop(graphics, x0, y0, x1, y1);
 			place(graphics, x0, y0, x1, y1, scale, last);
