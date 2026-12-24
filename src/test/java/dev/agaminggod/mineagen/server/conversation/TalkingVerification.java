@@ -275,7 +275,9 @@ public final class TalkingVerification {
 				person = people.get(2);
 				bot = bots.get(0);
 			}
-			if (pick < 34) tell(person, bot);
+			if (pick < 28) tell(person, bot);
+			else if (pick < 30) flood(bot);
+			else if (pick < 34) goOnWhileDriven(bot);
 			else if (pick < 50) botSays(bot);
 			else if (pick < 62) speak(person);
 			else if (pick < 72) publicChat(person, bot);
@@ -414,6 +416,24 @@ public final class TalkingVerification {
 			var asked = manager.spokenRequests().find(bot.bot, bot.count).orElseThrow();
 			assertEquals(shown + person.id + revision, asked.text() + asked.sourceId() + asked.goalRevision(), at("what the bot can take as its task"));
 			checks += 2;
+		}
+
+		/** Guests who keep writing: neither one of them nor all together keep the bot busy. */
+		private void flood(Someone bot) throws ReflectiveOperationException {
+			List<Someone> guests = people.stream().filter(person -> person.online && !person.operator).toList();
+			if (guests.isEmpty() || !bot.online) return;
+			for (int message = 0; message < 14; message++) {
+				tell(any(guests), bot);
+				look();
+			}
+		}
+
+		/** Somebody who may give orders tells a paused bot to go on while a person drives its body. */
+		private void goOnWhileDriven(Someone bot) throws ReflectiveOperationException {
+			if (operators().isEmpty() || !bot.online) return;
+			if (bot.driver == null) drive(any(people), bot);
+			while (record(bot).state() != AgentLifecycleState.PAUSED) task(bot);
+			tell(any(operators()), bot);
 		}
 
 		private void botSays(Someone bot) {
