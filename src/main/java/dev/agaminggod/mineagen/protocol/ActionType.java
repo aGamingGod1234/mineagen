@@ -40,6 +40,7 @@ public enum ActionType {
 	CLEAR_BOX("clear_box"),
 	GUARD("guard"),
 	LIGHT_AREA("light_area"),
+	FETCH_THINGS("fetch_things"),
 	TRANSFER_CONTAINER("transfer_container"),
 	CRAFT_INVENTORY("craft_inventory"),
 	CRAFT_TABLE("craft_table"),

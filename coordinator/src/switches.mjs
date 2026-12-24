@@ -659,6 +659,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'One more do_step verb: guard stays beside a named player, or at a place, meets the mobs that come for them with the ordinary fight and goes back. It hands back when outmatched, hurt or without a sword or axe. Before, no order did it: the bot defended only itself.',
 		readers: ['guard-orders.mjs guardOffered (per process start)', 'ServerActionExecutor.java guardController (per order)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'On 40 night walks nobody picked, the guarded player takes at most half the damage they take with a follower that does not guard, and the guard dies no more often; then default on and drop the switch.' } }),
+	// fetch-orders.mjs fetchOffered() at start; ServerActionExecutor.java fetchController() per order.
+	entry({ name: 'players.fetchThings', env: 'MINEAGEN_PLAYERS_FETCH_THINGS', property: 'mineagen.players.fetchThings', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'One more do_step verb: fetch goes to where a player died, picks up what lies there, comes back and hands all of it over, keeping its own things apart. Before, the AI did it as one walk, a pickup a thing and a drop a stack, while the things vanish after five minutes.',
+		readers: ['fetch-orders.mjs fetchOffered (per process start)', 'ServerActionExecutor.java fetchController (per order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'On 40 deaths nobody picked, the player gets at least nine tenths of their things back in at least 30, with at most 2 deaths; then default on and drop the switch.' } }),
 	// light-orders.mjs lightOffered() at start; ServerActionExecutor.java lightController() per order.
 	entry({ name: 'work.light', env: 'MINEAGEN_WORK_LIGHT', property: 'mineagen.work.light', side: 'both', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',

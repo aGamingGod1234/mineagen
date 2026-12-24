@@ -570,6 +570,7 @@ public final class VerificationMain {
 				"clear_box",
 				"guard",
 				"light_area",
+				"fetch_things",
 				"transfer_container",
 				"craft_inventory",
 				"craft_table",
@@ -713,6 +714,7 @@ public final class VerificationMain {
 		assertDecodedType("give_item", "\"targetSelector\":\"ExamplePlayer\",\"itemId\":\"minecraft:bread\",\"timeoutMs\":30000", ActionType.GIVE_ITEM);
 		assertDecodedType("clear_box", "\"x\":1,\"y\":60,\"z\":-2,\"toX\":3,\"toY\":63,\"toZ\":-5,\"only\":[\"minecraft:dirt\"],\"timeoutMs\":30000", ActionType.CLEAR_BOX);
 		assertDecodedType("clear_box", "\"x\":1,\"y\":60,\"z\":-2,\"toX\":3,\"toY\":63,\"toZ\":-5,\"timeoutMs\":30000", ActionType.CLEAR_BOX);
+		assertDecodedType("fetch_things", "\"targetSelector\":\"Steve\",\"x\":1,\"y\":64,\"z\":-2,\"timeoutMs\":30000", ActionType.FETCH_THINGS);
 		assertDecodedType("light_area", "\"x\":1,\"y\":64,\"z\":-2,\"radius\":12,\"timeoutMs\":30000", ActionType.LIGHT_AREA);
 		assertDecodedType("light_area", "\"x\":1,\"y\":64,\"z\":-2,\"timeoutMs\":30000", ActionType.LIGHT_AREA);
 		assertDecodedType("guard", "\"targetSelector\":\"Steve\",\"timeoutMs\":30000", ActionType.GUARD);

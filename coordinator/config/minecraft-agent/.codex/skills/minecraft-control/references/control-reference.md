@@ -843,6 +843,18 @@ Ends: LIT, LIT_PARTLY (says what stays dark), LIGHT_NO_TORCHES (says how many it
 {"tool":"do_step","arguments":{"verb":"light","target":{"at":[10,64,-4],"radius":16},"why":"Steve wants no creepers at home"}}
 ```
 
+### fetch_things
+
+Brings a player what they lost: goes to the place, picks up every dropped thing it sees within 20 blocks, comes back to them and throws all of it to them; run it as `do_step fetch` with `target` `{"player":"<name or uuid>","at":[x,y,z]}`, when your do_step lists that verb. Go at once: dropped things vanish after five minutes with somebody near. It digs and builds nothing, keeps your own things apart, and makes room in a full bag by throwing junk.
+
+Fields: `targetSelector` (do_step: `player`), `x`,`y`,`z` (do_step: `at`), `timeoutMs` (do_step default 600000). At most 1000 blocks away.
+
+Ends: FETCHED, FETCHED_PARTLY (some things stayed there; says why), FETCHED_NOT_TAKEN (thrown, some still lie by them), FETCH_NOTHING_THERE, FETCH_NO_WAY, FETCH_TOO_FAR, FETCH_TIMED_OUT, the ends of follow_entity, or the danger that stopped it. The same order goes on where it stopped and still knows what it carries for them.
+
+```json
+{"tool":"do_step","arguments":{"verb":"fetch","target":{"player":"Steve","at":[200,40,-310]},"why":"Steve died there and wants his things"}}
+```
+
 ### escape
 
 Gets you out of danger the way a player would and hands back once safe; run it as `do_step escape` with `target` `{}` (it is not an `act` actionType). It stops the running step first, so no cancel is needed.

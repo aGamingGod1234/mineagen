@@ -25,6 +25,7 @@ import { OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS } from './obtain-runne
 import { MAX_REFLEXES, normalizeReflexEntries } from './reflexes.mjs';
 import { getSwitch } from './switches.mjs';
 import { CLEAR_ACTION, CLEAR_TARGET_HELP, CLEAR_VERB, clearOffered, clearOrder } from './clear-orders.mjs';
+import { FETCH_ACTION, FETCH_TARGET_HELP, FETCH_VERB, fetchOffered, fetchOrder } from './fetch-orders.mjs';
 import { LIGHT_ACTION, LIGHT_TARGET_HELP, LIGHT_VERB, lightOffered, lightOrder } from './light-orders.mjs';
 import { GUARD_ACTION, GUARD_TARGET_HELP, GUARD_VERB, guardOffered, guardOrder } from './guard-orders.mjs';
 import { PLAYER_ACTIONS, PLAYER_TARGET_HELP, PLAYER_VERBS, isPlayerVerb, playerOrder, playerVerbs } from './player-orders.mjs';
@@ -47,7 +48,7 @@ const COMPACT_ROW_FIELDS = ['uuid', 'stableId', 'type', 'typeId', 'name', 'slot'
 const NATIVE_ACTION_TYPES = Object.freeze(Object.keys(ACTION_FIELDS));
 // Generated from the validated field table, so the first call can be well-formed without a reference read.
 // escape runs only as do_step escape: one way in keeps the action enum (embedded four times in the tool list) short.
-export const STEP_ONLY_ACTIONS = Object.freeze(new Set(['escape', ...PLAYER_ACTIONS, CLEAR_ACTION, GUARD_ACTION, LIGHT_ACTION]));
+export const STEP_ONLY_ACTIONS = Object.freeze(new Set(['escape', ...PLAYER_ACTIONS, CLEAR_ACTION, GUARD_ACTION, LIGHT_ACTION, FETCH_ACTION]));
 const ACTION_TYPE_SCHEMA = Object.freeze({ type: 'string', enum: NATIVE_ACTION_TYPES.filter(type => !STEP_ONLY_ACTIONS.has(type)) });
 // Any body call may carry rules: arming them must not cost the call that answers the danger itself.
 const REFLEXES_SCHEMA = Object.freeze({ type: 'array', maxItems: MAX_REFLEXES, items: { type: 'object' }, description: 'Optional per-tick reflex rules installed before this call acts; see control topic tool:reflexes.' });
@@ -62,10 +63,11 @@ const FOREGROUND_VERBS = new Set(['gather', 'find', 'craft', 'smelt', 'obtain', 
 const isClearVerb = (verb) => verb === CLEAR_VERB && clearOffered();
 const isGuardVerb = (verb) => verb === GUARD_VERB && guardOffered();
 const isLightVerb = (verb) => verb === LIGHT_VERB && lightOffered();
+const isFetchVerb = (verb) => verb === FETCH_VERB && fetchOffered();
 /** Verbs behind a switch of their own. */
-const extraVerbs = () => [...Object.keys(playerVerbs()), ...(clearOffered() ? [CLEAR_VERB] : []), ...(guardOffered() ? [GUARD_VERB] : []), ...(lightOffered() ? [LIGHT_VERB] : [])];
-const actionOffered = (actionType) => actionType === CLEAR_ACTION ? clearOffered() : actionType === GUARD_ACTION ? guardOffered() : actionType === LIGHT_ACTION ? lightOffered() : !PLAYER_ACTIONS.includes(actionType) || isPlayerVerb('follow');
-const stepVerbOf = (actionType) => actionType === CLEAR_ACTION ? CLEAR_VERB : actionType === LIGHT_ACTION ? LIGHT_VERB : Object.keys(PLAYER_VERBS).find((verb) => PLAYER_VERBS[verb] === actionType) ?? actionType;
+const extraVerbs = () => [...Object.keys(playerVerbs()), ...(clearOffered() ? [CLEAR_VERB] : []), ...(guardOffered() ? [GUARD_VERB] : []), ...(lightOffered() ? [LIGHT_VERB] : []), ...(fetchOffered() ? [FETCH_VERB] : [])];
+const actionOffered = (actionType) => actionType === CLEAR_ACTION ? clearOffered() : actionType === GUARD_ACTION ? guardOffered() : actionType === LIGHT_ACTION ? lightOffered() : actionType === FETCH_ACTION ? fetchOffered() : !PLAYER_ACTIONS.includes(actionType) || isPlayerVerb('follow');
+const stepVerbOf = (actionType) => actionType === CLEAR_ACTION ? CLEAR_VERB : actionType === LIGHT_ACTION ? LIGHT_VERB : actionType === FETCH_ACTION ? FETCH_VERB : Object.keys(PLAYER_VERBS).find((verb) => PLAYER_VERBS[verb] === actionType) ?? actionType;
 export const STEP_WHY_LENGTH = 100;
 export const STEP_SEEN_PATTERN = /^seen:((?:[a-z0-9_.-]+:)?[a-z0-9_./-]+)$/;
 // The verbs whose body stops itself when a named block comes into view (stopWhenSeen ends them with TARGET_SEEN).
@@ -120,7 +122,7 @@ export const MINECRAFT_DYNAMIC_TOOLS = Object.freeze([
 	tool('do_step', { ...objectSchema({
 		verb: { type: 'string', enum: [...Object.keys(STEP_VERBS), ...extraVerbs()] },
 		mineOnArrival: { type: 'boolean', description: 'travel_to: mine the visible ore or log at target after safe arrival.' },
-		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: 'Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.' + (isPlayerVerb('follow') ? PLAYER_TARGET_HELP : '') + (clearOffered() ? CLEAR_TARGET_HELP : '') + (guardOffered() ? GUARD_TARGET_HELP : '') + (lightOffered() ? LIGHT_TARGET_HELP : '') },
+		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: 'Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.' + (isPlayerVerb('follow') ? PLAYER_TARGET_HELP : '') + (clearOffered() ? CLEAR_TARGET_HELP : '') + (guardOffered() ? GUARD_TARGET_HELP : '') + (lightOffered() ? LIGHT_TARGET_HELP : '') + (fetchOffered() ? FETCH_TARGET_HELP : '') },
 		why: { type: 'string', minLength: 1, maxLength: STEP_WHY_LENGTH },
 		until: { type: 'string', minLength: 1, maxLength: INTENT_FIELDS.until },
 		after: AFTER_SCHEMA,
@@ -808,7 +810,7 @@ function normalizeStep(args) {
 	if (args.mineOnArrival !== undefined && (typeof args.mineOnArrival !== 'boolean' || args.verb !== 'travel_to'
 		|| args.keepGoing !== undefined || args.after !== undefined || args.until !== undefined || args.target?.stopWhenSeen !== undefined))
 		invalid('mineOnArrival needs a plain travel_to with no after, until, keepGoing or stopWhenSeen');
-	if (typeof args.verb !== 'string' || !Object.hasOwn(STEP_VERBS, args.verb) && !isPlayerVerb(args.verb) && !isClearVerb(args.verb) && !isGuardVerb(args.verb) && !isLightVerb(args.verb)) invalid(`verb must be one of ${[...Object.keys(STEP_VERBS), ...extraVerbs()].join(', ')}`);
+	if (typeof args.verb !== 'string' || !Object.hasOwn(STEP_VERBS, args.verb) && !isPlayerVerb(args.verb) && !isClearVerb(args.verb) && !isGuardVerb(args.verb) && !isLightVerb(args.verb) && !isFetchVerb(args.verb)) invalid(`verb must be one of ${[...Object.keys(STEP_VERBS), ...extraVerbs()].join(', ')}`);
 	let target = args.verb === 'escape' && args.target === undefined ? {} : requireObject(args.target);
 	// escape needs nothing: an emergency call must never be refused for its arguments, so anything but timeoutMs is
 	// dropped and reported instead.
@@ -879,10 +881,11 @@ function normalizeStep(args) {
 	}
 	// escape is kept out of the model-facing actionType enum, which the startAction argument repair enforces.
 	else if (args.verb === 'escape') body = normalizeMinecraftToolArguments('startAction', { actionType: 'escape', arguments: target });
-	else if (isPlayerVerb(args.verb) || isClearVerb(args.verb) || isGuardVerb(args.verb) || isLightVerb(args.verb)) body = normalizeMinecraftToolArguments('startAction', {
+	else if (isPlayerVerb(args.verb) || isClearVerb(args.verb) || isGuardVerb(args.verb) || isLightVerb(args.verb) || isFetchVerb(args.verb)) body = normalizeMinecraftToolArguments('startAction', {
 		...(isClearVerb(args.verb) ? { actionType: CLEAR_ACTION, arguments: clearOrder(target, invalid) }
 			: isGuardVerb(args.verb) ? { actionType: GUARD_ACTION, arguments: guardOrder(target, invalid) }
 				: isLightVerb(args.verb) ? { actionType: LIGHT_ACTION, arguments: lightOrder(target, invalid) }
+				: isFetchVerb(args.verb) ? { actionType: FETCH_ACTION, arguments: fetchOrder(target, invalid) }
 				: { actionType: PLAYER_VERBS[args.verb], arguments: playerOrder(args.verb, target, invalid) }),
 		...(args.after === undefined ? {} : { after: args.after }), ...(args.keepGoing === undefined ? {} : { keepGoing: args.keepGoing }) });
 	else if (background) {

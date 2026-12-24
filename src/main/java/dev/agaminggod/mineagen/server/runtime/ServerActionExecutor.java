@@ -117,7 +117,7 @@ public final class ServerActionExecutor {
 			ActionType.FURNACE_TRANSACTION, ActionType.EQUIP_ITEM, ActionType.SELECT_TOOL,
 			ActionType.BLOCK_WITH_SHIELD, ActionType.USE_RANGED, ActionType.RESPAWN,
 			ActionType.FIGHT_TARGET, ActionType.FIGHT_UNTIL, ActionType.FLEE_FROM
-			, ActionType.FOLLOW_ENTITY, ActionType.GIVE_ITEM, ActionType.CLEAR_BOX, ActionType.GUARD, ActionType.LIGHT_AREA, ActionType.INTERACT_BLOCK, ActionType.INTERACT_ENTITY, ActionType.DISMOUNT,
+			, ActionType.FOLLOW_ENTITY, ActionType.GIVE_ITEM, ActionType.CLEAR_BOX, ActionType.GUARD, ActionType.LIGHT_AREA, ActionType.FETCH_THINGS, ActionType.INTERACT_BLOCK, ActionType.INTERACT_ENTITY, ActionType.DISMOUNT,
 			ActionType.START_FALL_FLYING, ActionType.MENU_TRANSFER, ActionType.MENU_BUTTON,
 			ActionType.ANVIL_RENAME, ActionType.MENU_CLICK, ActionType.MENU_CLOSE,
 			ActionType.WAKE_UP, ActionType.SET_FLIGHT, ActionType.WRITE_SIGN, ActionType.EDIT_BOOK, ActionType.BEACON_EFFECTS
@@ -908,6 +908,8 @@ public final class ServerActionExecutor {
 			case CLEAR_BOX -> ActiveAction.controller(request, player, clearController(request, player, arguments));
 			// "Guard me", "guard this place".
 			case GUARD -> ActiveAction.controller(request, player, guardController(request, player, arguments));
+			// "Bring me my stuff, I died there".
+			case FETCH_THINGS -> ActiveAction.controller(request, player, fetchController(request, player, arguments));
 			// "Light this place up", "light the way there".
 			case LIGHT_AREA -> ActiveAction.controller(request, player, lightController(request, player, arguments));
 			case SELECT_ITEM -> ActiveAction.immediate(request, player,
@@ -2293,6 +2295,32 @@ public final class ServerActionExecutor {
 		trip.addProperty("build", false);
 		trip.addProperty("timeoutMs", timeoutMs);
 		return carriesOn(request, trip, false, timeoutMs, order -> travelController(request, player, order).descend(null));
+	}
+
+	private ServerController fetchController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
+		if (!dev.agaminggod.mineagen.server.Switches.get("players.fetchThings")) throw new AgentDomainException("UNSUPPORTED_ACTION", "Fetching a player's things is switched off");
+		ServerPlayer mate = mate(player, string(arguments, "targetSelector"));
+		var walking = followHands(request, player);
+		return new dev.agaminggod.mineagen.server.runtime.controller.ServerFetchController(Vec3.atBottomCenterOf(blockPosition(arguments)), mate.getUUID(), mate.getGameProfile().name(),
+				integer(arguments, "timeoutMs"), GameClock.nowMs(), new dev.agaminggod.mineagen.server.runtime.controller.ServerFetchController.Hands() {
+					@Override public ServerController walk(double x, double y, double z, double tolerance, long timeoutMs) {
+						return walking.walk(x, y, z, tolerance, timeoutMs);
+					}
+
+					@Override public ServerController pickUp(ServerPlayer body, ItemEntity item, Set<String> keep) {
+						return new ServerItemPickupController(body, item, GameClock.nowMs()).keepsKnockbackMargin()
+								.makingRoom(KillDropCollector.junkRoom() ? protection::mayDropItem : null, keep);
+					}
+
+					@Override public ServerController comeTo(long timeoutMs) {
+						return new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController(mate.getUUID(), mate.getGameProfile().name(), 2.0D,
+								dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController.COME, timeoutMs, GameClock.nowMs(), walking);
+					}
+
+					@Override public String drop(ServerPlayer body, int slot, int count) {
+						return walking.drop(body, slot, count);
+					}
+				});
 	}
 
 	private ServerController lightController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
