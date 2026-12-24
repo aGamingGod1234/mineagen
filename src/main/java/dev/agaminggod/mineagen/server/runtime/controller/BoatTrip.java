@@ -51,7 +51,7 @@ final class BoatTrip {
 	static final double WORTH = 3.0D;
 	private static final double SEAT_REACH = 2.9D, HALF_BOAT = 0.69D, WATER_TOP = 0.88D;
 	/** A boat put down has to bring the trip this much closer. */
-	private static final double CLOSER = 8.0D;
+	private static final double GAIN = 8.0D;
 	/** Near a landing the mobs on it count again. */
 	private static final double OFF_SHORE = 12.0D;
 	/** The bot goes back this far for its own boat. */
@@ -178,7 +178,7 @@ final class BoatTrip {
 		if (!advances(player)) return false;
 		BoatCourse.Course found = search.course();
 		search = null;
-		if (found == null || found.left() > left(launch) - CLOSER || !reaches(player, launch) || !mayModify.test(player, new BlockPos(launch.x(), launch.y(), launch.z()))) return false;
+		if (found == null || found.left() > left(launch) - GAIN || !reaches(player, launch) || !mayModify.test(player, new BlockPos(launch.x(), launch.y(), launch.z()))) return false;
 		double saved = saved(searchWorld, player.getX(), player.getZ(), found);
 		if (ServerTravelController.DEBUG) LOGGER.info("BOAT_SCOUT launch={} end={} shore={} sailed={} saves={}s", launch, found.end(), found.shore(), Math.round(found.sailed()), Math.round(saved));
 		if (saved < WORTH) return false;
@@ -311,7 +311,7 @@ final class BoatTrip {
 		while (cursor < way.size() - 1 && off(at, way.get(cursor + 1)) <= off(at, way.get(cursor))) cursor++;
 		if (course.shore() != null && off(at, course.end()) < 1.2D) {
 			// No landing ahead, so back to a bank it has passed: the next boat would end there too.
-			if (course.left() > nearest + CLOSER) quits = true;
+			if (course.left() > nearest + GAIN) quits = true;
 			go(Step.LAND);
 			return land(player, body);
 		}
