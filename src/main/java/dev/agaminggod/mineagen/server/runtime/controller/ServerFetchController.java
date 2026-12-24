@@ -137,8 +137,14 @@ public final class ServerFetchController implements ServerController {
 
 	private TickResult begin(ServerPlayer player) {
 		Errand known = ERRANDS.get(player);
-		boolean goesOn = known != null && known.mateId.equals(mateId) && known.place.distanceTo(place) <= SAME_PLACE && !known.things.isEmpty();
-		errand = goesOn ? known : new Errand(mateId, place);
+		boolean theirs = known != null && known.mateId.equals(mateId) && !known.things.isEmpty();
+		if (theirs && known.place.distanceTo(place) <= SAME_PLACE) {
+			errand = known;
+		} else {
+			// Another place for the same player: what is already carried for them goes along.
+			errand = new Errand(mateId, place);
+			if (theirs) errand.things.addAll(known.things);
+		}
 		ERRANDS.put(player, errand);
 		lastHealth = player.getHealth();
 		if (errand.swept) {
@@ -198,7 +204,8 @@ public final class ServerFetchController implements ServerController {
 		AABB area = AABB.ofSize(place, 2.0D * ROUND, 2.0D * ROUND, 2.0D * ROUND);
 		if (lastPick != null) area = area.minmax(AABB.ofSize(lastPick, 2.0D * TRAIL, 2.0D * TRAIL, 2.0D * TRAIL));
 		for (ItemEntity item : player.level().getEntitiesOfClass(ItemEntity.class, area, one -> one.isAlive() && !one.getItem().isEmpty())) {
-			if (!near(item.position()) || !ObservationVisibility.canSeeEntity(player, item)) continue;
+			// What the body itself threw away to make room is not theirs.
+			if (item.getOwner() == player || !near(item.position()) || !ObservationVisibility.canSeeEntity(player, item)) continue;
 			seen.put(item.getUUID(), item.position());
 			ObservedDrops.remember(player, item);
 		}
