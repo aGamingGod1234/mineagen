@@ -16,7 +16,7 @@ import net.minecraft.world.entity.Mob;
  */
 public final class WeakHits {
 	/** Per body, the game tick anything else last hurt it. */
-	private static final Map<UUID, Long> OTHER = new ConcurrentHashMap<>();
+	private static final Map<UUID, Long> OTHER = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	private static boolean registered;
 
 	private WeakHits() { }
@@ -26,7 +26,6 @@ public final class WeakHits {
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damageTaken, blocked) -> {
 			if (entity instanceof ServerPlayer body && !weak(source)) OTHER.put(body.getUUID(), body.level().getGameTime());
 		});
-		WorldMemory.atStop(OTHER::clear);
 		registered = true;
 	}
 
