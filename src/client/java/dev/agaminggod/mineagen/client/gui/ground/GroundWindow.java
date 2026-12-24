@@ -24,8 +24,9 @@ import org.joml.Vector3f;
  * runs unless {@link #draw} is called.
  */
 public final class GroundWindow {
-	/** Block edge and feet height as parts of the window's height. */
+	/** Block edge as part of the window's height, and of its width so that the ground reaches both sides; feet as part of its height. */
 	private static final float EDGE = 62F / 408F;
+	private static final float EDGE_ACROSS = 62F / 1824F;
 	private static final float FEET = .70F;
 	private static final int BACKGROUND = 0xFF09080B;
 	private static final int STILL = 0xA626252B;
@@ -47,11 +48,7 @@ public final class GroundWindow {
 	private Vec3 last;
 	private long frameAt;
 
-	/** Rough cost counters. */
-	public static final long[] COST = new long[8];
-
 	public void draw(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1, LivingEntity entity) {
-		long started = System.nanoTime();
 		Minecraft minecraft = Minecraft.getInstance();
 		graphics.fill(x0, y0, x1, y1, BACKGROUND);
 		if (entity == null || minecraft.level == null) return;
@@ -61,7 +58,7 @@ public final class GroundWindow {
 		float partial = minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(false);
 		Vec3 at = entity.getPosition(partial);
 		int scale = minecraft.getWindow().getGuiScale();
-		float edge = (y1 - y0) * scale * EDGE;
+		float edge = edge(x1 - x0, y1 - y0, scale);
 		follow(entity, at.y);
 		look(entity, at, edge);
 		GroundMesh fresh = finished.getAndSet(null);
@@ -73,8 +70,6 @@ public final class GroundWindow {
 		last = at;
 		place(graphics, x0, y0, x1, y1, scale, at);
 		body(graphics, x0, y0, x1, y1, (float) edge / scale, (float) (at.y - cameraY), entity, partial);
-		COST[0]++;
-		COST[1] += System.nanoTime() - started;
 	}
 
 	/** The last picture without its bot, greyed; false when there is none. */
@@ -82,11 +77,15 @@ public final class GroundWindow {
 		Minecraft minecraft = Minecraft.getInstance();
 		int scale = minecraft.getWindow().getGuiScale();
 		// A picture belongs to one world and one window size.
-		if (shown == null || last == null || level != minecraft.level || shown.edge != (y1 - y0) * scale * EDGE) return false;
+		if (shown == null || last == null || level != minecraft.level || shown.edge != edge(x1 - x0, y1 - y0, scale)) return false;
 		graphics.fill(x0, y0, x1, y1, BACKGROUND);
 		place(graphics, x0, y0, x1, y1, scale, last);
 		graphics.fill(x0, y0, x1, y1, STILL);
 		return true;
+	}
+
+	private static float edge(int width, int height, int scale) {
+		return Math.max(height * EDGE, width * EDGE_ACROSS) * scale;
 	}
 
 	private void forget() {
@@ -115,10 +114,7 @@ public final class GroundWindow {
 		if (now >= lookedAt && now - lookedAt < (moved ? MOVE_EVERY : LOOK_EVERY)) return;
 		lookedAt = now;
 		if (moved) centre = feet;
-		long started = System.nanoTime();
 		GroundCells cells = new GroundCells(level, centre);
-		COST[2]++;
-		COST[3] += System.nanoTime() - started;
 		GroundMesh before = shown;
 		GroundBuilder using = builder;
 		int day = level.getSkyDarken();
@@ -128,16 +124,10 @@ public final class GroundWindow {
 		working = true;
 		Util.backgroundExecutor().execute(() -> {
 			try {
-				long begun = System.nanoTime();
 				boolean same = before != null && before.edge == edge && before.day == day;
 				boolean changed = cells.unpack(same ? before.cells : null);
-				COST[4] += System.nanoTime() - begun;
 				if (!changed) return;
-				begun = System.nanoTime();
 				GroundMesh made = using.build(cells, edge, day, eye, yaw, before == null ? null : before.camera, mayTurn);
-				COST[5]++;
-				COST[6] += System.nanoTime() - begun;
-				COST[7] = made.quads();
 				if (using == builder) finished.set(made);
 			} finally {
 				working = false;
