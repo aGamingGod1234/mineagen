@@ -24,6 +24,11 @@ public final class BackOnTrailVerification {
 		check(flooded.next(at(0), -3.0D, "WATER_AHEAD") == BackOnTrail.Way.BUILD, "stairs that met water leave the other way");
 		check(flooded.next(at(1), 0.0D, "TUNNEL_FLOODED") == null, "an ordinary leg that met water is no reason to dig");
 		n += 3;
+		BackOnTrail opened = new BackOnTrail();
+		check(opened.next(at(0), 3.0D, "NO_ROUTE") == BackOnTrail.Way.STAIRS, "stairs up first");
+		check(!BackOnTrail.GOT_THERE.contains("OPEN_SKY_REACHED") && opened.next(at(0), 3.0D, "OPEN_SKY_REACHED") == BackOnTrail.Way.BUILD,
+				"stairs that came out under open sky are not home: the rest is built");
+		n += 2;
 		for (String stop : new String[] { "HOSTILE_NEAR", "TRAVEL_DAMAGED", "DAMAGE_TAKEN", "LOW_HEALTH", "LOW_FOOD", "LAVA_AHEAD", "IN_LAVA", "TRAVEL_TIMEOUT", "TARGET_SEEN" }) {
 			BackOnTrail stopped = new BackOnTrail();
 			check(stopped.next(at(0), -4.0D, stop) == null && !stopped.goesRound(stop), stop + " still goes back to the model");

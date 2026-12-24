@@ -28,8 +28,11 @@ final class BackOnTrail {
 			"MISSED_LANDING", "NO_PROGRESS", "BUILD_FAILED");
 	/** What ends a staircase or a trip here without ending the retrace: another remembered way may still lead home. */
 	static final Set<String> WAY_GAVE_OUT = Set.of("OUT_OF_BLOCKS", "TUNNEL_FLOODED", "WATER_AHEAD", "CAVE_OPENING", "UNSEEN_BELOW", "NO_TOOL",
-			"ORE_TOOL_REQUIRED", "TOOL_WORN", "UNBREAKABLE", "DIG_STUCK", "FALLING_BLOCKS", "NO_FLOOR", "INVENTORY_FULL");
+			"ORE_TOOL_REQUIRED", "TOOL_WORN", "UNBREAKABLE", "DIG_STUCK", "FALLING_BLOCKS", "NO_FLOOR", "INVENTORY_FULL",
+			ServerDigController.OPEN_SKY_REACHED);
 	static final Set<String> GOT_THERE = Set.of("ARRIVED", "DIG_GOAL_REACHED", "DIG_LIMIT_REACHED");
+	/** The one other good end that is the order's own; any other, such as a staircase out under open sky, is not home yet. */
+	static final String SEEN = "TARGET_SEEN";
 
 	private final Map<WalkedRoute.Point, Integer> taken = new HashMap<>();
 	private int ways;
