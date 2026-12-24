@@ -1,7 +1,7 @@
 // obtain {item, count}: each round reads a fresh observation, re-plans from what is held (obtain-plan.mjs) and makes one move.
 import { appendFileSync } from 'node:fs';
 import { howtoIndex } from './howto.mjs';
-import { DAMAGE_STOPS, FIGHT_STOPS, DISCARD, LIFE_SAFETY_STOPS, MAX_FIND_TIMEOUT_MS, UNREACHED, UNREACHED_SPOT, caveLog, findProfile, hostileIsDanger, localLivestock, sameVein } from './find-search.mjs';
+import { DAMAGE_STOPS, FIGHT_STOPS, DISCARD, LIFE_SAFETY_STOPS, MAX_FIND_TIMEOUT_MS, SPARE_STEPS, UNREACHED, UNREACHED_SPOT, caveLog, digBlocks, findProfile, hostileIsDanger, localLivestock, pickaxeUses, sameVein } from './find-search.mjs';
 import { threatRows, blazeBlocksErrand } from './search-danger.mjs';
 import { nightMoveStop } from './night-cover.mjs';
 import { REGEN_RESUME_HEALTH, bodyDanger, eatCalls, lowHealthFork } from './fork-rule.mjs';
@@ -70,6 +70,12 @@ const CANOPY_REACH = 8;
 const CANOPY_FALL = 5;
 // A drop the body could not walk to that is this close underground is dug to (pick-up stops meaning no standing spot).
 const DROP_DIG = 4;
+// The most blocks a dig to a known ore gets for its distance: about three quarters of a stone pickaxe, as the climb to the iron level.
+const ORE_DIG_MOST = 96;
+// Pickaxe uses left for the vein itself, as many as one mine call takes.
+const ORE_DIG_KEEP = 24;
+// Time a dig gets per block: a stone pickaxe in deepslate cuts about 30 a minute.
+const DIG_BLOCK_MS = 2_000;
 // Mining stops that say the ore is out of reach; a worn or missing tool, or danger, says nothing about reach.
 const OUT_OF_REACH = new Set(['NOTHING_MINED', 'INVALID_VEIN_TARGET', 'NO_STANCE', 'PATH_BLOCKED', 'NO_STANDABLE_PATH', 'NO_ROUTE', 'NO_PROGRESS', 'NO_SEEN_ROUTE']);
 const TOOL_STOPS = new Set(['TOOL_WORN', 'NO_TOOL']);
@@ -137,6 +143,19 @@ function bodyAt(o) {
 	return p && [p.x, p.y, p.z].every(Number.isFinite) ? { x: p.x, y: p.y, z: p.z } : null;
 }
 const eyeDistance = (body, b) => Math.hypot(b.x + 0.5 - body.x, b.y + 0.5 - (body.y + 1.62), b.z + 0.5 - body.z);
+/**
+ * maxBlocks and timeoutMs of a dig to an ore `steps` away: `usual` blocks, or as many as the distance takes when that is within
+ * ORE_DIG_MOST and the pickaxes in `picks` (inventory rows that can mine the ore) keep ORE_DIG_KEEP uses. An ore further off
+ * gets no more than the usual dig, so it cannot wear them out.
+ */
+export function oreDigLimit(pattern, steps, picks, usual) {
+	const blocks = Number.isFinite(steps) ? digBlocks(pattern, Math.ceil(steps) + SPARE_STEPS) : 0;
+	const uses = picks.length === 0 ? 0 : pickaxeUses({ inventory: { items: picks } });
+	const maxBlocks = blocks > usual.maxBlocks && blocks <= ORE_DIG_MOST && blocks + ORE_DIG_KEEP <= uses ? blocks : usual.maxBlocks;
+	return { maxBlocks, timeoutMs: Math.max(usual.timeoutMs, maxBlocks * DIG_BLOCK_MS) };
+}
+/** Tunnel steps from the body's cell to a block's column: a dig_to tunnel goes along one axis, then the other. */
+const tunnelSteps = (body, b) => body === null ? NaN : Math.abs(b.x - Math.floor(body.x)) + Math.abs(b.z - Math.floor(body.z));
 const flatDistance = (body, b) => Math.hypot(b.x + 0.5 - body.x, b.z + 0.5 - body.z);
 
 // The water a step or two off an edge the body stands on, 3-8 blocks below its feet (the mod's edges fact), or null.
@@ -1362,6 +1381,11 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		const withdrawn = (sample) => where.remembered && !sample.seenResources?.some((row) => row.id === where.blockId
 			&& row.x === where.x && row.y === where.y && row.z === where.z);
 		const lost = 'remembered ore no longer a source';
+		// The pickaxes held that can mine this ore.
+		const oreTools = (sample) => {
+			const able = index.toolSets?.[index.harvest?.[bare(where.blockId)]]?.all;
+			return (sample?.inventory?.items ?? []).filter((row) => /_pickaxe$/.test(row?.itemId ?? '') && (!able?.length || able.includes(bare(row.itemId))));
+		};
 		let o = await body.observe();
 		if (withdrawn(o)) return lost;
 		const at = bodyAt(o);
@@ -1391,12 +1415,14 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				// Ore in the rock the walk could not reach: tunnel straight to it, as a player digs toward an ore in the wall.
 				step(`tunnel to the ${bare(where.blockId)} at ${where.x},${where.y},${where.z}`);
 				if (Math.abs(here.y - where.y) > 2) {
-					const stair = await act('dig_to', { pattern: where.y < here.y ? 'stairs_down' : 'stairs_up', y: where.y, maxBlocks: 48, throughCaves: 'small', timeoutMs: 120_000 });
+					const pattern = where.y < here.y ? 'stairs_down' : 'stairs_up';
+					const stair = await act('dig_to', { pattern, y: where.y, throughCaves: 'small', ...oreDigLimit(pattern, Math.abs(here.y - where.y), oreTools(o), { maxBlocks: 48, timeoutMs: 120_000 }) });
 					stops.push(stair?.reasonCode);
-					if (rememberFlood(stair, where, await body.observe())) return 'ore approach flooded';
+					o = await body.observe();
+					if (rememberFlood(stair, where, o)) return 'ore approach flooded';
 					if (body.interrupted() || body.stopped()) return 'approach stopped';
 				}
-				const dug = await act('dig_to', { pattern: 'tunnel', x: where.x, z: where.z, maxBlocks: 32, throughCaves: 'small', timeoutMs: 120_000 });
+				const dug = await act('dig_to', { pattern: 'tunnel', x: where.x, z: where.z, throughCaves: 'small', ...oreDigLimit('tunnel', tunnelSteps(bodyAt(o), where), oreTools(o), { maxBlocks: 32, timeoutMs: 120_000 }) });
 				tunnelReached = dug?.state === 'SUCCEEDED' && dug.reasonCode === 'DIG_GOAL_REACHED';
 				if (dug?.state !== 'SUCCEEDED') { stops.push(dug?.reasonCode); body.note(`tunnel stopped: ${dug?.reasonCode ?? dug?.state} ${String(dug?.message ?? '').slice(0, 140)}`); }
 				o = await body.observe();
@@ -1441,7 +1467,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					if (state === 'gone') return collectOreDrops(retry);
 					if (state !== 'replacement') {
 						step(`dig to the hidden ${bare(where.blockId)} at ${where.x},${where.y},${where.z}`);
-						await act('dig_to', { pattern: 'tunnel', x: where.x, z: where.z, maxBlocks: 6, stopWhenSeen: id(where.blockId), throughCaves: 'small', timeoutMs: 30_000 });
+						await act('dig_to', { pattern: 'tunnel', x: where.x, z: where.z, stopWhenSeen: id(where.blockId), throughCaves: 'small', ...oreDigLimit('tunnel', tunnelSteps(bodyAt(retry), where), oreTools(retry), { maxBlocks: 6, timeoutMs: 30_000 }) });
 						if (body.interrupted() || body.stopped()) return 'stopped';
 						const after = await body.observe();
 						if (countHere(after) >= total) return null;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { keepPickaxeMakings, planObtain, resolveObtainItem } from '../src/obtain-plan.mjs';
-import { locate, searchBlock, placementCell, placementCells } from '../src/obtain-runner.mjs';
+import { locate, oreDigLimit, searchBlock, placementCell, placementCells } from '../src/obtain-runner.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { howtoIndex } from '../src/howto.mjs';
 import { checkedSearchBody, runObtain, searchFor } from './helpers/checked-body.mjs';
@@ -1114,6 +1114,49 @@ test('farm seed 6 (721d9afd): a tunnel to the ore stopped by a worn pickaxe or a
 		assert.equal(result.state, 'SUCCEEDED', result.message);
 		assert.deepEqual(body.calls.filter(([type, args]) => type === 'mine' && args.vein).map(([, args]) => `${args.x},${args.y},${args.z}`), ['4,20,4'], `${stop}: the same vein, next round`);
 	}
+});
+
+test('a dig to an ore gets the blocks its distance takes, within an upper limit and the pickaxes held', () => {
+	const pick = (left, kind = 'iron', maxDamage = 250) => ({ itemId: `minecraft:${kind}_pickaxe`, count: 1, damage: maxDamage - left, maxDamage });
+	const tunnel = { maxBlocks: 32, timeoutMs: 120_000 }, stairs = { maxBlocks: 48, timeoutMs: 120_000 };
+	assert.deepEqual(oreDigLimit('tunnel', 30, [pick(234)], tunnel), { maxBlocks: 68, timeoutMs: 136_000 }, 'two blocks a step, four steps to spare');
+	assert.deepEqual(oreDigLimit('stairs_down', 20, [pick(234)], stairs), { maxBlocks: 72, timeoutMs: 144_000 }, 'three blocks a level');
+	assert.deepEqual(oreDigLimit('tunnel', 5, [pick(234)], tunnel), tunnel, 'a near ore keeps the usual dig');
+	assert.equal(oreDigLimit('tunnel', 44, [pick(234)], tunnel).maxBlocks, 96, 'the furthest ore it digs all the way to');
+	assert.deepEqual(oreDigLimit('tunnel', 45, [pick(1_500, 'diamond', 1_561)], tunnel), tunnel, 'one further off gets the usual dig, not a longer one');
+	assert.equal(oreDigLimit('tunnel', 30, [pick(94)], tunnel).maxBlocks, 68, '92 uses to spend: 68 for the way, 24 for the vein');
+	assert.equal(oreDigLimit('tunnel', 30, [pick(93)], tunnel).maxBlocks, 32, 'one use fewer: the usual dig');
+	assert.equal(oreDigLimit('tunnel', 30, [pick(50), pick(60)], tunnel).maxBlocks, 68, 'a second pickaxe carries on');
+	assert.equal(oreDigLimit('tunnel', 30, [], tunnel).maxBlocks, 32, 'no pickaxe for this ore');
+	assert.deepEqual(oreDigLimit('tunnel', NaN, [pick(234)], tunnel), tunnel, 'body position unknown');
+});
+
+test('the tunnel to an ore the walk could not reach is as long as the way there, counted after the stairs', async () => {
+	const dug = async (ore, picks) => {
+		const body = simulatedBody({ start: { furnace: 1, crafting_table: 1, stick: 2, oak_planks: 8 } });
+		const { act, observe, search } = body;
+		body.observe = async () => { const o = await observe(); o.inventory.items.push(...picks); return o; };
+		body.search = async (target, options) => {
+			const found = await search(target, options);
+			if (/iron_ore/.test(target.block ?? '')) Object.assign(found.find.seen, ore);
+			return found;
+		};
+		body.act = async (type, args) => {
+			if (type === 'travel_to') { body.calls.push([type, args]); return { state: 'FAILED', reasonCode: 'NO_ROUTE' }; }
+			return act(type, args);
+		};
+		await runObtain({ item: 'raw_iron', count: 3 }, body, { now: ticking() });
+		return body.calls.filter(([type]) => type === 'dig_to').slice(0, 2).map(([, { pattern, x, y, z, maxBlocks, timeoutMs }]) => ({ pattern, ...(pattern === 'tunnel' ? { x, z } : { y }), maxBlocks, timeoutMs }));
+	};
+	const pick = (kind, slot, left, maxDamage) => ({ itemId: `minecraft:${kind}_pickaxe`, count: 1, slot, damage: maxDamage - left, maxDamage });
+	const sound = [pick('stone', 20, 131, 131)];
+	assert.deepEqual(await dug({ x: 20, y: 46, z: 10 }, sound), [
+		{ pattern: 'stairs_down', y: 46, maxBlocks: 66, timeoutMs: 132_000 },
+		{ pattern: 'tunnel', x: 20, z: 10, maxBlocks: 68, timeoutMs: 136_000 },
+	]);
+	// Wooden pickaxes cannot mine iron: their uses do not count toward the way.
+	assert.deepEqual((await dug({ x: 20, y: 46, z: 10 }, [pick('stone', 20, 40, 131), pick('wooden', 21, 59, 59), pick('wooden', 22, 59, 59)])).map((row) => row.maxBlocks), [48, 32]);
+	assert.deepEqual((await dug({ x: 90, y: 63, z: 10 }, sound)).map((row) => row.maxBlocks).slice(0, 1), [32], 'too far to dig all the way');
 });
 
 test('review of e247fdec: a near-broken pickaxe earlier in the inventory never replaces a sound one of its tier in hand', async () => {
