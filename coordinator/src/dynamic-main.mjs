@@ -48,7 +48,7 @@ import { classifyNativeGoalError } from './native-goal-error-policy.mjs';
 import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpecContext, localGoalSpecFeedback } from './goal-spec-translator.mjs';
 import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
-import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor } from './provider-cli-health.mjs';
+import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor, programName } from './provider-cli-health.mjs';
 import { PROVIDER_IDS, TOOL_BOUNDARY_STEER_PROVIDERS } from './provider-identity.mjs';
 import { ProviderDiscovery, createAccountReaders } from './provider-discovery.mjs';
 import { registerDiscoveredPrice } from './call-cost.mjs';
@@ -1734,7 +1734,7 @@ export class DynamicCoordinator extends EventEmitter {
 			void Promise.resolve().then(() => this.#providerCliHealth.check(provider)).then((health) => {
 				const display = PROVIDER_CLI[provider]?.display ?? provider;
 				const line = health.status === 'ok'
-					? `${display}${health.version ? ` ${health.version}` : ''} ready${health.executable ? ` (${health.executable})` : ''}`
+					? `${display}${health.version ? ` ${health.version}` : ''} ready${health.executable ? ` (${programName(health.executable)})` : ''}`
 					: `${health.status}: ${health.message ?? health.details ?? 'no details'}`;
 				try { console.error(`[provider-cli] ${provider}: ${line}`); } catch { /* console output is best effort */ }
 			}).catch(() => {});
