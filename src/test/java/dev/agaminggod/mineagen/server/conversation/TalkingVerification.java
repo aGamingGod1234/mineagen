@@ -184,6 +184,7 @@ public final class TalkingVerification {
 			someone.player = player;
 			player.setId(70_000 + number * 100 + server.bodies++);
 			put(player, Entity.class, "uuid", someone.id);
+			put(player, ServerPlayer.class, "server", server);
 			put(player, Player.class, "gameProfile", new GameProfile(someone.id, account));
 			put(player, ServerPlayer.class, "chatVisibility", ChatVisiblity.FULL);
 			Screen screen = allocate(Screen.class);
