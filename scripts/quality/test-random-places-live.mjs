@@ -238,10 +238,12 @@ async function lookRound([x, y, z]) {
 /** Health and hunger as recorded, set last so nothing regrows before the order. */
 async function bodyState(from) {
 	await command(`effect give ${AGENT} minecraft:instant_health 1 5 true`);
-	const food = number(await command(`data get entity ${AGENT} foodLevel`));
-	if (from.food > food) await command(`effect give ${AGENT} minecraft:saturation 1 ${Math.max(0, Math.ceil((from.food - food) / 20) - 1)} true`);
-	// Hunger's level is capped, so a well fed body needs more than one go.
-	else for (let now = food, tries = 0; from.food < now && tries < 4; now = number(await command(`data get entity ${AGENT} foodLevel`)), tries++) {
+	// Each go is read back: hunger's level is capped, so a well fed body needs more than one.
+	for (let tries = 0; tries < 5; tries++) {
+		const now = number(await command(`data get entity ${AGENT} foodLevel`));
+		if (!(Math.abs(now - from.food) > 0)) break;
+		// Saturation feeds once, a point a level.
+		if (now < from.food) { await command(`effect give ${AGENT} minecraft:saturation 1 ${from.food - now - 1} true`); await s.idleSleep(200); continue; }
 		const spare = number(await command(`data get entity ${AGENT} foodSaturationLevel`));
 		// Hunger costs 0.005 exhaustion a tick per level and 4 exhaustion a point, saturation first; three seconds of it.
 		await command(`effect give ${AGENT} minecraft:hunger 3 ${Math.min(255, Math.max(0, Math.round(4 * (spare + now - from.food) / 0.3) - 1))} true`);

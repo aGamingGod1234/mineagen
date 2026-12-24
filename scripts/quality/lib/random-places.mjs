@@ -355,7 +355,7 @@ export const turnedBack = ({ code, done, order, start, end }) => {
  * A played place with each order's time taken from the world's clock. The body's own receipt leaves out the time a reflex held
  * the order up, and a side whose reflexes dawdle would look as quick as main.
  */
-export const withWholeTimes = row => row.orders ? { ...row, orders: row.orders.map(order => Number.isFinite(order.rates?.gameTicks) ? { ...order, gameSeconds: order.rates.gameTicks / 20 } : order) } : row;
+export const withWholeTimes = row => row.orders ? { ...row, orders: row.orders.map(order => ({ ...order, gameSeconds: Number.isFinite(order.rates?.gameTicks) ? order.rates.gameTicks / 20 : null })) } : row;
 /** A played place with its tunnels that turned back counted as unfinished. The same for every side. */
 export function withoutTurnedBack(row) {
 	if (!row.orders?.some(turnedBack)) return row;

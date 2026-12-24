@@ -237,8 +237,8 @@ test('a side is not kept when over a third of the shared orders were not the sam
 });
 
 test('an order takes the time the world counted, with what a reflex held up', () => {
-	const row = { name: 'p', orders: [{ gameSeconds: 5, rates: { gameTicks: 200 } }, { gameSeconds: 5, rates: null }] };
-	assert.deepEqual(withWholeTimes(row).orders.map(order => order.gameSeconds), [10, 5]);
+	const row = { name: 'p', orders: [{ gameSeconds: 5, rates: { gameTicks: 200 } }, { gameSeconds: 5, rates: null }, { gameSeconds: 5, rates: { gameTicks: null } }] };
+	assert.deepEqual(withWholeTimes(row).orders.map(order => order.gameSeconds), [10, null, null], 'no clock: unknown, not the shorter time of the receipt');
 	assert.deepEqual(withWholeTimes({ name: 'p', error: 'x' }), { name: 'p', error: 'x' });
 });
 

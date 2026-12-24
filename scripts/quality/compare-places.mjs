@@ -49,14 +49,15 @@ for (const [name, side] of Object.entries(builds)) {
 	if (wrong) fail(`${name}: ${wrong}`);
 }
 if (builds.main.orders?.length || Object.keys(builds.main.switches ?? {}).length) fail('main plays as it is: no order rule and no switches');
-const builtOn = {};
-for (const name of names) if (round.sides[name].builtOn) builtOn[name] = new Set((await json(round.sides[name].builtOn)).worlds.flatMap(world => world.places.map(place => place.id)));
-const out = scoring ?? path.resolve(flag('--out')), dry = argv.includes('--dry-run'), look = round.look === true;
+const out = scoring ?? path.resolve(flag('--out')), builtOnCopy = name => path.join(out, 'inputs', `${name}-built-on.json`), builtOn = {};
+// Scoring again reads the round's own copies: the files it was started with may be gone.
+for (const name of names) if (round.sides[name].builtOn) builtOn[name] = new Set((await json(scoring && existsSync(builtOnCopy(name)) ? builtOnCopy(name) : round.sides[name].builtOn)).worlds.flatMap(world => world.places.map(place => place.id)));
+const dry = argv.includes('--dry-run'), look = round.look === true;
 if (!scoring && existsSync(out) && (await readdir(out)).length) fail(`${out} is not empty`);
 // A number draws new places; a file holds places drawn, or surveyed, before.
-const given = typeof round.places === 'string' ? await json(round.places) : null, surveyed = Boolean(given?.worlds.every(world => world.places.every(place => place.start)));
+const given = !scoring && typeof round.places === 'string' ? await json(round.places) : null, surveyed = Boolean(given?.worlds.every(world => world.places.every(place => place.start)));
 const pool = path.resolve(flag('--pool') ?? path.join(process.env.ARENA_PRIVATE_INPUTS ?? '', 'random-places', 'pool.jsonl'));
-if (!given && !(round.places > 0)) fail('places is a number, or a file of drawn or surveyed places');
+if (!scoring && !given && !(round.places > 0)) fail('places is a number, or a file of drawn or surveyed places');
 if (!scoring && !given && !existsSync(pool)) fail(`no recorded orders at ${pool}: set ARENA_PRIVATE_INPUTS or give --pool`);
 
 const TOOL = ['scripts/quality/test-random-places-live.mjs', 'scripts/quality/lib/random-places.mjs', 'scripts/quality/lib/breakdowns.mjs'];
@@ -121,6 +122,7 @@ if (!scoring) for (const [name, { ref, jar: own, switches = {}, orders = [] }] o
 	await packCode(commit, code, { name, switches, orders });
 	sides[name] = { commit, jar, code, switches, orders, sha256: createHash('sha256').update(await readFile(jar)).digest('hex') };
 }
+if (!scoring) for (const name of Object.keys(builtOn)) await cp(round.sides[name].builtOn, builtOnCopy(name));
 if (!scoring) await writeFile(path.join(out, 'round.json'), JSON.stringify({ ...round, look, tool: git('rev-parse', 'HEAD'), toolChanged: Boolean(git('status', '--porcelain', '--', ...await scriptsOf(TOOL))), builds: sides }, null, 2));
 
 const draw = path.join(out, 'draw.json'), frozen = path.join(out, 'places.json');
