@@ -278,6 +278,9 @@ test('a hungry bot with nothing to eat gets food at the portal instead of a wait
 	}
 	assert.match(route(hungry(full), { environment: READY }), /take cover, recover/, 'food in hand is eaten first');
 	assert.match(route(hungry(bare, { threats: [{ targeting: true }] }), { environment: READY }), /take cover/, 'danger still comes first');
+	const chicken = [...bare, { itemId: 'minecraft:chicken', count: 6 }];
+	for (const foodLevel of [14, 17]) assert.match(route(hungry(chicken, { foodLevel }), { environment: READY }), /obtain cooked_chicken count \d+ before crossing/, 'raw chicken is not eaten at this hunger');
+	assert.match(route(hungry(chicken, { foodLevel: 13 }), { environment: READY }), /take cover, recover/, 'below 14 it is');
 });
 
 test('a piece whose obtain failed this life no longer holds the bot at the portal', async () => {

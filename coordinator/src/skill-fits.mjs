@@ -212,7 +212,9 @@ export function netherFoodNeed(o, tried = 0) {
 // given up this life goes back to the ordinary route, which no longer asks for it.
 export function crossingPlan(o, environment = process.env, { foodReleased = false, givenUp } = {}) {
 	if (!crossingEnabled(environment) || !completeInventory(o)) return null;
-	return portalReadiness(o, { foodNeed: foodReleased ? null : netherFoodNeed(o), foodHeld: o.inventory.items.some(i => i.count > 0 && EDIBLE.test(i.itemId)), givenUp });
+	// The eat reflex leaves raw chicken alone from hunger 14 up (ReflexActions.topUpLacks): waiting would never end.
+	const eaten = i => i.count > 0 && EDIBLE.test(i.itemId) && !(i.itemId === 'minecraft:chicken' && o.player?.foodLevel >= 14);
+	return portalReadiness(o, { foodNeed: foodReleased ? null : netherFoodNeed(o), foodHeld: o.inventory.items.some(eaten), givenUp });
 }
 
 // Adult meat animals in view within 32 blocks, per meat: each drops at least one.
