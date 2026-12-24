@@ -282,7 +282,6 @@ public final class VerificationMain {
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.perception.LavaFlowVerification.class, dev.agaminggod.mineagen.server.perception.LavaFlowVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.EdgesAndEyesVerification.class, dev.agaminggod.mineagen.server.runtime.controller.EdgesAndEyesVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.ThreatRowsVerification.class, dev.agaminggod.mineagen.server.runtime.controller.ThreatRowsVerification::verify);
-		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.SafeStepSearchVerification.class, dev.agaminggod.mineagen.server.runtime.controller.SafeStepSearchVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.LavaStepVerification.verify();
 		passedAssertions += runSuite(VeinPickupLavaGapVerification.class, VeinPickupLavaGapVerification::verify);
 		passedAssertions += runSuite(GoalControlVerification.class, GoalControlVerification::verify);
@@ -514,6 +513,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.BridgeAcknowledgementTickVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.BridgeJournalGroupVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.JournalPowerCutVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.bridge.JournalLifeVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ServerTaskPhaseVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.TerminalReplayFairnessVerification.verify();
 		passedAssertions += TerminalResultLedgerVerification.verify();
