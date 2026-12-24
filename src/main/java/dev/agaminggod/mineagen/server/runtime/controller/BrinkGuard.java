@@ -29,6 +29,9 @@ public final class BrinkGuard {
 	static final double[] BRACE_STEPS = {0.35D, 0.7D, 1.05D, BRACE_REACH};
 	private static final double[] LEVEL_BRACE_STEPS = {0.35D, 0.7D, 1.05D, BRACE_REACH, 2.0D, 2.7D};
 
+	/** Trial only: which mends are on (1 landing ends the own jump, 2 the whole way is checked, 4 the jump's one landing tick). */
+	static int mends;
+
 	private static final Map<ServerPlayer, Memory> MEMORY = WorldMemory.perBody();
 
 	private BrinkGuard() { }
@@ -351,7 +354,8 @@ public final class BrinkGuard {
 			jump = false;
 			if (refusedFall != null) saved(player, memory, "jump refused", refusedFall);
 		}
-		memory.ownJump = brace || refuseJump ? 0 : jump ? OWN_JUMP_TICKS : Math.max(0, memory.ownJump - 1);
+		memory.ownJump = brace || refuseJump ? 0 : jump ? OWN_JUMP_TICKS
+				: (mends & 1) != 0 && player.onGround() && !memory.wasOnGround ? 0 : Math.max(0, memory.ownJump - 1);
 		// A shove: the body leaves the ground going up without its own jump (vanilla knockback lifts a grounded body 0.4).
 		// Seen on the take-off tick (the hit set the motion after the last move) or the first airborne one.
 		boolean onGround = player.onGround();
@@ -446,6 +450,11 @@ public final class BrinkGuard {
 		if (!hold && moving && memory.ownJump == 0 && player.onGround()) {
 			double[] heading = worldHeading(player.getYRot(), keysForward, keysStrafe);
 			double dx = (motion.x + heading[0] * INPUT_ACCELERATION) * 2.0D, dz = (motion.z + heading[1] * INPUT_ACCELERATION) * 2.0D;
+			if ((mends & 2) != 0) for (int part = 1; part < 6; part++) if (unsupported(player, dx * part / 6.0D, dz * part / 6.0D)) {
+				dx *= part / 6.0D;
+				dz *= part / 6.0D;
+				break;
+			}
 			if (unsupported(player, dx, dz)) {
 				if (world == null) world = ObservedTerrain.of(player);
 				AABB over = player.getBoundingBox().move(dx, 0.0D, dz);
@@ -582,7 +591,7 @@ public final class BrinkGuard {
 		AABB box = player.getBoundingBox();
 		WalkabilityView world = null;
 		Fall last = null;
-		for (int ticks = JUMP_FIRST_LANDING_TICK; ticks <= JUMP_AIR_TICKS + 2; ticks++) {
+		for (int ticks = (mends & 4) != 0 ? 11 : JUMP_FIRST_LANDING_TICK; ticks <= ((mends & 4) != 0 ? 11 : JUMP_AIR_TICKS + 2); ticks++) {
 			double[] shift = jumpDisplacement(motion.x, motion.z, heading, sprint, ticks);
 			double length = Math.hypot(shift[0], shift[1]);
 			if (length < 1.0E-6D) return null;
