@@ -20,9 +20,9 @@ public final class ConsoleThemeVerification {
 				"secondary text remains readable");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.ACCENT, ConsoleTheme.TRACK) >= 4.5D,
 				"accent text stays readable on inset fields");
-		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.ACCENT_INK, ConsoleTheme.ACCENT) >= 4.5D,
-				"primary button text clears normal-text contrast on the accent fill");
-		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.ACCENT_INK, ConsoleTheme.ACCENT_HOVER) >= 4.5D,
+		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.PRIMARY_INK, ConsoleTheme.PRIMARY) >= 4.5D,
+				"primary button text clears normal-text contrast on the green fill");
+		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.PRIMARY_INK, ConsoleTheme.PRIMARY_HOVER) >= 4.5D,
 				"primary button text stays readable while hovered");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.MUTED, ConsoleTheme.SURFACE) >= 4.5D,
 				"labels and status lines stay readable on cards");
@@ -35,7 +35,7 @@ public final class ConsoleThemeVerification {
 		assertTrue(ConsoleTheme.providerColor("claude") == ConsoleTheme.CLAUDE,
 				"Claude uses the shared provider color");
 		assertTrue(ConsoleTheme.ROSTER_FOCUS != ConsoleTheme.ACCENT,
-				"roster focus remains visually distinct from amber selection");
+				"roster focus remains visually distinct from selection");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.TEXT, ConsoleTheme.ROSTER_UNAVAILABLE_SURFACE) >= 4.5D,
 				"unavailable roster surface preserves normal-text contrast");
 		assertTrue(ConsoleTheme.CLAUDE != ConsoleTheme.CODEX,

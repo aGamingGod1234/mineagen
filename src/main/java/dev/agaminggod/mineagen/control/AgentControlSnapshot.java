@@ -22,6 +22,8 @@ public record AgentControlSnapshot(
 ) {
 	public static final int SCHEMA_VERSION = 8;
 	public static final int MAX_AGENTS = AgentConstants.DEFAULT_AGENT_LIMIT;
+	/** The server's status while it prepares, starts and connects to the coordinator, and nothing has failed. */
+	public static final String STATUS_CONNECTING = "Waiting for the agent coordinator...";
 
 	public AgentControlSnapshot(boolean canControl, long generatedAtEpochMs, List<AgentControlAgent> agents) {
 		this(SCHEMA_VERSION, canControl, true, "Automation ready", generatedAtEpochMs, agents,
@@ -45,6 +47,11 @@ public record AgentControlSnapshot(
 				providers, null);
 	}
 
+	/** Not ready yet, but nothing has gone wrong: the screen shows this as starting, not as an error. */
+	public boolean automationStarting() {
+		return !automationAvailable && STATUS_CONNECTING.equals(automationStatus);
+	}
+
 	public AgentControlSnapshot withAwaitingConfirmation(Predicate<AgentId> awaiting) {
 		Objects.requireNonNull(awaiting, "awaiting must not be null");
 		List<AgentControlAgent> marked = agents.stream()
@@ -52,6 +59,11 @@ public record AgentControlSnapshot(
 				.toList();
 		return new AgentControlSnapshot(schemaVersion, canControl, automationAvailable, automationStatus,
 				generatedAtEpochMs, marked, catalog, providers, result);
+	}
+
+	public AgentControlSnapshot withProviders(List<AgentControlProvider> nextProviders) {
+		return new AgentControlSnapshot(schemaVersion, canControl, automationAvailable, automationStatus,
+				generatedAtEpochMs, agents, catalog, nextProviders, result);
 	}
 
 	public AgentControlSnapshot withResult(AgentControlResult nextResult) {

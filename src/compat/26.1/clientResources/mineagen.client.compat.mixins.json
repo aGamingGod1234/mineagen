@@ -12,6 +12,8 @@
     "GuiPovMixin",
     "ItemInHandRendererPovMixin",
     "LevelRendererPovMixin",
-    "ScreenEffectRendererPovMixin"
+    "LevelRendererProgressAccessor",
+    "ScreenEffectRendererPovMixin",
+    "WindowLightMixin"
   ]
 }

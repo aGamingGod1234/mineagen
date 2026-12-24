@@ -43,13 +43,6 @@ public final class ServerRetraceController implements ServerController {
  /** How far around an unreachable waypoint remembered footsteps count as the same blocked stretch. */
  static final double BLOCKED_RADIUS=1.5D;
  public ServerRetraceController resumeWith(String arguments) { resumeArguments=arguments; return this; }
- /**
-  * The trip's fight rules, passed to every leg as travel_to takes them; with travel.retraceFightThrough off (default)
-  * every leg stops for any hostile.
-  */
- private boolean fightThrough,fightsBeatable,fightThroughOff,fightsOn;
- public ServerRetraceController fights(boolean enabled,boolean through,boolean beatable,boolean off) { fightsOn=enabled;fightThrough=through;fightsBeatable=beatable;fightThroughOff=off; return this; }
- private ServerTravelController walk(ServerTravelController travel) { return fightsOn ? travel.fightThrough(fightThrough).fightsBeatable(fightsBeatable).fightThroughOff(fightThroughOff) : travel; }
 
  /** With travel.backOnTrail, else null. */
  private final BackOnTrail own=BackOnTrail.enabled()?new BackOnTrail():null;
@@ -128,7 +121,7 @@ public final class ServerRetraceController implements ServerController {
     } else if(navigate && horizontal>0.4 && Math.abs(p.getY()-target.y())<=2 && !ServerLookController.turnToward(p,new net.minecraft.world.phys.Vec3(target.x()+0.5,target.y()+1.0,target.z()+0.5))) return TickResult.running(progress());
     boolean down=target.y()<p.getY()-0.6 && horizontal<0.8;
     if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_LEG {}..{}/{} from {} to {} by {}",index,legEnd,path.points().size(),RouteMemory.point(p),target,navigate?"navigation":down && build?"shaft down":"travel");
-    leg=navigate ? new ServerNavigationController(new net.minecraft.world.phys.Vec3(target.x()+0.5,target.y(),target.z()+0.5),verticalNext?0.2:0.3,false,nowEpochMs,timeoutMs-(nowEpochMs-startedAt)) : down && build ? shaft.apply(target.y()) : walk(new ServerTravelController(target.x()+0.5,target.y(),target.z()+0.5,1,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs).routeLeg());
+    leg=navigate ? new ServerNavigationController(new net.minecraft.world.phys.Vec3(target.x()+0.5,target.y(),target.z()+0.5),verticalNext?0.2:0.3,false,nowEpochMs,timeoutMs-(nowEpochMs-startedAt)) : down && build ? shaft.apply(target.y()) : new ServerTravelController(target.x()+0.5,target.y(),target.z()+0.5,1,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs).routeLeg();
     if(own!=null) own.begins();
    }
    TickResult result=leg.tick(p,nowEpochMs);
@@ -182,7 +175,7 @@ public final class ServerRetraceController implements ServerController {
   }
   // A death can be between sampled footsteps. Finish the short last leg with normal travel's arrival band.
   if(Math.hypot(p.getX()-x,p.getZ()-z)>tolerance || Math.abs(p.getY()-y)>Math.max(3,tolerance)) {
-   if(leg==null) leg=walk(new ServerTravelController(x,y,z,tolerance,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs));
+   if(leg==null) leg=new ServerTravelController(x,y,z,tolerance,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs);
    TickResult result=leg.tick(p,nowEpochMs);
    if(result.state()==State.RUNNING) return TickResult.running(progress());
    leg.cancel(p);leg=null;
@@ -236,7 +229,7 @@ public final class ServerRetraceController implements ServerController {
    if(why==null) {
     shortcut=at;shortcuts=java.util.List.of();
     if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_SHORTCUT from {} pillar to {}",feet,at);
-    leg=walk(new ServerTravelController(at.x()+0.5,at.y(),at.z()+0.5,1,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs).routeLeg());
+    leg=new ServerTravelController(at.x()+0.5,at.y(),at.z()+0.5,1,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs).routeLeg();
     return null;
    }
    if(why.startsWith("unseen")) unseen=true;
@@ -288,7 +281,7 @@ public final class ServerRetraceController implements ServerController {
   long left=Math.min(BackOnTrail.WAY_MS,Math.max(1L,timeoutMs-(nowEpochMs-startedAt)));
   try {
    leg=way==BackOnTrail.Way.STAIRS?digs.dig(to.y(),to.x(),to.z(),left)
-     :walk(new ServerTravelController(to.x()+0.5,to.y(),to.z()+0.5,1,left,build,stop,health,modify,nowEpochMs).routeLeg().descend(digs));
+     :new ServerTravelController(to.x()+0.5,to.y(),to.z()+0.5,1,left,build,stop,health,modify,nowEpochMs).routeLeg().descend(digs);
   } catch(dev.agaminggod.mineagen.agent.AgentDomainException refused) {
    LOGGER.info("[back on trail] at {}: {} toward {} refused: {}",RouteMemory.point(p),way,to,refused.code());
    return false;

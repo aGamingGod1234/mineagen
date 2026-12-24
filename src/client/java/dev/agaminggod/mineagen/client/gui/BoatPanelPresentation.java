@@ -70,13 +70,6 @@ public final class BoatPanelPresentation {
 		};
 	}
 
-	/** True while a machine is active, or when runs-on is Boat and signed in. */
-	public static boolean pillShowsBoat(BoatAccount.Status status, BoatAccount.Settings settings) {
-		if (status == null) return false;
-		boolean active = "starting".equals(status.phase()) || "running".equals(status.phase()) || "stopping".equals(status.phase());
-		return active || settings != null && settings.runsOnBoat() && status.signedIn();
-	}
-
 	/** Where agents run, the live cost while a machine runs, and a dot when a tool needs sign-in. */
 	public record Pill(String key, String arg, Tone tone, boolean attention) {
 	}
@@ -122,10 +115,10 @@ public final class BoatPanelPresentation {
 			return new ProviderRow(id, name, "screen.mineagen.provider.status.not_installed", Tone.ERROR, true, action, signIn);
 		}
 		if (row.installed() == null) return new ProviderRow(id, name, "screen.mineagen.provider.status.checking", Tone.MUTED, false, action, signIn);
-		if (Boolean.FALSE.equals(row.signedIn()) && row.apiKeySuffix() == null) {
+		if (Boolean.FALSE.equals(row.signedIn()) && !row.apiKeySaved()) {
 			return new ProviderRow(id, name, "screen.mineagen.provider.status.signed_out", Tone.WARNING, true, action, signIn);
 		}
-		return new ProviderRow(id, name, row.apiKeySuffix() != null ? "screen.mineagen.provider.status.api_key"
+		return new ProviderRow(id, name, row.apiKeySaved() ? "screen.mineagen.provider.status.api_key"
 				: "screen.mineagen.provider.status.ready", Tone.SUCCESS, false, action, signIn);
 	}
 

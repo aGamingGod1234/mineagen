@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
-import { mkdtemp, writeFile, readFile, readdir, unlink, rmdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, readFile, readdir, unlink, rmdir } from 'node:fs/promises';
 import { resolve, join, relative, isAbsolute } from 'node:path';
 import { TaskMemoryStore } from '../src/task-memory-store.mjs';
 import { AtomicAgentStore } from '../src/observed-memory-store.mjs';
@@ -31,19 +31,18 @@ async function fixture(t) {
   return directory;
 }
 
-test('f038: repaired durable file retries in the same memory context and preserves its facts', { timeout: 180_000 }, async t => {
+test('f038: a broken world file is set aside once for all its agents, and memory goes on', { timeout: 180_000 }, async t => {
   const directory = await fixture(t);
   await writeFile(join(directory, `task-world-${hash(key)}.json`), '{broken-json');
-  const store = new TaskMemoryStore({ directory });
+  const damages = [], store = new TaskMemoryStore({ directory, onDamaged: damage => damages.push(damage) });
   const memory = new RuntimeMemoryContext({ taskMemory: store });
   const b = { ...scope, agentId: 'agent-b' };
   memory.observe(scope, observation); memory.observe(b, observation);
-  const failures = await Promise.allSettled([memory.taskContext(scope), memory.taskContext(b)]);
-  assert.ok(failures.every(result => result.status === 'rejected' && result.reason instanceof SyntaxError));
-  assert.equal(failures[0].reason, failures[1].reason, 'concurrent loads share one failure');
-  const saved = { version: 1, revision: 3, ...world, agents: {}, assets: [], entries: [{ ...note('durable', 'Existing fact', { shared: true }), agentId: scope.agentId, goalRevision: 1, source: 'model_authored', historical: true }] };
-  await new AtomicAgentStore({ directory, namespace: 'task-world' }).write(key, saved);
-  memory.observe(scope, observation); memory.observe(b, observation);
+  assert.equal((await memory.taskContext(scope)).lessons.length, 0);
+  assert.equal((await memory.taskContext(b)).lessons.length, 0);
+  assert.equal(damages.length, 1, 'concurrent loads share one repair');
+  assert.equal(await readFile(join(directory, `task-world-${hash(key)}.json.damaged`), 'utf8'), '{broken-json', 'nothing is deleted');
+  await store.remember(scope, note('durable', 'Existing fact', { shared: true }));
   assert.equal((await memory.taskContext(scope)).lessons[0].key, 'durable');
   assert.equal((await memory.taskContext(b)).lessons[0].key, 'durable');
   await memory.flush();
@@ -170,17 +169,45 @@ for (const failure of ['owner', 'manifest']) test(`migration preserves the legac
   assert.equal((await readdir(directory)).length, 3, 'stable owner files create no per-snapshot garbage');
 });
 
-test('missing owner records fail visibly, then retry after repair without resetting the world', { timeout: 180_000 }, async t => {
+test('a damaged or missing owner file costs that owner only, is reported, and leaves the world to the others', { timeout: 180_000 }, async t => {
   const directory = await fixture(t);
   const store = new TaskMemoryStore({ directory });
-  await store.remember(scope, note('retained'));
+  const other = { ...scope, agentId: 'agent-b' };
+  await store.remember(scope, note('lost'));
+  await store.remember(other, note('retained'));
   const ownerPath = join(directory, `task-world-${hash(`part:${hash(JSON.stringify([key, scope.agentId]))}`)}.json`);
   const bytes = await readFile(ownerPath);
-  await unlink(ownerPath);
+  for (const damage of ['missing', 'cut']) {
+    if (damage === 'missing') await unlink(ownerPath); else await writeFile(ownerPath, bytes.subarray(0, 40));
+    const damages = [], loaded = new TaskMemoryStore({ directory, onDamaged: value => damages.push(value) });
+    assert.equal((await loaded.summary(scope)).lessons.length, 0);
+    assert.equal((await loaded.summary(other)).lessons[0].key, 'retained');
+    assert.equal(damages.length, 1);
+    await writeFile(ownerPath, bytes);
+  }
+});
+
+test('a damaged list of owners is rebuilt from the owners\' own files', { timeout: 180_000 }, async t => {
+  const directory = await fixture(t);
+  const store = new TaskMemoryStore({ directory }), other = { ...scope, agentId: 'agent-b' };
+  await store.remember(scope, note('mine')); await store.remember(other, note('theirs'));
+  await writeFile(join(directory, `task-world-${hash(key)}.json`), '');
   const loaded = new TaskMemoryStore({ directory });
-  await assert.rejects(loaded.summary(scope), /INVALID_TASK_MEMORY/);
-  await writeFile(ownerPath, bytes);
-  assert.equal((await loaded.summary(scope)).lessons[0].key, 'retained');
+  assert.equal((await loaded.summary(scope)).lessons[0].key, 'mine');
+  await loaded.flush();
+  const again = new TaskMemoryStore({ directory, onDamaged: () => assert.fail('the rebuilt list is saved') });
+  assert.equal((await again.summary(other)).lessons[0].key, 'theirs');
+});
+
+test('a full or locked disk is not damage: the file stays and the next load reads it', { timeout: 180_000 }, async t => {
+  const directory = await fixture(t);
+  await new TaskMemoryStore({ directory }).remember(scope, note('kept'));
+  const path = join(directory, `task-world-${hash(key)}.json`), bytes = await readFile(path);
+  await unlink(path); await mkdir(path);
+  const store = new TaskMemoryStore({ directory });
+  await assert.rejects(store.summary(scope), { code: 'EISDIR' });
+  await rmdir(path); await writeFile(path, bytes);
+  assert.equal((await store.summary(scope)).lessons[0].key, 'kept');
 });
 
 test('native entry admits a new owner at foreign capacity and serializes a refreshed replacement summary', { timeout: 180_000 }, async t => {

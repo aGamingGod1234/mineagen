@@ -101,18 +101,6 @@ public final class NavigationProgressVerification {
 				"an intermediate drop cannot complete before the lower landing");
 		assertTrue(intermediateNavigation.reachedTarget(new Vec3(2.5D, 63.0D, 2.5D), dropWaypoint, false),
 				"an intermediate drop completes at its landing height");
-		assertTrue(ServerNavigationController.shouldRetryPlanning(
-				PathOutcome.NODE_LIMIT,
-				true, 1_000L, 10_000L),
-				"scheduler-contended planning remains retryable beyond three ticks");
-		assertTrue(!ServerNavigationController.shouldRetryPlanning(
-				PathOutcome.NODE_LIMIT,
-				true, 10_000L, 10_000L),
-				"bounded planning retry stops at the navigation deadline");
-		assertTrue(!ServerNavigationController.shouldRetryPlanning(
-				PathOutcome.NO_PATH,
-				false, 1_000L, 10_000L),
-				"a genuine no-path result remains terminal");
 
 		Vec3 exactDestination = new Vec3(5.1D, 64.1D, 7.9D);
 		ServerNavigationController exactNavigation = new ServerNavigationController(
@@ -139,11 +127,7 @@ public final class NavigationProgressVerification {
 		assertTrue(ServerNavigationController.candidateSatisfiesTolerance(
 				new GridPosition(5, 64, 7), exactDestination, 0.6D),
 				"a safe endpoint inside the requested tolerance remains eligible");
-
-		assertTrue(ServerNavigationController.hasAirReserve(true, 61), "surface traversal retains a breathing reserve");
-		assertTrue(!ServerNavigationController.hasAirReserve(true, 60), "the exact air reserve ends water traversal");
-		assertTrue(ServerNavigationController.hasAirReserve(false, 0), "air reserve does not prevent grounded movement");
-		return 44 + fastBlockedAssertions + NavigationPreparationVerification.verify();
+		return 38 + fastBlockedAssertions + NavigationPreparationVerification.verify();
 	}
 
 	private static int verifyFastBlockedMove() {

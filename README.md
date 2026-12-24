@@ -29,10 +29,20 @@ Download the files from the [Releases page](https://github.com/aGamingGod1234/mi
 2. Sign in to a model CLI: run `codex login` or `claude auth login`.
 3. Extract `mineagen-modpack-<version>.zip` into a new folder and follow its `README.md`. The installer is `.\scripts\install-distribution.ps1`. It creates a separate `.minecraft-mineagen` game folder and a launcher profile.
 4. Start Minecraft with that profile and open a world.
-5. Press `G` to open the control center and choose **Create an agent**, or type `/mineagen summon`.
+5. Press `G` to open the control center and choose **New agent**, or type `/mineagen summon`.
 6. Give it a task: `/mineagen start <agent> Build a safe shelter before night`.
 
 To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
+
+### One file for Prism Launcher or the Modrinth app
+
+`mineagen-<version>-windows.mrpack` replaces steps 1 and 3 above. No release has this file yet; [DEVELOPMENT.md](DEVELOPMENT.md#the-windows-release-zip) says how to build it on Windows.
+
+1. Install [Prism Launcher](https://prismlauncher.org/) or the [Modrinth app](https://modrinth.com/app) and sign in to Minecraft there.
+2. Import the file as a new instance. The launcher downloads Minecraft, Java and Fabric; the file holds the mods and Node.js. The launcher warns about mods that are not hosted on Modrinth. If you trust where you got the file, accept the warning.
+3. Set the instance's memory to at least 4 GB (4096 MB), then start it.
+
+To update, close the game and replace the two JARs in the instance's `mods` folder whose names start with `mineagen` with the same two of the newer version. Your worlds and agents stay. Importing a newer file makes a second instance without them.
 
 ## Commands
 
@@ -76,7 +86,7 @@ To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 | Command | What it does |
 |---|---|
-| `/mineagen voice-consent on`, `off` or `status` | Allow the agents to hear your microphone, or stop it. |
+| `/mineagen voice-consent on`, `off` or `status` | Allow the agents to hear your microphone, or stop it. It is off until you turn it on, for operators and the host too, and your choice is kept on that world. The reply names the service that receives your voice; if the server later uses another one, your microphone is off again until you choose. |
 | `/mineagen voice profiles` | List the available voices. |
 | `/mineagen voice profile <agent> <voice> [tone] [speed] [radius]` | Save an agent's voice. |
 | `/mineagen voice say <agent> <text>` | Make an agent say a line in its voice. |
@@ -100,7 +110,12 @@ To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 - Learning from past games is a goal. Agents keep facts, chat and task memory, but it has not been shown to make them better from one game to the next.
 - Agents run on your own Codex or Claude account, so their model calls use that account's usage.
 - Only Windows has a packaged installer. Other systems need a manual setup.
-- Agents use your CLI login by default. You can instead save an API key per provider in the control center. A saved key works only in a world you host yourself, and it never leaves your machine. On Windows it is encrypted to your Windows account; elsewhere it is a file only your account can read.
+- **What leaves your computer.** What an agent notices is sent to the company behind its model, OpenAI (Codex agents) or Anthropic (Claude agents), under your account. That includes the public chat of everyone on the server, messages to the agent, players' names and Minecraft account ids, where the players it can see stand and what they hold and wear, the player list with connection bars and scores, join, death and other server messages, what is in the chests it opens, and the signs and books it reads.
+- **What does not.** Private messages between two players, what other players carry in their bags, their IP addresses, and screenshots are not sent. Mineagen sends nothing to its makers. Do not make an agent an operator: it would then also see the server's command messages.
+- **Voice.** A microphone is heard only if its own player turned it on. That sound goes to the speech service, OpenAI unless you set another one, also for Claude agents. So does the text that agents speak aloud.
+- **Tell your players.** The other players are not asked, so if you run a server, please tell them.
+- Agents use your CLI login by default. You can instead save an API key per provider in the control center. A saved key works only in a world you host yourself. On Windows it is normally encrypted to your Windows account; elsewhere it is a file only your account can read.
+- Your login and keys are used only with that provider, unless you switch **Runs on** to boat. Then your Codex and Claude sign-ins and saved keys are also copied to your boat.dev machine for that session, and everything your agents notice passes through it.
 - Spectate and takeover need the Mineagen client mod.
 
 ## More
@@ -113,4 +128,4 @@ To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Licence
 
-Mineagen is released under the [MIT License](LICENSE). Third-party material keeps its own terms. Roboto is Apache-2.0 ([NOTICE-FONTS.md](NOTICE-FONTS.md)). Minecraft is a trademark of Mojang. Claude, Codex and their logos belong to their owners, and the MIT License grants no rights to those names or marks. Mods fetched by `scripts/fetch-libs.sh`, including Simple Voice Chat, are not part of this repository and carry their own licences.
+Mineagen is released under the [MIT License](LICENSE). Third-party material keeps its own terms. Minecraft is a trademark of Mojang. Claude, Codex and their logos belong to their owners, and the MIT License grants no rights to those names or marks. Mods fetched by `scripts/fetch-libs.sh`, including Simple Voice Chat, are not part of this repository and carry their own licences.

@@ -55,8 +55,13 @@ public final class PlayerObservationEvents {
 		}
 	}
 
+	/** True for the agent activity line this thread is broadcasting right now. */
+	public static boolean isActivityLine(Component message) {
+		return message != null && message == ACTIVITY_LINE.get();
+	}
+
 	public static void capture(ServerPlayer player, Packet<?> packet) {
-		capture(player, packet, packet instanceof ClientboundSystemChatPacket message && message.content() == ACTIVITY_LINE.get());
+		capture(player, packet, packet instanceof ClientboundSystemChatPacket message && isActivityLine(message.content()));
 	}
 
 	private static void capture(ServerPlayer player, Packet<?> packet, boolean activityLine) {
@@ -214,7 +219,8 @@ public final class PlayerObservationEvents {
 		private final ArrayDeque<PublicChat> unreadChat = new ArrayDeque<>();
 
 		void publicChat(String sourceId, String text, long tick, String dimension) {
-			String bounded = ObservationDetails.bounded(text.strip(), 512);
+			// The conversation's own rule: a line it would refuse must not wait here in front of every later message.
+			String bounded = ObservationDetails.bounded(dev.agaminggod.mineagen.server.conversation.ConversationEvent.stripBlank(text), 512);
 			if (bounded.isEmpty()) return;
 			unreadChat.addLast(new PublicChat(sourceId, bounded));
 			while (unreadChat.size() > MAX_UNREAD_CHAT) unreadChat.removeFirst();

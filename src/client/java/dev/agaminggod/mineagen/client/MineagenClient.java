@@ -16,6 +16,8 @@ public final class MineagenClient implements ClientModInitializer {
 		DesktopAwtInitialization.initialize();
 		dev.agaminggod.mineagen.client.control.PlanItemIcons.register();
 		AgentRenderers.register();
+		dev.agaminggod.mineagen.client.compat.GroundPictureRenderer.register();
+		dev.agaminggod.mineagen.client.compat.RealGroundRenderer.register();
 		AgentControlClient.register();
 		PovClient.register();
 		OperatorInputSender.register();
