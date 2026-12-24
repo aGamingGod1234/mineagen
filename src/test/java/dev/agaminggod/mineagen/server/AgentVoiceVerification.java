@@ -1,0 +1,84 @@
+package dev.agaminggod.mineagen.server;
+
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.check;
+import dev.agaminggod.mineagen.agent.AgentId;
+import dev.agaminggod.mineagen.agent.goal.GoalEvidence.Fact;
+import dev.agaminggod.mineagen.protocol.ActionType;
+import dev.agaminggod.mineagen.server.runtime.ServerActionResult;
+import dev.agaminggod.mineagen.server.runtime.ServerActionState;
+import java.util.List;
+
+/** What people read in chat: "I", no tool name and no code, and nothing the bot doesn't know. */
+public final class AgentVoiceVerification {
+	private static int assertions;
+
+	private AgentVoiceVerification() { }
+
+	public static int verify() {
+		assertions = 0;
+		says("I'll get a starter pickaxe from the nearby dark oak.", AgentVoice.step("obtain: Get a starter pickaxe from the nearby dark oak."));
+		says("I'll start a sheltered staircase down to iron level.", AgentVoice.step("dig to: Start a sheltered staircase down to iron level."));
+		says("I'll get out safely", AgentVoice.step("escape: get out safely"));
+		says("The visible seam holds enough iron for a bucket.", AgentVoice.step("mine: The visible seam holds enough iron for a bucket."));
+		says("Light is fading, so take cover.", AgentVoice.step("build shelter: Light is fading, so take cover."));
+		says("Heading south for exposed iron.", AgentVoice.step("Heading south for exposed iron."));
+		says("heads up: a creeper is behind you", AgentVoice.step("heads up: a creeper is behind you"));
+
+		says("I don't know a way there from here.", failed(ActionType.TRAVEL_TO, "NO_ROUTE", ""));
+		says("There's a mob close by, so I've stopped walking.", failed(ActionType.TRAVEL_TO, "HOSTILE_NEAR", ""));
+		says("There's water ahead, so I've stopped digging this way.", failed(ActionType.DIG_TO, "WATER_AHEAD", ""));
+		says("I'm under water, so I've stopped making obsidian.", failed(ActionType.CAST_OBSIDIAN, "WATER_AHEAD", "The body's eyes are under water (air 100/300)"));
+		says("I can't see that ore or tree from here.", failed(ActionType.MINE_VEIN, "INVALID_VEIN_TARGET", "The block at 1,2,3 is not in view from here"));
+		says("That isn't a tree or an ore.", failed(ActionType.MINE_VEIN, "INVALID_VEIN_TARGET", "minecraft:dirt at 1,2,3 is not a log, stem or ore"));
+		says("I can't get to that because of the oak leaves.", failed(ActionType.TRAVEL_TO, "PATH_BLOCKED", "Seen obstruction: minecraft:oak_leaves"));
+		says("That didn't work, so I've stopped mining.", failed(ActionType.BREAK_BLOCK, "SOME_NEW_CODE", "raw evidence"));
+		says("That didn't work.", failed(ActionType.EQUIP_ITEM, "SOME_NEW_CODE", ""));
+		says("That was taking too long, so I've stopped walking.", AgentVoice.problem(result(ServerActionState.TIMED_OUT, ActionType.TRAVEL_TO, "", "")));
+		// Every job with every kind of reason: a plain sentence, never a code or a tool name.
+		for (ActionType type : ActionType.values()) {
+			for (String code : List.of("NO_ROUTE", "HOSTILE_NEAR", "TRAVEL_TIMEOUT", "NO_TOOL", "SOME_NEW_CODE", "")) {
+				String line = failed(type, code, "raw evidence");
+				check(line.matches("[A-Z][^_:]*[.!]") && !line.contains("evidence"), "plain sentence for " + type + " " + code + ": " + line);
+				assertions++;
+			}
+		}
+
+		says("I'm down to 3 hearts.", AgentVoice.health(6));
+		says("I'm down to 2 and a half hearts.", AgentVoice.health(4.2F));
+		says("I'm down to 1 heart.", AgentVoice.health(2));
+		says("I'm down to half a heart.", AgentVoice.health(0.3F));
+		says("I've got some raw iron.", AgentVoice.got("minecraft:raw_iron", 1));
+		says("I've got an iron ingot.", AgentVoice.got("minecraft:iron_ingot", 1));
+		says("I've got 3 diamonds.", AgentVoice.got("minecraft:diamond", 3));
+		says("I've got 2 eyes of ender.", AgentVoice.got("minecraft:ender_eye", 2));
+		says("I'm in the Nether now.", AgentVoice.entered("minecraft:the_nether"));
+		says("I'm in the sky lands now.", AgentVoice.entered("other:sky_lands"));
+
+		var operator = new Fact("operator_confirmed", false, "operator confirmation", "not confirmed");
+		says("I think I'm done. Have a look, and type /mineagen goal complete GPT_6_2_Sol if you agree.", AgentVoice.notDone(List.of(operator), "GPT_6_2_Sol"));
+		var iron = new Fact("inventory_contains", false, "minecraft:iron_ingot x3", "minecraft:iron_ingot x1");
+		says("I'm not done yet. I still need this: iron ingot x3. I'll keep going.", AgentVoice.notDone(List.of(iron, operator), "Rook"));
+		says("I'm done. I've got what you asked for: iron ingot x3.", AgentVoice.done(List.of(iron)));
+		says("I'm done with your task.", AgentVoice.done(List.of(operator)));
+
+		says("I need you: Sign in to Claude again.", AgentVoice.needsYou("PROVIDER_FAILED", "Can't continue: Sign in to Claude again."));
+		says("I need you: something went wrong with my AI.", AgentVoice.needsYou("PROVIDER_FAILED", "Can't continue: provider failed."));
+		says("I need you: something went wrong with my AI.", AgentVoice.needsYou("TURN_FAILED", "Can't continue: turn/start rejected: INVALID_THREAD_ID"));
+		says("I need you: my AI isn't signed in.", AgentVoice.needsYou("AUTHENTICATION_REQUIRED", "Can't continue: authentication required."));
+		return assertions;
+	}
+
+	private static void says(String expected, String actual) {
+		assertEquals(expected, actual, "what people read in chat");
+		assertions++;
+	}
+
+	private static String failed(ActionType type, String code, String message) {
+		return AgentVoice.problem(result(ServerActionState.FAILED, type, code, message));
+	}
+
+	private static ServerActionResult result(ServerActionState state, ActionType type, String code, String message) {
+		return new ServerActionResult(AgentId.parse("01234567-89ab-cdef-0123-456789abcdef"), 1L, "action", type, state, code, message, 1L, 1L);
+	}
+}

@@ -63,16 +63,24 @@ final class AgentFeedPolicy {
 		};
 
 		// Obstructions are observed facts, not a runtime guess about the next plan.
-		var obstruction = java.util.regex.Pattern.compile("(?:Seen obstruction: |; )(minecraft:[a-z0-9_]+)(?: at [^;]+)? is in the way|Seen obstruction: (minecraft:[a-z0-9_]+)").matcher(detail);
-		if (obstruction.find()) {
-			String block = obstruction.group(1) == null ? obstruction.group(2) : obstruction.group(1);
-			return java.util.Optional.of("Can't reach the target: blocked by " + block.substring(block.indexOf(':') + 1).replace('_', ' ') + ".");
-		}
+		String block = obstruction(detail);
+		if (block != null) return java.util.Optional.of("Can't reach the target: blocked by " + block + ".");
 		if (detail.startsWith("No part of it is visible within reach")) return java.util.Optional.of("Can't reach the target from here.");
 		if (problem != null) return java.util.Optional.of(problem);
 		if (!shouldAnnounceFailure(reason)) return java.util.Optional.empty();
 		return java.util.Optional.of("Couldn't " + action + ": " + plainReason(reason) + ".");
 	}
+
+	/** The block the executor saw in the way ("oak leaves"), or null when it named none. */
+	static String obstruction(String detail) {
+		var seen = OBSTRUCTION.matcher(detail);
+		if (!seen.find()) return null;
+		String block = seen.group(1) == null ? seen.group(2) : seen.group(1);
+		return block.substring(block.indexOf(':') + 1).replace('_', ' ');
+	}
+
+	private static final java.util.regex.Pattern OBSTRUCTION = java.util.regex.Pattern.compile(
+			"(?:Seen obstruction: |; )(minecraft:[a-z0-9_]+)(?: at [^;]+)? is in the way|Seen obstruction: (minecraft:[a-z0-9_]+)");
 
 	static boolean shouldAnnounceFailure(String reasonCode) {
 		if (reasonCode == null || reasonCode.isBlank()) return true;

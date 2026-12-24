@@ -98,6 +98,7 @@ public final class AgentFeedVerification {
 			put(unsafe, server, net.minecraft.util.thread.BlockableEventLoop.class, "pendingRunnables", queue);
 			var players = (FeedPlayers) unsafe.allocateInstance(FeedPlayers.class);
 			players.lines = new java.util.ArrayList<>();
+			players.people = new java.util.ArrayList<>();
 			put(unsafe, server, net.minecraft.server.MinecraftServer.class, "playerList", players);
 			var manager = (AgentManager) unsafe.allocateInstance(AgentManager.class);
 			put(unsafe, manager, AgentManager.class, "server", server);
@@ -135,6 +136,13 @@ public final class AgentFeedVerification {
 			check(players.lines.size() == 4, "queued decisions deduplicate; action problem, provider failure and disconnect all arrive");
 			check(players.lines.stream().anyMatch(line -> line.contains("Sign in to Claude again.")), "provider reason reaches chat despite recent action problem");
 			check(players.lines.stream().anyMatch(line -> line.contains("Connection lost.")), "disconnect bypasses the same throttle");
+			String bot = "[" + manager.displayName(record) + "] ";
+			check(players.lines.equals(java.util.List.of(bot + "Heading south for exposed iron.", bot + "The path is blocked.",
+					bot + "Can't continue: Sign in to Claude again.", bot + "Connection lost. Reconnect the coordinator, then resume or restart this task.")),
+					"bots and the console keep the exact lines: " + players.lines);
+			check(players.people.equals(java.util.List.of(bot + "Heading south for exposed iron.", bot + "Something's blocking my way.",
+					bot + "I need you: Sign in to Claude again.", manager.displayName(record) + " is away: its AI can't be reached.")),
+					"people get the same moments in the bot's own voice: " + players.people);
 			var feeds = AgentChatReporter.class.getDeclaredField("FEEDS");
 			feeds.setAccessible(true);
 			var feed = ((java.util.Map<net.minecraft.server.MinecraftServer, AgentFeedPolicy>) feeds.get(null)).get(server);
@@ -160,7 +168,7 @@ public final class AgentFeedVerification {
 			queue.remove().run();
 			check(players.lines.size() == 4, "queued intent from an obsolete goal revision is discarded");
 			WorldMemory.forgetAll();
-			return 9;
+			return 11;
 		} catch (ReflectiveOperationException | InterruptedException exception) {
 			throw new AssertionError("could not exercise reporter server-thread dispatch", exception);
 		}
@@ -205,11 +213,12 @@ public final class AgentFeedVerification {
 	}
 
 	private static final class FeedPlayers extends net.minecraft.server.dedicated.DedicatedPlayerList {
-		java.util.List<String> lines;
+		java.util.List<String> lines, people;
 		private FeedPlayers() { super(null, null, null); }
 		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message,
 				java.util.function.Function<net.minecraft.server.level.ServerPlayer, net.minecraft.network.chat.Component> perPlayer, boolean overlay) {
 			lines.add(message.getString());
+			people.add(perPlayer.apply(null).getString()); // No bot, so this is the copy people get.
 		}
 	}
 
