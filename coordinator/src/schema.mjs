@@ -18,6 +18,7 @@ import {
 	MIN_DURATION_MS,
 	MIN_MOVEMENT_TOLERANCE,
 } from './constants.mjs';
+import { boxProblem } from './clear-orders.mjs';
 import { getSwitch } from './switches.mjs';
 
 const ACTION_TYPES = new Set(Object.keys(ACTION_FIELDS));
@@ -243,6 +244,15 @@ export function validateAction(value) {
 			if (action.count !== undefined) requireIntRange(action.count, 'action.count', 1, 2304);
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
+		case 'clear_box': {
+			requireCoordinates(action, true, 'action');
+			requireCoordinates({ x: action.toX, y: action.toY, z: action.toZ }, true, 'action.to');
+			const problem = boxProblem([action.x, action.y, action.z], [action.toX, action.toY, action.toZ]);
+			if (problem) throw invalid('OUT_OF_RANGE', problem);
+			requireItemIds(action, 'only');
+			requireDuration(action.timeoutMs, 'action.timeoutMs');
+			break;
+		}
 		case 'transfer_container':
 			requireCoordinates(action, true, 'action');
 			requireOneOf(action.sourceKind, 'action.sourceKind', ['player', 'container']);

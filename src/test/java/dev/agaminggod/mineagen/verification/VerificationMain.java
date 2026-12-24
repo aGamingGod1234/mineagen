@@ -554,6 +554,7 @@ public final class VerificationMain {
 				"flee_from",
 				"follow_entity",
 				"give_item",
+				"clear_box",
 				"transfer_container",
 				"craft_inventory",
 				"craft_table",
@@ -695,6 +696,8 @@ public final class VerificationMain {
 		assertDecodedType("follow_entity", "\"targetSelector\":\"player:ExamplePlayer\",\"distance\":3,\"timeoutMs\":30000", ActionType.FOLLOW_ENTITY);
 		assertDecodedType("give_item", "\"targetSelector\":\"ExamplePlayer\",\"itemId\":\"minecraft:bread\",\"count\":3,\"timeoutMs\":30000", ActionType.GIVE_ITEM);
 		assertDecodedType("give_item", "\"targetSelector\":\"ExamplePlayer\",\"itemId\":\"minecraft:bread\",\"timeoutMs\":30000", ActionType.GIVE_ITEM);
+		assertDecodedType("clear_box", "\"x\":1,\"y\":60,\"z\":-2,\"toX\":3,\"toY\":63,\"toZ\":-5,\"only\":[\"minecraft:dirt\"],\"timeoutMs\":30000", ActionType.CLEAR_BOX);
+		assertDecodedType("clear_box", "\"x\":1,\"y\":60,\"z\":-2,\"toX\":3,\"toY\":63,\"toZ\":-5,\"timeoutMs\":30000", ActionType.CLEAR_BOX);
 		assertDecodedType("interact_block", "\"x\":1,\"y\":64,\"z\":-2,\"face\":\"north\",\"hand\":\"main\",\"expectedItemId\":\"minecraft:air\"", ActionType.INTERACT_BLOCK);
 		assertDecodedType("interact_entity", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"hand\":\"off\",\"expectedItemId\":\"minecraft:lead\"", ActionType.INTERACT_ENTITY);
 		assertDecodedType("dismount", "", ActionType.DISMOUNT);
