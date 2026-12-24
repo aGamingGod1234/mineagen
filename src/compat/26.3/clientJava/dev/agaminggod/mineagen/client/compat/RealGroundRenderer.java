@@ -90,6 +90,8 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	private final ProjectionMatrixBuffer projection = new ProjectionMatrixBuffer("mineagen window");
 	private final Map<ChunkSectionLayer, GpuBuffer> vertices = new EnumMap<>(ChunkSectionLayer.class);
 	private SubmitNodeStorage bodies = new SubmitNodeStorage();
+	/** The see-through specks, which come after the water. */
+	private SubmitNodeStorage air = new SubmitNodeStorage();
 	/**
 	 * Makers of mobs with buffers of their own. A mod's mob that throws halfway leaves these unusable: with the game's own ones
 	 * the next frame of the player's world would crash on that, with ours they are thrown away.
@@ -221,14 +223,25 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			if (weather != null) weather.prepare(state.camera(), rain);
 			try (FeatureRenderDispatcher.PreparedFrame frame = features(minecraft).prepareFrame(bodies)) {
 				RenderSystem.resizeAllAutoStorageIndexBuffers();
-				try (RenderPass pass = device.createCommandEncoder().createRenderPass(() -> "mineagen window", colourView, Optional.empty(), depthView, OptionalDouble.empty())) {
-					RenderSystem.bindDefaultUniforms(pass);
+				try (RenderPass pass = pass(device)) {
 					ground.renderGroup(ChunkSectionLayerGroup.OPAQUE, pass, sampler, atlas, false);
 					frame.executeSolid(pass);
 					frame.executeTranslucent(pass);
 					ground.renderGroup(ChunkSectionLayerGroup.TRANSLUCENT, pass, sampler, atlas, false);
 					frame.executeTranslucentAfterTerrain(pass);
-					if (weather != null) weather.render(rain, pass);
+				}
+			}
+			if (RealGroundSpecks.submit(state, new PoseStack(), air, true)) {
+				try (FeatureRenderDispatcher.PreparedFrame frame = features.prepareFrame(air)) {
+					RenderSystem.resizeAllAutoStorageIndexBuffers();
+					try (RenderPass pass = pass(device)) {
+						frame.executeTranslucent(pass);
+					}
+				}
+			}
+			if (weather != null) {
+				try (RenderPass pass = pass(device)) {
+					weather.render(rain, pass);
 				}
 			}
 			buffers.endFrame();
@@ -240,6 +253,13 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			RenderSystem.setShaderLights(oldLights);
 			RenderSystem.setGlobalSettingsUniform(oldGlobals);
 		}
+	}
+
+	/** Draws on over what the picture has so far. */
+	private RenderPass pass(GpuDevice device) {
+		RenderPass pass = device.createCommandEncoder().createRenderPass(() -> "mineagen window", colourView, Optional.empty(), depthView, OptionalDouble.empty());
+		RenderSystem.bindDefaultUniforms(pass);
+		return pass;
 	}
 
 	/** The strips of rain and snow round the window's camera; none while it is dry. */
@@ -337,7 +357,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			minecraft.getBlockEntityRenderDispatcher().submit(chest, pose, bodies, eye);
 			pose.popPose();
 		}
-		RealGroundSpecks.submit(state, pose, bodies);
+		RealGroundSpecks.submit(state, pose, bodies, false);
 		if (state.cracked() == null) return;
 		BlockStateModel model = minecraft.getModelManager().getBlockStateModelSet().get(state.crackedBlock());
 		List<BlockStateModelPart> parts = new ArrayList<>();
@@ -418,6 +438,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		dropGround();
 		dropPicture();
 		bodies = new SubmitNodeStorage();
+		air = new SubmitNodeStorage();
 		FeatureRenderDispatcher makers = features;
 		RenderBuffers memory = buffers;
 		features = null;

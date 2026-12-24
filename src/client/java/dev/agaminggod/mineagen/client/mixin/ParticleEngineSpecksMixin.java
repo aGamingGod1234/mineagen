@@ -15,4 +15,15 @@ abstract class ParticleEngineSpecksMixin {
 	private void mineagen$toTheWindow(Particle particle, CallbackInfo info) {
 		if (RealGroundSpecks.takes(particle)) info.cancel();
 	}
+
+	/** Not one the game turns away because there are too many of its kind. */
+	@Inject(method = "add", at = @At(value = "INVOKE", target = "Ljava/util/Queue;add(Ljava/lang/Object;)Z"))
+	private void mineagen$alsoToTheWindow(Particle particle, CallbackInfo info) {
+		RealGroundSpecks.shares(particle);
+	}
+
+	@Inject(method = "clearParticles", at = @At("HEAD"))
+	private void mineagen$gone(CallbackInfo info) {
+		RealGroundSpecks.gone();
+	}
 }

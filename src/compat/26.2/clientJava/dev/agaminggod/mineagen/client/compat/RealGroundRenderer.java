@@ -95,6 +95,8 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	private final ProjectionMatrixBuffer projection = new ProjectionMatrixBuffer("mineagen window");
 	private final Map<ChunkSectionLayer, GpuBuffer> vertices = new EnumMap<>(ChunkSectionLayer.class);
 	private SubmitNodeStorage bodies = new SubmitNodeStorage();
+	/** The see-through specks, which come after the water. */
+	private SubmitNodeStorage air = new SubmitNodeStorage();
 	/**
 	 * Makers of mobs with buffers of their own. A mod's mob that throws halfway leaves these unusable: with the game's own ones
 	 * the next frame of the player's world would crash on that, with ours they are thrown away.
@@ -229,8 +231,13 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 				frame.executeTranslucent();
 				ground(state, device, atlas, place, ChunkSectionLayer.TRANSLUCENT);
 				frame.executeTranslucentAfterTerrain();
-				draw(rain(state, minecraft), state, minecraft, device);
 			}
+			if (RealGroundSpecks.submit(state, new PoseStack(), air, true)) {
+				try (FeatureRenderDispatcher.PreparedFrame frame = features.prepareFrame(air)) {
+					frame.executeTranslucent();
+				}
+			}
+			draw(rain(state, minecraft), state, minecraft, device);
 			buffers.endFrame();
 		} finally {
 			RenderSystem.outputColorTextureOverride = null;
@@ -376,7 +383,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			minecraft.getBlockEntityRenderDispatcher().submit(chest, pose, bodies, eye);
 			pose.popPose();
 		}
-		RealGroundSpecks.submit(state, pose, bodies);
+		RealGroundSpecks.submit(state, pose, bodies, false);
 		if (state.cracked() == null) return;
 		BlockStateModel model = minecraft.getModelManager().getBlockStateModelSet().get(state.crackedBlock());
 		List<BlockStateModelPart> parts = new ArrayList<>();
@@ -453,6 +460,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		dropGround();
 		dropPicture();
 		bodies = new SubmitNodeStorage();
+		air = new SubmitNodeStorage();
 		FeatureRenderDispatcher makers = features;
 		RenderBuffers memory = buffers;
 		features = null;

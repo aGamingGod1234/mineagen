@@ -6,17 +6,19 @@ import dev.agaminggod.mineagen.client.compat.McClientCompat;
 import dev.agaminggod.mineagen.client.mixin.ParticleEngineAccessor;
 import dev.agaminggod.mineagen.client.mixin.ParticleGroupAccessor;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.CampfireSmokeParticle;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.SingleQuadParticle;
-import net.minecraft.client.particle.WaterDropParticle;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.QuadParticleRenderState;
@@ -70,10 +72,10 @@ public final class RealGroundSpecks {
 	private static RealGroundSpecks open;
 	/** Whether the game's code runs for the window now, so that what it makes is the window's alone. */
 	private static boolean ours;
-	/** Whether that is so only for one particle, which the game leaves out because the player is far from it. */
-	private static boolean ofFar;
-	/** Whether the game is making its own round the player: the window has made those round the bot already. */
+	/** Whether the game is making its own round the player: the window makes those round the bot itself. */
 	private static boolean roundPlayer;
+	/** Those, as long as the player's world has them, since some give off others later. */
+	private static final Set<Particle> ROUND_PLAYER = Collections.newSetFromMap(new WeakHashMap<>());
 
 	/**
 	 * Where one started. {@code block} is the one at {@code source} that gave it off, null for what a mob, a blow or the like
@@ -162,18 +164,37 @@ public final class RealGroundSpecks {
 		return ours ? open.eyes : player;
 	}
 
-	/** Before the game makes one here, {@code anyway} however far it is. */
-	public static void before(boolean anyway, double x, double y, double z) {
-		if (ours || roundPlayer || anyway || !watching() || open.eyes.distanceToSqr(x, y, z) > FURTHEST) return;
-		ofFar = ours = McClientCompat.mainCamera(Minecraft.getInstance()).position().distanceToSqr(x, y, z) > FURTHEST;
+	/** The game makes one here, {@code anyway} however far it is; the window has it too when only the player is too far from it. */
+	public static void make(boolean anyway, double x, double y, double z, Runnable game) {
+		if (ours || roundPlayer || anyway || !watching() || open.eyes.distanceToSqr(x, y, z) > FURTHEST
+				|| McClientCompat.mainCamera(Minecraft.getInstance()).position().distanceToSqr(x, y, z) <= FURTHEST) {
+			game.run();
+			return;
+		}
+		ours = true;
+		try {
+			game.run();
+		} catch (RuntimeException error) {
+			// Without the window the game would not have made it, so the player must not lose the game to it.
+			open.leftOut(error);
+		} finally {
+			ours = false;
+		}
 	}
 
-	public static void after() {
-		if (ofFar) ofFar = ours = false;
+	/** The game does something round the player that the window does round the bot. */
+	public static void roundPlayer(Runnable game) {
+		boolean before = roundPlayer;
+		roundPlayer = true;
+		try {
+			game.run();
+		} finally {
+			roundPlayer = before;
+		}
 	}
 
-	public static void roundPlayer(boolean now) {
-		roundPlayer = now;
+	public static boolean isRoundPlayer(Particle particle) {
+		return !ROUND_PLAYER.isEmpty() && ROUND_PLAYER.contains(particle);
 	}
 
 	public static boolean silent() {
@@ -182,17 +203,31 @@ public final class RealGroundSpecks {
 
 	/** The game has a new particle. True when it is the window's alone and must not come into the player's world. */
 	public static boolean takes(Particle particle) {
-		if (ours) {
-			open.add(particle, true);
-			return true;
-		}
-		// Rain splashes round the player like the rest of the air there.
-		if (!roundPlayer && particle.getClass() != WaterDropParticle.class && watching()) open.add(particle, false);
-		return false;
+		if (ours) open.add(particle, true);
+		return ours;
+	}
+
+	/** The player's world gets this one; the window shows it too when it is near the bot. */
+	public static void shares(Particle particle) {
+		if (!watching()) return;
+		if (roundPlayer) ROUND_PLAYER.add(particle);
+		else open.add(particle, false);
+	}
+
+	/** The player's world loses all of its particles, or ends. */
+	public static void gone() {
+		ROUND_PLAYER.clear();
+		if (open == null) return;
+		open.specks.removeIf(speck -> !speck.own);
+		open.born.removeIf(speck -> !speck.own);
+		open = null;
 	}
 
 	private static boolean watching() {
-		if (open != null && System.nanoTime() - open.drawnAt > CLOSED_NANOS) open = null;
+		if (open != null && System.nanoTime() - open.drawnAt > CLOSED_NANOS) {
+			open = null;
+			ROUND_PLAYER.clear();
+		}
 		return open != null;
 	}
 
@@ -201,22 +236,32 @@ public final class RealGroundSpecks {
 		AABB box = particle.getBoundingBox();
 		double x = (box.minX + box.maxX) / 2, y = box.minY, z = (box.minZ + box.maxZ) / 2;
 		if (eyes.distanceToSqr(x, y, z) > 2 * FURTHEST) return;
-		// Campfires send up their smoke by themselves, unlike the other blocks.
-		BlockPos in = BlockPos.containing(x, y, z);
-		Block block = particle instanceof CampfireSmokeParticle && level.getBlockState(in).getBlock() instanceof CampfireBlock fire ? fire : null;
-		born.add(new Speck(particle, own, new Birth(x, y, z, block == null ? null : in, block, false)));
+		// Campfires send up their smoke by themselves, unlike the other blocks, and half of it starts above them.
+		BlockPos fire = particle instanceof CampfireSmokeParticle ? campfire(BlockPos.containing(x, y, z)) : null;
+		born.add(new Speck(particle, own, new Birth(x, y, z, fire, fire == null ? null : level.getBlockState(fire).getBlock(), false)));
+	}
+
+	private BlockPos campfire(BlockPos smoke) {
+		for (BlockPos at : new BlockPos[] {smoke, smoke.below()}) if (level.getBlockState(at).getBlock() instanceof CampfireBlock) return at;
+		return null;
+	}
+
+	private void leftOut(RuntimeException error) {
+		if (!warned) LOGGER.warn("The control center's window leaves out some particles, which could not be made", error);
+		warned = true;
 	}
 
 	/** Brings the air up to the game's time now, for eyes at this place. */
 	void follow(ClientLevel level, Vec3 eyes) {
 		long now = level.getGameTime(), passed = now - time;
-		boolean anew = level != this.level || passed < 0 || passed > FULL || eyes.distanceToSqr(this.eyes) > JUMP;
+		// A slow server sets the clock back a little every second.
+		boolean anew = level != this.level || Math.abs(passed) > FULL || eyes.distanceToSqr(this.eyes) > JUMP;
 		this.level = level;
 		this.eyes = eyes;
 		time = now;
 		drawnAt = System.nanoTime();
 		open = this;
-		due = anew ? FULL : Math.min(FULL, due + passed);
+		due = anew ? FULL : Math.min(FULL, due + Math.max(0, passed));
 		if (anew) {
 			specks.clear();
 			born.clear();
@@ -231,8 +276,7 @@ public final class RealGroundSpecks {
 			for (; due > 0 && System.nanoTime() - drawnAt < SPEND_NANOS; due--) tick();
 		} catch (RuntimeException error) {
 			// Another mod's block, for example.
-			if (!warned) LOGGER.warn("The control center's window leaves out some particles, which could not be made", error);
-			warned = true;
+			leftOut(error);
 		} finally {
 			ours = false;
 		}
@@ -260,10 +304,10 @@ public final class RealGroundSpecks {
 		from(before, Blocks.AIR.defaultBlockState(), null);
 	}
 
-	/** What was made since then comes from this block; from air or water it only drifts. */
+	/** What was made since then comes from this block; from air or water it only drifts, and a drip under its block goes by where it hangs. */
 	private void from(int before, BlockState state, BlockPos source) {
 		boolean drifts = state.isAir() || state.is(Blocks.WATER) || state.is(Blocks.BUBBLE_COLUMN);
-		for (Speck speck : born.subList(before, born.size())) speck.birth = new Birth(speck.birth.x, speck.birth.y, speck.birth.z, source, state.getBlock(), drifts);
+		for (Speck speck : born.subList(before, born.size())) if (drifts || speck.birth.y >= source.getY()) speck.birth = new Birth(speck.birth.x, speck.birth.y, speck.birth.z, source, state.getBlock(), drifts);
 	}
 
 	/** Splashes where the rain lands, by the game's own numbers. */
@@ -311,13 +355,21 @@ public final class RealGroundSpecks {
 		return sheet.quads;
 	}
 
-	/** Client thread, once for each picture of the window; {@code pose} counts from the camera. */
-	public static void submit(RealGroundState state, PoseStack pose, SubmitNodeCollector to) {
+	/**
+	 * Client thread, for each picture of the window: first the solid ones, and once its water and glass are there the
+	 * {@code clear} ones, as in the game. {@code pose} counts from the camera. False when there are none.
+	 */
+	public static boolean submit(RealGroundState state, PoseStack pose, SubmitNodeCollector to, boolean clear) {
+		boolean any = false;
 		Vector3f into = state.view().getNormalizedRotation(new Quaternionf()).conjugate().transform(new Vector3f(0, 0, 1));
-		state.specks().forEach((layer, quads) -> {
+		for (Map.Entry<SingleQuadParticle.Layer, List<Quad>> one : state.specks().entrySet()) {
+			SingleQuadParticle.Layer layer = one.getKey();
+			List<Quad> quads = one.getValue();
+			if (layer.translucent() != clear) continue;
+			any = true;
 			// From the far end to the near one.
-			if (layer.translucent()) quads.sort(Comparator.comparingDouble(quad -> quad.x * into.x + quad.y * into.y + quad.z * into.z));
-			to.submitCustomGeometry(pose, layer.translucent() ? RenderTypes.entityTranslucent(layer.textureAtlasLocation()) : RenderTypes.entityCutout(layer.textureAtlasLocation()), (at, buffer) -> {
+			if (clear) quads.sort(Comparator.comparingDouble(quad -> quad.x * into.x + quad.y * into.y + quad.z * into.z));
+			to.submitCustomGeometry(pose, clear ? RenderTypes.entityTranslucent(layer.textureAtlasLocation()) : RenderTypes.entityCutout(layer.textureAtlasLocation()), (at, buffer) -> {
 				Quaternionf turn = new Quaternionf();
 				Vector3f corner = new Vector3f();
 				for (Quad quad : quads) {
@@ -328,7 +380,8 @@ public final class RealGroundSpecks {
 					corner(at, buffer, quad, turn, corner, -1, -1, quad.u0, quad.v1);
 				}
 			});
-		});
+		}
+		return any;
 	}
 
 	/** Turned to the game's lamp for the level, which gives its full light in every dimension: particles have no shaded side. */

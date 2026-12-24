@@ -235,6 +235,11 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			buffers.bufferSource().endBatch();
 			buffers.crumblingBufferSource().endBatch();
 			ground(state, device, atlas, place, ChunkSectionLayer.TRANSLUCENT);
+			features.clearSubmitNodes();
+			if (RealGroundSpecks.submit(state, new PoseStack(), features.getSubmitNodeStorage(), true)) {
+				features.renderTranslucentFeatures();
+				buffers.bufferSource().endBatch();
+			}
 			draw(rain(state, minecraft), state, minecraft, device);
 		} finally {
 			features.clearSubmitNodes();
@@ -382,7 +387,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			minecraft.getBlockEntityRenderDispatcher().submit(chest, pose, bodies, eye);
 			pose.popPose();
 		}
-		RealGroundSpecks.submit(state, pose, bodies);
+		RealGroundSpecks.submit(state, pose, bodies, false);
 		if (state.cracked() == null) return;
 		BlockStateModel model = minecraft.getModelManager().getBlockStateModelSet().get(state.crackedBlock());
 		pose.pushPose();
