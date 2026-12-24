@@ -42,9 +42,17 @@ public final class ServerFarmController extends ServerChoreController {
 	/** Grass cut at most for seeds; one in eight drops some. */
 	private static final int MOST_GRASS = 96;
 	private static final int LIGHT_TO_GROW = 9;
+	/** Holes dug for water at most: one wets up to 80 plots. */
+	private static final int MOST_HOLES = 2;
+	/** This near the field the body goes crouched, on walks this short. */
+	private static final int FIELD_EDGE = 2, CROUCHED_WALK = 8;
 	private static final Set<String> SEED_GRASS = Set.of("minecraft:short_grass", "minecraft:fern", "minecraft:tall_grass", "minecraft:large_fern");
-	private static final Set<String> TILLABLE = Set.of("minecraft:grass_block", "minecraft:dirt", "minecraft:dirt_path");
+	private static final Set<String> TILLABLE = Set.of("minecraft:grass_block", "minecraft:dirt");
+	private static final Set<String> STEMS = Set.of("minecraft:melon_stem", "minecraft:pumpkin_stem", "minecraft:attached_melon_stem", "minecraft:attached_pumpkin_stem");
 	private static final Set<String> FRUIT_STEMS = Set.of("minecraft:attached_melon_stem", "minecraft:attached_pumpkin_stem");
+
+	/** What most of the ground is made of, passed over without a look at its name. */
+	private static final Set<net.minecraft.world.level.block.Block> COMMON = Set.of(Blocks.STONE, Blocks.DEEPSLATE, Blocks.SAND, Blocks.GRAVEL, Blocks.NETHERRACK);
 
 	private final Crop wantedCrop;
 	private final int asked;
@@ -62,6 +70,11 @@ public final class ServerFarmController extends ServerChoreController {
 	private int planted, tilled, grassCut, wanted = -1;
 	private BlockPos hole;
 	private boolean poured;
+	/** Why no more water is poured. */
+	private String pourFailed;
+	private final Set<BlockPos> wells = new java.util.LinkedHashSet<>();
+	private Crop sown;
+	private int sownAt = -1;
 	/** Why the field did not grow to the asked size; its code and its words. */
 	private String shortCode, shortWhy;
 
@@ -95,6 +108,7 @@ public final class ServerFarmController extends ServerChoreController {
 	}
 
 	private boolean matters(BlockState state, BlockState above) {
+		if (COMMON.contains(state.getBlock())) return false;
 		String id = blockId(state);
 		if (Crop.ofBlock(id) != null || SEED_GRASS.contains(id) || id.equals("minecraft:sugar_cane") || id.equals("minecraft:melon")
 				|| id.equals("minecraft:pumpkin") || state.getFluidState().is(FluidTags.WATER)) return true;
@@ -123,10 +137,29 @@ public final class ServerFarmController extends ServerChoreController {
 				BlockState stem = known(player, at.relative(side));
 				if (stem != null && FRUIT_STEMS.contains(blockId(stem))) fruit.add(at);
 			}
-		} else if (soil && clearable(above)) {
-			if (seen.is(Blocks.FARMLAND) || seen.is(Blocks.SOUL_SAND) && wantedCrop == Crop.NETHER_WART) beds.add(at);
+		} else if (soil && clearable(above) && !besideStem(player, at)) {
+			if (seen.is(Blocks.FARMLAND) || seen.is(Blocks.SOUL_SAND) && (wantedCrop == Crop.NETHER_WART || grew.get(at) == Crop.NETHER_WART)) beds.add(at);
 			else if (!seen.is(Blocks.SOUL_SAND)) soils.add(at);
 		}
+	}
+
+	/** A melon or pumpkin grows onto the open ground beside its stem: that ground stays free. */
+	private static boolean besideStem(ServerPlayer player, BlockPos soil) {
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			BlockState stem = known(player, soil.above().relative(side));
+			if (stem != null && STEMS.contains(blockId(stem))) return true;
+		}
+		return false;
+	}
+
+	@Override
+	boolean careful(ServerPlayer player, Vec3 to) {
+		return player.position().distanceTo(to) <= CROUCHED_WALK && (onField(player.position()) || onField(to));
+	}
+
+	private boolean onField(Vec3 at) {
+		return java.util.stream.Stream.concat(plants.keySet().stream(), beds.stream()).anyMatch(cell -> Math.abs(cell.getY() - at.y) <= 2.0D
+				&& Math.abs(cell.getX() + 0.5D - at.x) <= FIELD_EDGE + 0.5D && Math.abs(cell.getZ() + 0.5D - at.z) <= FIELD_EDGE + 0.5D);
 	}
 
 	private static boolean is(ServerPlayer player, BlockPos at, String id) {
@@ -282,6 +315,8 @@ public final class ServerFarmController extends ServerChoreController {
 		BlockPos soil = FarmPlan.nextSoil(open, water, at -> beds.contains(at) || plants.containsKey(at.above()), player.blockPosition());
 		if (soil != null) return till(player, soil, now);
 		if (open.isEmpty()) return shortOf("NO_SOIL", "no open grass or dirt seen to till");
+		if (pourFailed != null) return shortOf("NO_WATER", pourFailed);
+		if (wells.size() >= MOST_HOLES) return shortOf("NO_WATER", "no more open soil within 4 blocks of the water poured");
 		if (!hasWaterBucket(player)) return shortOf("NO_WATER", water.isEmpty() ? "no water seen within " + radius
 				+ " blocks and no water bucket carried; farmland needs water within 4 blocks" : "no more open soil within 4 blocks of the water seen; a water bucket would make more");
 		return dig(player, open, now);
@@ -342,6 +377,7 @@ public final class ServerFarmController extends ServerChoreController {
 			return running();
 		}
 		hole = best;
+		poured = false;
 		return startBreak(player, best, now);
 	}
 
@@ -357,7 +393,8 @@ public final class ServerFarmController extends ServerChoreController {
 		BlockPos floor = hole.below();
 		if (skipped.containsKey(hole) || skipped.containsKey(floor)) {
 			poured = true;
-			return shortOf("NO_WATER", "the hole at " + cell(hole) + " could not be filled: " + skipped.getOrDefault(hole, skipped.get(floor)));
+			pourFailed = "the hole at " + cell(hole) + " could not be filled: " + skipped.getOrDefault(hole, skipped.get(floor));
+			return shortOf("NO_WATER", pourFailed);
 		}
 		TickResult closer = comeCloser(player, hole, floor, Direction.UP, now);
 		if (closer != null) return closer;
@@ -374,6 +411,7 @@ public final class ServerFarmController extends ServerChoreController {
 		String refused = click(player, floor, Direction.UP);
 		if (player.level().getFluidState(hole).is(FluidTags.WATER)) {
 			water.add(hole);
+			wells.add(hole);
 			poured = true;
 		} else skip(hole, refused == null ? "the water did not stay" : refused);
 		return running();
@@ -438,8 +476,13 @@ public final class ServerFarmController extends ServerChoreController {
 		if (!farmland) return null;
 		// The cut plant's own seeds still lie there.
 		if (before != null && !drops.isEmpty()) return null;
-		Crop field = fieldCrop(player, true);
-		return field != null ? field : mostHeld(player);
+		// The same for every bed, so it is worked out once a tick.
+		if (sownAt != player.tickCount) {
+			Crop field = fieldCrop(player, true);
+			sown = field != null ? field : mostHeld(player);
+			sownAt = player.tickCount;
+		}
+		return sown;
 	}
 
 	/** What most of the field's plants are; {@code held}: only of those whose seeds are carried. */
@@ -503,7 +546,7 @@ public final class ServerFarmController extends ServerChoreController {
 		if (planted > 0) rows.add("planted " + planted);
 		if (tilled > 0) rows.add("tilled " + tilled);
 		if (grassCut > 0) rows.add("cut " + grassCut + " grass for seeds");
-		if (poured && water.contains(hole)) rows.add("poured water at " + cell(hole));
+		for (BlockPos well : wells) rows.add("poured water at " + cell(well));
 		return String.join(", ", rows);
 	}
 

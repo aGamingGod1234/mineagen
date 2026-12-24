@@ -41,7 +41,10 @@ public final class ServerHerdController extends ServerChoreController {
 	private final FarmPlan.Job job;
 	private final int asked;
 	private String type;
-	private final Map<UUID, Vec3> grown = new LinkedHashMap<>();
+	/** A grown animal as last seen; {@code ready}: no hearts yet, or wool on. */
+	private record Seen(String type, Vec3 at, boolean ready) { }
+
+	private final Map<UUID, Seen> grown = new LinkedHashMap<>();
 	private final Set<UUID> young = new HashSet<>();
 	private Set<UUID> youngBefore;
 	private final Set<UUID> done = new HashSet<>();
@@ -64,8 +67,17 @@ public final class ServerHerdController extends ServerChoreController {
 		for (Animal animal : player.level().getEntitiesOfClass(Animal.class, new AABB(center).inflate(radius), Animal::isAlive)) {
 			if (!wanted(animal) || !ObservationVisibility.canSeeEntity(player, animal)) continue;
 			if (animal.isBaby()) young.add(animal.getUUID());
-			else grown.put(animal.getUUID(), animal.position());
+			else see(animal);
 		}
+	}
+
+	private void see(Animal animal) {
+		boolean ready = switch (job) {
+			case BREED -> !animal.isInLove();
+			case SHEAR -> animal instanceof Sheep sheep && !sheep.isSheared();
+			default -> true;
+		};
+		grown.put(animal.getUUID(), new Seen(id(animal), animal.position(), ready));
 	}
 
 	private boolean wanted(Animal animal) {
@@ -96,11 +108,12 @@ public final class ServerHerdController extends ServerChoreController {
 		}
 		if (target == null) {
 			if (asked > 0 && pairs >= asked) return awaitBirth(player, now);
-			List<Animal> free = free(player, animal -> !animal.isInLove());
-			Animal first = null, second = null;
-			for (Animal one : free) {
-				second = free.stream().filter(other -> other != one && other.distanceTo(one) <= PARTNER_WITHIN)
-						.min(Comparator.comparingDouble(one::distanceTo)).orElse(null);
+			List<UUID> free = free(player);
+			UUID first = null, second = null;
+			for (UUID one : free) {
+				Vec3 at = grown.get(one).at();
+				second = free.stream().filter(other -> !other.equals(one) && grown.get(other).at().distanceTo(at) <= PARTNER_WITHIN)
+						.min(Comparator.comparingDouble(other -> grown.get(other).at().distanceToSqr(at))).orElse(null);
 				if (second != null) {
 					first = one;
 					break;
@@ -111,13 +124,17 @@ public final class ServerHerdController extends ServerChoreController {
 						: "no two grown " + name() + " ready near each other (" + grown.size() + " seen; after a baby they rest 5 minutes)");
 				return awaitBirth(player, now);
 			}
-			Animal kind = first;
+			Animal kind = find(player, first);
+			if (kind == null) {
+				grown.remove(first);
+				return running();
+			}
 			if (carried(player, food(kind)) < 2) {
 				shortOf("NO_FOOD", "fewer than two of what " + name() + " eat (" + FarmPlan.BREED_FOOD.getOrDefault(type, "their food") + ")");
 				return awaitBirth(player, now);
 			}
-			target = first.getUUID();
-			partner = second.getUUID();
+			target = first;
+			partner = second;
 		}
 		Animal animal = find(player, target);
 		if (animal == null) return lost();
@@ -134,7 +151,7 @@ public final class ServerHerdController extends ServerChoreController {
 	private TickResult awaitBirth(ServerPlayer player, long now) {
 		if (now >= bornBy || born() >= pairs) return null;
 		if (player.tickCount % 10 == 0) scan(player);
-		grown.values().stream().min(Comparator.comparingDouble(at -> at.distanceToSqr(player.position())))
+		grown.values().stream().map(Seen::at).min(Comparator.comparingDouble(at -> at.distanceToSqr(player.position())))
 				.ifPresent(at -> ServerLookController.turnToward(player, at.add(0.0D, 0.7D, 0.0D)));
 		return running();
 	}
@@ -145,7 +162,8 @@ public final class ServerHerdController extends ServerChoreController {
 
 	/** The kind with the most grown animals seen that some carried food feeds. */
 	private String mostWithFood(ServerPlayer player) {
-		return free(player, animal -> slotOf(player, food(animal)) >= 0).stream().collect(Collectors.groupingBy(ServerHerdController::id, Collectors.counting()))
+		return free(player).stream().filter(id -> find(player, id) instanceof Animal animal && slotOf(player, food(animal)) >= 0)
+				.collect(Collectors.groupingBy(id -> grown.get(id).type(), Collectors.counting()))
 				.entrySet().stream().filter(row -> row.getValue() >= 2).max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
 	}
 
@@ -158,10 +176,10 @@ public final class ServerHerdController extends ServerChoreController {
 			if (asked > 0 && handled >= asked) return null;
 			// Each sheep's wool before the next sheep: it lies where that one stood.
 			if (collectDrops(player, now)) return running();
-			List<Animal> woolly = free(player, animal -> animal instanceof Sheep sheep && !sheep.isSheared());
+			List<UUID> woolly = free(player);
 			if (woolly.isEmpty()) return shortOf("NO_ANIMALS", grown.isEmpty() ? "no grown sheep seen within " + radius + " blocks" : "no more sheep with wool seen");
 			if (slotOf(player, stack -> stack.is(Items.SHEARS)) < 0) return shortOf("NO_SHEARS", "no shears (2 iron ingots)");
-			target = woolly.getFirst().getUUID();
+			target = woolly.getFirst();
 		}
 		Animal animal = find(player, target);
 		if (!(animal instanceof Sheep sheep)) return lost();
@@ -176,9 +194,9 @@ public final class ServerHerdController extends ServerChoreController {
 	private TickResult milk(ServerPlayer player, long now) {
 		if (handled >= asked) return null;
 		if (target == null) {
-			List<Animal> cows = free(player, animal -> true);
+			List<UUID> cows = free(player);
 			if (cows.isEmpty()) return shortOf("NO_ANIMALS", "no grown " + (type == null ? "cow or goat" : name()) + " seen within " + radius + " blocks");
-			target = cows.getFirst().getUUID();
+			target = cows.getFirst();
 		}
 		if (slotOf(player, stack -> stack.is(Items.BUCKET)) < 0) return shortOf("NO_BUCKET", "no empty bucket (3 iron ingots)");
 		if (!InventoryRoom.canTake(player, new ItemStack(Items.MILK_BUCKET))) return shortOf("INVENTORY_FULL", "no room for a milk bucket");
@@ -188,38 +206,37 @@ public final class ServerHerdController extends ServerChoreController {
 		return click(player, animal, stack -> stack.is(Items.BUCKET), now, () -> carried(player, stack -> stack.is(Items.MILK_BUCKET)) > before, () -> {
 			handled++;
 			clicks.remove(target);
+			reached(target);
 		});
 	}
 
-	/** Seen grown animals still to do that pass, nearest first. */
-	private List<Animal> free(ServerPlayer player, Predicate<Animal> test) {
-		List<Animal> rows = new ArrayList<>();
-		for (UUID id : grown.keySet()) {
-			Animal animal = done.contains(id) || skipped.containsKey(id) ? null : find(player, id);
-			if (animal != null && test.test(animal)) rows.add(animal);
-		}
-		rows.sort(Comparator.comparingDouble(player::distanceTo));
+	/** Seen grown animals still to do, nearest first by where each was last seen. */
+	private List<UUID> free(ServerPlayer player) {
+		List<UUID> rows = new ArrayList<>();
+		for (UUID id : List.copyOf(grown.keySet()))
+			if (!done.contains(id) && !skipped.containsKey(id) && find(player, id) != null && grown.get(id).ready()) rows.add(id);
+		rows.sort(Comparator.comparingDouble(id -> grown.get(id).at().distanceToSqr(player.position())));
 		return rows;
 	}
 
-	/** A seen animal that is still alive and has not wandered far off from where it was last seen. */
+	/** A seen animal that is still there; its place and state stay as last seen until it is in sight again. */
 	private Animal find(ServerPlayer player, UUID id) {
 		if (!(player.level().getEntity(id) instanceof Animal animal) || !animal.isAlive()) return null;
-		if (ObservationVisibility.canSeeEntity(player, animal)) grown.put(id, animal.position());
-		Vec3 last = grown.get(id);
-		return last != null && last.distanceTo(animal.position()) <= PARTNER_WITHIN ? animal : null;
+		if (ObservationVisibility.canSeeEntity(player, animal)) see(animal);
+		return grown.containsKey(id) ? animal : null;
 	}
 
 	/** Walks up, turns and right-clicks; {@code took} tells whether it worked, {@code then} counts it. */
 	private TickResult click(ServerPlayer player, Animal animal, Predicate<ItemStack> with, long now, java.util.function.BooleanSupplier took, Runnable then) {
 		UUID id = animal.getUUID();
-		Vec3 last = grown.getOrDefault(id, animal.position());
+		Vec3 last = grown.get(id).at();
 		Vec3 aim = TargetSightline.entity(player.level(), CollisionContext.of(player), player.getEyePosition(), animal.getBoundingBox(), player.entityInteractionRange() - 0.2D);
 		if (aim == null) {
 			int tries = walksFor(id);
 			if (tries >= MOST_WALKS) return give(id, "could not get to it");
 			return walkTo(player, id, last, tries % 2 == 0 ? CLICK_FROM : CLICK_FROM + 0.8D, now);
 		}
+		if (!grown.get(id).ready()) return give(id, job == FarmPlan.Job.BREED ? "in love already" : "no wool on it");
 		if (!hold(player, with)) return give(id, "nothing to use on it in hand");
 		if (!readyToClick(player, aim)) return running();
 		String refused = null;

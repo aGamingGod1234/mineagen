@@ -7,7 +7,9 @@ import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService;
 import dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget;
+import dev.agaminggod.mineagen.server.runtime.TargetSightline;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,8 +28,10 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
  * What farm's jobs share: one step at a time (look round, walk, break, collect, click), each an ordinary player action,
@@ -54,6 +58,11 @@ abstract class ServerChoreController implements ServerController {
 	private final Map<UUID, double[]> hostileDistances = new HashMap<>();
 	private ServerNavigationController walk;
 	private Object walkFor;
+	private boolean walkCrouched;
+	/** Targets a crouched walk could not get to: it neither opens gates nor steps down. */
+	private final Set<Object> upright = new HashSet<>();
+	/** A gate or door a walk opened and left open, shut before the next step so no animal gets out. */
+	private BlockPos gate;
 	private final Map<Object, Integer> walks = new HashMap<>();
 	private ServerController breaking;
 	private BlockPos breakingAt;
@@ -96,6 +105,11 @@ abstract class ServerChoreController implements ServerController {
 
 	abstract double progress();
 
+	/** Whether a walk from here to there goes over ground a drop or a jump would spoil: it is walked crouched. */
+	boolean careful(ServerPlayer player, Vec3 to) {
+		return false;
+	}
+
 	@Override
 	public final TickResult tick(ServerPlayer player, long now) {
 		if (!player.isAlive()) return stop(player, "AGENT_DEAD", "Agent player died");
@@ -116,9 +130,10 @@ abstract class ServerChoreController implements ServerController {
 			TickResult walked = walkTick(player, now);
 			if (walked != null) return walked;
 		}
+		if (gate != null && shutGate(player, now)) return running();
 		if (!arrived) {
 			if (named != null && player.position().distanceTo(Vec3.atBottomCenterOf(center)) > Math.max(3.0D, radius / 2.0D)) {
-				if (walks.getOrDefault(center, 0) >= 2) return stop(player, "NO_WAY_THERE", "No walkable way to " + cell(center) + " ("
+				if (walks.getOrDefault(center, 0) >= 3) return stop(player, "NO_WAY_THERE", "No walkable way to " + cell(center) + " ("
 						+ skipped.getOrDefault(center, "no route") + "); travel_to it first");
 				return walkTo(player, center, Vec3.atBottomCenterOf(center), Math.max(2.0D, radius / 3.0D), now);
 			}
@@ -138,6 +153,7 @@ abstract class ServerChoreController implements ServerController {
 			firstYaw = player.getYRot();
 			return running();
 		}
+		if (gate != null) skip("gate", "the gate at " + cell(gate) + " still stands open");
 		TickResult result = finish(player, now);
 		cancel(player);
 		return result;
@@ -175,14 +191,54 @@ abstract class ServerChoreController implements ServerController {
 	protected final TickResult walkTo(ServerPlayer player, Object target, Vec3 to, double tolerance, long now) {
 		walks.merge(target, 1, Integer::sum);
 		walkFor = target;
-		// No sprint: a sprint jump lands hard enough to trample farmland.
-		walk = new ServerNavigationController(to, tolerance, false, now, Math.max(1L, Math.min(WALK_TIMEOUT_MS, deadline - now)), false);
+		// No sprint, and crouched on a field: a jump or a step down lands hard enough to trample farmland.
+		walkCrouched = !upright.contains(target) && careful(player, to);
+		walk = new ServerNavigationController(to, tolerance, false, now, Math.max(1L, Math.min(WALK_TIMEOUT_MS, deadline - now)), false).crouched(walkCrouched);
 		TickResult first = walkTick(player, now);
 		return first == null ? running() : first;
 	}
 
 	protected final int walksFor(Object target) {
 		return walks.getOrDefault(target, 0);
+	}
+
+	/** Forgets the walks to a target that was reached and is to be gone to again. */
+	protected final void reached(Object target) {
+		walks.remove(target);
+	}
+
+	/** One right click on the gate from where it is in reach, else a walk back to it; false when that is done or given up. */
+	private boolean shutGate(ServerPlayer player, long now) {
+		BlockState state = known(player, gate);
+		if (state == null || !state.hasProperty(BlockStateProperties.OPEN) || !state.getValue(BlockStateProperties.OPEN)) {
+			gate = null;
+			return false;
+		}
+		// Still in the opening: the next walk goes on through it.
+		if (player.getBoundingBox().inflate(0.1D).intersects(new AABB(gate))) return false;
+		String key = "gate " + cell(gate);
+		for (Direction face : Direction.values()) {
+			Vec3 aim = TargetSightline.block(player.level(), CollisionContext.of(player), player.getEyePosition(), gate, player.blockInteractionRange(), face);
+			if (aim == null) continue;
+			if (!readyToClick(player, aim)) return true;
+			try {
+				hands.useBlock(player, gate, face);
+				clicked(player, false);
+				gate = null;
+				return true;
+			} catch (AgentDomainException refused) {
+				clicked(player, false);
+				if (walks.merge(key, 1, Integer::sum) < 3) return true;
+			}
+			break;
+		}
+		if (walksFor(key) >= 3) {
+			skip(key, "the gate at " + cell(gate) + " still stands open");
+			gate = null;
+			return false;
+		}
+		walkTo(player, key, Vec3.atBottomCenterOf(gate), 2.0D, now);
+		return true;
 	}
 
 	private TickResult walkTick(ServerPlayer player, long now) {
@@ -192,9 +248,12 @@ abstract class ServerChoreController implements ServerController {
 		}
 		TickResult result = walk.tick(player, now);
 		if (result.state() == State.RUNNING) return running();
+		BlockPos open = walk.doorLeftOpen();
+		if (open != null) gate = open;
 		walk.cancel(player);
 		walk = null;
-		if (result.state() != State.SUCCEEDED && walksFor(walkFor) >= 2) skip(walkFor, "no way to it (" + result.reasonCode() + ")");
+		if (result.state() != State.SUCCEEDED && walkCrouched) upright.add(walkFor);
+		else if (result.state() != State.SUCCEEDED && walksFor(walkFor) >= 2) skip(walkFor, "no way to it (" + result.reasonCode() + ")");
 		return null;
 	}
 
@@ -246,7 +305,7 @@ abstract class ServerChoreController implements ServerController {
 		drops.removeIf(id -> !(player.level().getEntity(id) instanceof ItemEntity item) || !item.isAlive());
 		if (drops.isEmpty() || deadline - now < 1_000L) return false;
 		collector = new KillDropCollector(List.copyOf(drops), hands::mayTake, now,
-				Math.min(60_000L, Math.min(5_000L + 1_500L * drops.size(), deadline - now - 500L))).refusingLavaGaps();
+				Math.min(60_000L, Math.min(5_000L + 1_500L * drops.size(), deadline - now - 500L))).refusingLavaGaps().crouched(careful(player, player.position()));
 		drops.clear();
 		return true;
 	}

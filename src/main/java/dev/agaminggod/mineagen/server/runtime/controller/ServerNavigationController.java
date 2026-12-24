@@ -1670,6 +1670,11 @@ public final class ServerNavigationController implements ServerController {
 	static final int DOOR_CLICK_GAP = 5;
 	private BlockPos openedDoor;
 
+	/** The door or gate this walk opened and has not shut again; null for none. */
+	public BlockPos doorLeftOpen() {
+		return openedDoor;
+	}
+
 	/**
 	 * A closed wooden door or fence gate in the next two route cells: stop, look at it, right-click once, as a player
 	 * does.

@@ -99,20 +99,24 @@ try {
 		let wheat = 0;
 		await guarded('new-field', async row => {
 			await kit(['stone_hoe 1', 'wheat_seeds 8', 'water_bucket 1']);
+			// Wheat that stood here before (a village's) is taken out, so every plant counted afterwards is the order's.
+			const old = await changed(`fill ${box()} minecraft:air replace minecraft:wheat`);
+			await run('kill @e[type=item]');
 			await order(row, { job: 'crops', what: 'wheat', count: 8 });
 			wheat = await changed(`fill ${box()} minecraft:wheat[age=7] replace minecraft:wheat`);
-			row.world = { wheat };
+			row.world = { old, wheat };
 			await push(row, wheat >= 8);
 		});
 		if (wheat > 0) await guarded('ripe-field', async row => {
 			await back(); await kit(['stone_hoe 1']);
 			await order(row, { job: 'crops' });
-			row.world = { ripe: wheat, bagWheat: await held('wheat'), replanted: await changed(`fill ${box()} minecraft:wheat[age=7] replace minecraft:wheat[age=0]`) };
+			row.world = { ripe: wheat, bagWheat: await held('wheat'), replanted: await changed(`fill ${box()} minecraft:wheat[age=7] replace minecraft:wheat`) };
 			await push(row, row.world.bagWheat >= wheat && row.world.replanted >= wheat);
 		});
 		const herd = HERDS[index % HERDS.length];
 		await guarded(`${herd.job}-${herd.what}`, async row => {
 			await back(); await run(`kill @e[type=!player,x=${x},y=${feet},z=${z},distance=..48]`);
+			await run('kill @e[type=item]');
 			for (let i = 0; i < 4; i++) {
 				const angle = random() * Math.PI * 2, far = 3 + random() * 6;
 				await surface(Math.round(x + Math.cos(angle) * far), Math.round(z + Math.sin(angle) * far), `summon minecraft:${herd.what} ~ ~ ~`);

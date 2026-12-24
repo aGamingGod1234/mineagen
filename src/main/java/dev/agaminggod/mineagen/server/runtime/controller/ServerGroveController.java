@@ -11,9 +11,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -30,6 +33,8 @@ public final class ServerGroveController extends ServerChoreController {
 	private static final int MOST_LEAVES = 24;
 	private static final Set<String> SOIL = Set.of("minecraft:grass_block", "minecraft:dirt", "minecraft:podzol", "minecraft:coarse_dirt", "minecraft:rooted_dirt", "minecraft:moss_block");
 
+	private static final Set<String> ENDS_JOB = Set.of("AGENT_DEAD", "DAMAGE_TAKEN", "HOSTILE_NEAR", "LAVA_AHEAD", "LAVA_OPENED", "INVENTORY_FULL");
+
 	private final String species;
 	private final int asked;
 	private final Map<BlockPos, BlockState> logs = new HashMap<>();
@@ -39,6 +44,9 @@ public final class ServerGroveController extends ServerChoreController {
 	private ServerVeinController felling;
 	private BlockPos base;
 	private String kind;
+	/** Items that lay round the tree before it was felled: somebody else's. */
+	private Set<UUID> lying = Set.of();
+	private boolean paused;
 	private int felled, planted, leavesCut;
 	/** The felled tree's place still to be planted, and its species. */
 	private BlockPos stump;
@@ -59,12 +67,23 @@ public final class ServerGroveController extends ServerChoreController {
 				cursor.set(x, y, z);
 				boolean remembered = logs.containsKey(cursor) || leaves.containsKey(cursor) || saplings.contains(cursor) || soils.contains(cursor);
 				BlockState live = level.getBlockState(cursor);
-				if (!remembered && !(speciesOf(live) != null || SOIL.contains(blockId(live)) && level.getBlockState(cursor.above()).canBeReplaced())) continue;
+				if (!remembered && (live.isAir() || !matters(player, live, cursor))) continue;
 				BlockPos at = cursor.immutable();
 				BlockState seen = known(player, at);
 				if (seen != null) take(player, at, seen);
 			}
 		}
+	}
+
+	/** Live blocks only save sight checks: leaves count beside a log or within an arm's reach, soil under open air. */
+	private static boolean matters(ServerPlayer player, BlockState live, BlockPos at) {
+		if (live.is(BlockTags.LEAVES)) {
+			if (at.distSqr(player.blockPosition()) <= 49.0D) return true;
+			for (Direction side : Direction.values()) if (player.level().getBlockState(at.relative(side)).is(BlockTags.LOGS)) return true;
+			return false;
+		}
+		if (live.is(BlockTags.LOGS) || live.is(BlockTags.SAPLINGS)) return speciesOf(live) != null;
+		return player.level().getBlockState(at.above()).canBeReplaced() && SOIL.contains(blockId(live));
 	}
 
 	private void take(ServerPlayer player, BlockPos at, BlockState seen) {
@@ -153,22 +172,43 @@ public final class ServerGroveController extends ServerChoreController {
 		}
 		base = tree;
 		kind = speciesOf(logs.get(tree));
+		lying = java.util.stream.Stream.concat(java.util.stream.Stream.of(base), Direction.Plane.HORIZONTAL.stream().map(side -> base.relative(side, 2)))
+				.flatMap(at -> itemsNear(player, at).stream()).map(net.minecraft.world.entity.Entity::getUUID).collect(Collectors.toSet());
 		felling = new ServerVeinController(tree, VeinPlan.MAX_BLOCKS, remaining(now), now, hands::breakBlock);
 		return fell(player, now);
 	}
 
 	private TickResult fell(ServerPlayer player, long now) {
+		if (paused) {
+			// The body lost health or moved while something else held it: the rest of the tree is a felling of its own.
+			paused = false;
+			felling.cancel(player);
+			scan(player);
+			BlockPos rest = logs.keySet().stream().filter(at -> kind.equals(speciesOf(logs.get(at))) && Math.abs(at.getX() - base.getX()) <= 2
+					&& Math.abs(at.getZ() - base.getZ()) <= 2).min(Comparator.comparingInt((BlockPos at) -> at.getY()).thenComparingDouble(at -> at.distSqr(base))).orElse(null);
+			if (rest == null) return felledOne(player);
+			felling = new ServerVeinController(rest, VeinPlan.MAX_BLOCKS, remaining(now), now, hands::breakBlock);
+		}
 		TickResult result = felling.tick(player, now);
 		if (result.state() == State.RUNNING) return running();
-		felling.cancel(player);
-		felling = null;
-		for (Direction side : Direction.Plane.HORIZONTAL) witness(player, base.relative(side, 2), Set.of());
-		witness(player, base, Set.of());
-		scan(player);
 		if (result.state() != State.SUCCEEDED) {
+			// A hit, a mob, lava or a full bag ends the job; anything else is this tree's own trouble.
+			if (ENDS_JOB.contains(result.reasonCode())) return stop(player, result.reasonCode(), result.message());
+			felling.cancel(player);
+			felling = null;
+			scan(player);
 			skip(base, result.reasonCode() + ": " + result.message());
 			return running();
 		}
+		return felledOne(player);
+	}
+
+	private TickResult felledOne(ServerPlayer player) {
+		felling.cancel(player);
+		felling = null;
+		for (Direction side : Direction.Plane.HORIZONTAL) witness(player, base.relative(side, 2), lying);
+		witness(player, base, lying);
+		scan(player);
 		felled++;
 		leavesCut = 0;
 		stump = base;
@@ -253,12 +293,15 @@ public final class ServerGroveController extends ServerChoreController {
 	private BlockPos openSpot(ServerPlayer player) {
 		Collection<BlockPos> trees = new ArrayList<>(saplings);
 		for (BlockPos log : logs.keySet()) if (!logs.containsKey(log.below())) trees.add(log);
-		return soils.stream().filter(at -> !skipped.containsKey(at) && FarmPlan.spaced(at, trees) && headroom(at))
-				.min(Comparator.comparingDouble(at -> at.distSqr(center))).orElse(null);
+		return soils.stream().filter(at -> !skipped.containsKey(at) && FarmPlan.spaced(at, trees))
+				.sorted(Comparator.comparingDouble(at -> at.distSqr(center))).filter(at -> headroom(player, at)).findFirst().orElse(null);
 	}
 
-	private boolean headroom(BlockPos soil) {
-		for (int up = 1; up <= FarmPlan.TREE_HEADROOM; up++) if (logs.containsKey(soil.above(up)) || leaves.containsKey(soil.above(up))) return false;
+	private static boolean headroom(ServerPlayer player, BlockPos soil) {
+		for (int up = 1; up <= FarmPlan.TREE_HEADROOM; up++) {
+			BlockState above = known(player, soil.above(up));
+			if (above != null && !above.canBeReplaced()) return false;
+		}
 		return true;
 	}
 
@@ -273,6 +316,12 @@ public final class ServerGroveController extends ServerChoreController {
 
 	private static Vec3 sight(ServerPlayer player, BlockPos at, Direction face) {
 		return TargetSightline.block(player.level(), CollisionContext.of(player), player.getEyePosition(), at, player.blockInteractionRange(), face);
+	}
+
+	@Override
+	public void resumed(ServerPlayer player) {
+		super.resumed(player);
+		paused = felling != null;
 	}
 
 	@Override
