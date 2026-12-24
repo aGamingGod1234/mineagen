@@ -18,6 +18,8 @@ import net.minecraft.world.phys.AABB;
 public final class ServerItemPickupController implements ServerController {
 	private static final long DEFAULT_TIMEOUT_MS = 30_000L;
 	private static final double REPLAN_DISTANCE_SQUARED = 1.0D;
+	/** How far down a drop last seen in the air is followed to the seen ground below it. */
+	private static final int SETTLE_BLOCKS = 8;
 
 	private final ItemEntity item;
 	private final ItemStack identity;
@@ -151,6 +153,7 @@ public final class ServerItemPickupController implements ServerController {
 	private TickResult approach(ServerPlayer player, long nowEpochMs, long elapsedMs) {
 		Vec3 seenTarget = dev.agaminggod.mineagen.server.perception.ObservedDrops.position(player, item);
 		if (seenTarget == null) return fail(player, "ITEM_UNAVAILABLE", "Item is out of view and has no recent witnessed drop position");
+		if (!keepLevel && fellOutOfSight(player)) seenTarget = settled(seenTarget, new MinecraftNavigationWorld(player.level(), player));
 		// Only an explicit order has its own knockback holds. Fight and barter walks keep their original stance.
 		MinecraftNavigationWorld terrain = null;
 		if (ROD_STEP && keepLevel && knockbackHolds != null && (step != null || seenTarget.y < startingY - 0.75D && item.onGround())) {
@@ -218,7 +221,14 @@ public final class ServerItemPickupController implements ServerController {
 			stopNavigation(player);
 			return TickResult.running(0.0D);
 		}
-		if (result.state() == State.SUCCEEDED) return atDrop(player);
+		if (result.state() == State.SUCCEEDED) {
+			if (!keepLevel && fellSince(navigationTarget, currentTarget)) {
+				// The walk ended in reach of where the drop was, and it has fallen since: walk to where it is now.
+				stopNavigation(player);
+				return TickResult.running(0.0D);
+			}
+			return atDrop(player);
+		}
 		if (result.state() != State.RUNNING) {
 			BrinkGuard.keepLevel(player, this, false);
 			stopNavigation(player);
@@ -294,6 +304,32 @@ public final class ServerItemPickupController implements ServerController {
 	static boolean awaitingDropLanding(TickResult result, boolean onGround, boolean noGravity, boolean inFluid) {
 		return result.state() == State.FAILED && result.reasonCode().equals("NO_STANDABLE_PATH")
 				&& !onGround && !noGravity && !inFluid;
+	}
+
+	/** Out of view now, and still in the air when last seen. */
+	private boolean fellOutOfSight(ServerPlayer player) {
+		var known = dev.agaminggod.mineagen.server.perception.ObservedDrops.recall(player, item.getUUID());
+		return known != null && !known.landed() && known.tick() < player.level().getGameTime();
+	}
+
+	/**
+	 * Where a drop last seen in the air lies now, as a player reckons it: straight down on the first ground the body has seen.
+	 * Without this a drop that fell behind the lip of a hole stays in reach of the lip, and the body waits there for nothing.
+	 * Over unseen ground, water or a hazard it stays where it was seen.
+	 */
+	static Vec3 settled(Vec3 seen, MinecraftNavigationWorld world) {
+		int x = net.minecraft.util.Mth.floor(seen.x), y = net.minecraft.util.Mth.floor(seen.y), z = net.minecraft.util.Mth.floor(seen.z);
+		for (int feet = y; feet >= y - SETTLE_BLOCKS; feet--) {
+			if (world.cellAt(x, feet, z) != dev.agaminggod.mineagen.client.navigation.WalkabilityView.Cell.CLEAR) return seen;
+			double ground = world.supportHeight(new dev.agaminggod.mineagen.client.navigation.GridPosition(x, feet, z), seen.x, seen.z);
+			if (Double.isFinite(ground)) return ground < seen.y ? new Vec3(seen.x, ground, seen.z) : seen;
+		}
+		return seen;
+	}
+
+	/** A walk plans again on its own only for a drop that moved a block; a shorter fall can still leave the body's reach. */
+	static boolean fellSince(Vec3 walkedTo, Vec3 now) {
+		return walkedTo != null && now.y < walkedTo.y - 0.05D;
 	}
 
 	private static AABB pickupRegion(ServerPlayer player, Vec3 currentTarget) {
