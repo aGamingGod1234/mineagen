@@ -865,9 +865,26 @@ public final class AgentControlScreen extends Screen {
 		x -= 3 + w;
 		ConsoleButton main = consoleButton(Component.literal(label), x, y, w, MissionBoardLayout.ROW, false, () -> submitBoardOperation(operation));
 		main.active = canControl() && AgentControlActions.supports(agent, operation) && (!operation.equals("resume") || canUseAutomation());
-		addRenderableWidget(main);
-		addRenderableWidget(menuButton);
+		String takeLabel = tr("screen.mineagen.board.take_over"), watchLabel = tr("screen.mineagen.board.watch");
+		w = ConsoleButton.fittedWidth(font, takeLabel, false);
+		x -= 3 + w;
+		ConsoleButton take = consoleButton(Component.literal(takeLabel), x, y, w, MissionBoardLayout.ROW, false, () -> enterView("takeover"));
+		w = ConsoleButton.fittedWidth(font, watchLabel, false);
+		x -= 3 + w;
+		ConsoleButton watch = consoleButton(Component.literal(watchLabel), x, y, w, MissionBoardLayout.ROW, false, () -> enterView("spectate"));
+		take.active = watch.active = canControl();
+		for (ConsoleButton button : List.of(watch, take, main, menuButton)) addRenderableWidget(button);
 		return x;
+	}
+
+	/** The same command a player can type; the server answers in chat, so the screen makes way for the view. */
+	private void enterView(String operation) {
+		AgentControlAgent agent = selectedAgent();
+		if (agent == null || minecraft.getConnection() == null) return;
+		minecraft.getConnection().sendCommand(AgentControlCommandBuilder.agent(operation, agent.agentId()));
+		clearKeyDraft();
+		// Not onClose: the screen it was opened from would cover the view.
+		dev.agaminggod.mineagen.client.compat.McClientCompat.setScreen(minecraft, null);
 	}
 
 	private static final int MENU_LINE = 11;
