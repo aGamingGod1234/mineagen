@@ -105,7 +105,7 @@ public final class BridgeIntegrationFindingsVerification {
 
             UUID request = UUID.randomUUID();
             f.manager.stageGoalDraft(new PendingGoalDraft(request, id, PendingGoalDraft.SYSTEM_REQUESTER_ID,
-                    "Get a good pickaxe", List.of("minecraft:iron_pickaxe"), Optional.empty(), DraftIntent.TRANSLATE_START,
+                    "Get an iron pickaxe", List.of("minecraft:iron_pickaxe"), Optional.empty(), DraftIntent.TRANSLATE_START,
                     1_002L, busy.goalRevision(), PendingGoalDraft.expectedGoalIdFor(busy)));
             invoke(f.bridge, "acceptGoalSpecProposal", new Class<?>[]{BridgeEnvelope.class},
                     new BridgeEnvelope(2, "fixture", id.toString(), "goal_spec_proposal", "m", proposal(request)));
