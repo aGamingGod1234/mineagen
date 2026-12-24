@@ -4,8 +4,11 @@ import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.server.runtime.ElapsedTimeAccumulator;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -15,6 +18,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.gamerules.GameRules;
@@ -104,6 +108,14 @@ public final class ServerFollowController implements ServerController {
 	private long thrownAt = -1L;
 	private final List<UUID> drops = new ArrayList<>();
 
+	/** Whether this order itself asks about mobs and hits; not where the order around it does (guard). */
+	private boolean watches = true;
+	private float lastHealth = -1.0F;
+	private float shrugged;
+	private int looks;
+	private Set<UUID> knownMobs;
+	private final Map<UUID, Double> mobDistances = new HashMap<>();
+
 	public ServerFollowController(UUID mateId, String mateName, double distance, Gift gift, long timeoutMs, long startedAt, Hands hands) {
 		this.mateId = Objects.requireNonNull(mateId, "mateId must not be null");
 		this.mateName = Objects.requireNonNull(mateName, "mateName must not be null");
@@ -113,6 +125,12 @@ public final class ServerFollowController implements ServerController {
 		this.timeoutMs = timeoutMs;
 		this.hands = Objects.requireNonNull(hands, "hands must not be null");
 		this.elapsedTime = new ElapsedTimeAccumulator(startedAt);
+	}
+
+	/** For an order that meets the mobs itself. */
+	public ServerFollowController mobsLeftToCaller() {
+		watches = false;
+		return this;
 	}
 
 	@Override
@@ -129,7 +147,9 @@ public final class ServerFollowController implements ServerController {
 						+ (gift.count() == 0 ? "" : ", not " + gift.count()) + "; nothing was given", 0.0D));
 			}
 		}
-		if (thrown > 0 && thrown >= toGive) return afterThrow(player, elapsed);
+		TickResult trouble = trouble(player, elapsed);
+		if (thrown > 0 && thrown >= toGive) return afterThrow(player, elapsed, trouble != null);
+		if (trouble != null) return end(player, partly(trouble));
 		ServerPlayer mate = ((ServerLevel) player.level()).getServer().getPlayerList().getPlayer(mateId);
 		if (mate == null) return end(player, partly(TickResult.failed("PLAYER_LEFT", mateName + " is not on the server any more", progress(elapsed))));
 		if (elapsed >= timeoutMs) return end(player, timeUp(player, mate));
@@ -144,7 +164,7 @@ public final class ServerFollowController implements ServerController {
 			if (lastGround == null || mate.onGround() || mate.isInWater() || mate.onClimbable()) lastGround = mate.position();
 		}
 		double away = player.position().distanceTo(mate.position());
-		if (seen && away <= (leg == null && gift == null ? distance + SLACK : distance) && player.hasLineOfSight(mate)) {
+		if (seen && (leg == null || settled(player)) && away <= (leg == null && gift == null ? distance + SLACK : distance) && player.hasLineOfSight(mate)) {
 			return beside(player, mate, elapsed, tickMs);
 		}
 		if (leg != null) {
@@ -152,6 +172,43 @@ public final class ServerFollowController implements ServerController {
 			if (stopped != null || leg != null) return stopped != null ? stopped : TickResult.running(progress(elapsed));
 		}
 		return setOff(player, mate, seen, away, nowEpochMs, elapsed);
+	}
+
+	/** In the air a walk keeps its keys: let go in the middle of a jump, the hop falls short. */
+	static boolean settled(ServerPlayer player) {
+		return player.onGround() || player.isInWater() || player.isInLava() || player.onClimbable() || player.isPassenger();
+	}
+
+	/** What the ordinary travel asks on its way, asked beside the player and on the straight walk to them too: a hit, or a mob that comes for the body. */
+	private TickResult trouble(ServerPlayer player, long elapsed) {
+		float health = player.getHealth(), lost = lastHealth < 0.0F ? 0.0F : lastHealth - health;
+		lastHealth = health;
+		if (!watches || leg != null && !legNear) return null;
+		if (lost > 1.0E-3F) {
+			var source = player.getLastDamageSource();
+			boolean fromEntity = source != null && source.getEntity() != null;
+			if (!TravelStops.shrugsOff(source == null ? null : source.getMsgId(), fromEntity, lost, shrugged, health, ServerTravelController.DEFAULT_MIN_HEALTH)) {
+				return TickResult.failed("TRAVEL_DAMAGED", String.format(Locale.ROOT, "With %s: took %.1f damage (%s%s); health %.1f", mateName, lost,
+						source == null ? "unknown" : source.getMsgId(), fromEntity ? " from " + BuiltInRegistries.ENTITY_TYPE.getKey(source.getEntity().getType()) : "", health), progress(elapsed));
+			}
+			shrugged += lost;
+		}
+		if (looks++ % 5 != 0) return null;
+		List<Mob> hostiles = ServerTravelController.hostiles(player);
+		if (knownMobs == null) {
+			knownMobs = new HashSet<>();
+			for (Mob mob : hostiles) knownMobs.add(mob.getUUID());
+		}
+		for (Mob mob : hostiles) {
+			double away = mob.distanceTo(player);
+			Double previous = mobDistances.put(mob.getUUID(), away);
+			String type = BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
+			if (!TravelStops.stopsFor(knownMobs.contains(mob.getUUID()), away, previous, mob.getTarget() == player, type)
+					|| TravelStops.cannotReach(player, mob) || TravelStops.passes(player, mob, leg != null, false)) continue;
+			return TickResult.failed("HOSTILE_NEAR", String.format(Locale.ROOT, "With %s: %s %s %.1f blocks away at %.1f,%.1f,%.1f%s", mateName, type, mob.getUUID(), away,
+					mob.getX(), mob.getY(), mob.getZ(), mob.getTarget() == player ? ", targeting you" : ""), progress(elapsed));
+		}
+		return null;
 	}
 
 	/** Beside the player: stand, face them, and hand over what was asked. */
@@ -186,7 +243,7 @@ public final class ServerFollowController implements ServerController {
 	}
 
 	/** Watches the throw: over once it is off the ground or the wait is up, and backs off a drop it would take back itself. */
-	private TickResult afterThrow(ServerPlayer player, long elapsed) {
+	private TickResult afterThrow(ServerPlayer player, long elapsed, boolean hurried) {
 		if (!player.isAlive()) return end(player, TickResult.failed("AGENT_DEAD", "Agent player died", 1.0D));
 		ServerLevel level = (ServerLevel) player.level();
 		int lying = 0;
@@ -199,7 +256,7 @@ public final class ServerFollowController implements ServerController {
 			at = drop.position();
 			if (Math.hypot(at.x - player.getX(), at.z - player.getZ()) < OWN_PICKUP && Math.abs(at.y - player.getY()) < 2.0D) tooNear = true;
 		}
-		if (lying > 0 && elapsed - thrownAt < TAKE_MS && elapsed < timeoutMs) {
+		if (lying > 0 && !hurried && elapsed - thrownAt < TAKE_MS && elapsed < timeoutMs) {
 			stand(player, tooNear);
 			return TickResult.running(0.95D);
 		}
@@ -213,7 +270,7 @@ public final class ServerFollowController implements ServerController {
 
 	/** Goes on with the walk, turning to where the player is now; null while it walks or once it ended without news for the AI. */
 	private TickResult walkOn(ServerPlayer player, ServerPlayer mate, boolean seen, double away, long nowEpochMs, long elapsed) {
-		if (elapsed - legStart >= REAIM_MS) {
+		if (elapsed - legStart >= REAIM_MS && settled(player)) {
 			if (seen) {
 				boolean outOfReach = legNear && !nearWalk(player, away);
 				if (legByBar || outOfReach || lastGround.distanceTo(legGoal) > Math.max(1.5D, 0.3D * away)) {
