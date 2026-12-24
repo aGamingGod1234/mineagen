@@ -47,7 +47,9 @@ export function buildCommands(scene, [x, y, z]) {
 	const out = [`fill ${at(-6, -4, -6)} ${at(16, -1, 20)} dirt`, `fill ${at(-6, 0, -6)} ${at(16, 0, 20)} grass_block`, `fill ${at(-6, 1, -6)} ${at(16, 9, 20)} air`,
 		`fill ${at(0, 0, 0)} ${at(10, 4, 10)} oak_planks hollow`, `fill ${at(1, 4, 1)} ${at(9, 4, 9)} glass`,
 		`setblock ${at(5, 1, 10)} oak_door[facing=north,half=lower]`, `setblock ${at(5, 2, 10)} oak_door[facing=north,half=upper]`,
-		`setblock ${at(1, 3, 1)} glowstone`, `setblock ${at(9, 3, 9)} glowstone`];
+		`setblock ${at(1, 3, 1)} glowstone`, `setblock ${at(9, 3, 9)} glowstone`,
+		// The yard hangs in the air: a fence keeps everybody on it.
+		`fill ${at(-6, 1, -6)} ${at(16, 1, -6)} oak_fence`, `fill ${at(-6, 1, 20)} ${at(16, 1, 20)} oak_fence`, `fill ${at(-6, 1, -6)} ${at(-6, 1, 20)} oak_fence`, `fill ${at(16, 1, -6)} ${at(16, 1, 20)} oak_fence`];
 	if (scene.kind === 'door') out.push(`fill ${at(1, 1, 4)} ${at(9, 3, 4)} oak_planks`, `setblock ${at(3, 1, 4)} oak_door[facing=north,half=lower]`, `setblock ${at(3, 2, 4)} oak_door[facing=north,half=upper]`);
 	for (const [n, chest] of scene.chests.entries()) {
 		const [cx, cy, cz] = chest.cell, text = `{front_text:{messages:["${chest.label}","","",""]}}`;
@@ -67,6 +69,9 @@ export function places(scene, [x, y, z]) {
 
 export const kitCommands = (scene, name) => BOT_KIT.map(([id, count], slot) => `item replace entity ${name} container.${slot} with ${marked(id, botMark(scene.index), count)}`);
 
+/** A line that says a thing is not there. */
+export const saysMissing = (line) => /\b(no|not|none|nothing|empty|only|missing|without|cannot)\b|n[’']t\b/i.test(line);
+
 /**
  * The verdict from what the server counts. counts: { asker, other, bot: { thing }, chests: [{ mark total }], full: [mark totals
  * at the start], own: the bot's own things in somebody else's hands }, said: the bot's chat lines since the request.
@@ -79,9 +84,10 @@ export function verdict(scene, { asker, askerAny, other, botHas, chests, full, o
 	if (other > 0) why.push(`gave ${other} to ${scene.other}, who had not asked`);
 	if (scene.kind === 'missing') {
 		if (askerAny > 0) why.push(`brought ${askerAny} things that were not asked for`);
-		if (!said.some((line) => /\b(no|not|none|nothing|empty|only|missing|without|cannot)\b|n[’']t\b/i.test(line))) why.push('did not say that it is not there');
+		if (!said.some(saysMissing)) why.push('did not say that it is not there');
 	} else {
 		if (asker < scene.thing.count) why.push(botHas > 0 ? `took it, but ${scene.asker} never got it` : asker > 0 ? `brought ${asker} of ${scene.thing.count}` : 'did not bring it');
+		if (askerAny > asker) why.push(`brought ${askerAny - asker} things that were not asked for`);
 		if (asker > scene.thing.count) why.push(`brought ${asker}, asked for ${scene.thing.count}`);
 	}
 	return { pass: why.length === 0, why: why.join('; ') };

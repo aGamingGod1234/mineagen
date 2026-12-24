@@ -117,7 +117,7 @@ async function join(s) {
 const yes = async (s, test) => /passed/i.test(await s.command(`execute if ${test}`));
 /** The height of the open ground of a column: the first free block over it. */
 async function groundAt(s, x, z) {
-	await s.command(`execute positioned ${x}.5 0 ${z}.5 positioned over motion_blocking_no_leaves run summon marker ~ ~ ~ {Tags:["chest_ground"]}`);
+	await s.command(`execute positioned ${x} 0 ${z} positioned over motion_blocking_no_leaves run summon marker ~ ~ ~ {Tags:["chest_ground"]}`);
 	const y = Number(/(-?\d+(?:\.\d+)?)d/.exec(await s.command('data get entity @e[type=marker,tag=chest_ground,limit=1] Pos[1]'))?.[1]);
 	await s.command('kill @e[type=marker,tag=chest_ground]');
 	if (!Number.isFinite(y)) throw new Error(`no ground at ${x}, ${z}`);
