@@ -1,0 +1,45 @@
+# Throwaway branch only, never for main: breaks lines on purpose and records which check notices.
+name: Break lines, AI side
+on:
+  push:
+    branches: [wave3/empty-tests-ai-runs]
+permissions:
+  contents: read
+concurrency:
+  group: break-lines-ai
+  cancel-in-progress: false
+jobs:
+  groups:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.g.outputs.list }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: g
+        run: echo "list=$(node -p "JSON.stringify(Object.keys(JSON.parse(fs.readFileSync('scripts/quality/break-lines/plan-ai.json'))))")" >> "$GITHUB_OUTPUT"
+  break:
+    needs: groups
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.groups.outputs.list) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: coordinator/package-lock.json
+      - run: cd coordinator && npm ci --ignore-scripts --omit=dev --no-audit --no-fund --prefer-offline && node scripts/prepare-owned-job.mjs
+      - run: node scripts/quality/break-lines/ai.mjs ${{ matrix.group }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: break-${{ matrix.group }}
+          path: break-out
