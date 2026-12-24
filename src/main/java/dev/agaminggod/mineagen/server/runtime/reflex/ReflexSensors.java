@@ -417,20 +417,29 @@ public final class ReflexSensors {
 	static Mob drawnAt(ServerPlayer player, ObservationVisibility.Frame frame) {
 		Vec3 body = player.getBoundingBox().getCenter();
 		Mob nearest = null;
-		double best = Double.POSITIVE_INFINITY;
+		Mob thrower = null;
+		double best = Double.POSITIVE_INFINITY, tridentBest = best;
 		for (Mob mob : player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(DRAW_RANGE), Mob::isAlive)) {
 			boolean drawing = mob.isUsingItem() && mob.getUseItem().getItem() instanceof BowItem;
 			double distance = player.distanceTo(mob);
 			boolean loaded = mob instanceof CrossbowAttackMob && distance < CROSSBOW_RANGE && (loaded(mob.getMainHandItem()) || loaded(mob.getOffhandItem()));
-			if (!aims(drawing, mob.getTicksUsingItem(), loaded, mob.getTarget() == player) && !TridentBeat.throwing(mob, player)) continue;
-			if (distance > DRAW_RANGE || distance >= best) continue;
+			boolean trident = TridentBeat.lifted(mob, player);
+			if (!trident && !aims(drawing, mob.getTicksUsingItem(), loaded, mob.getTarget() == player)) continue;
+			if (distance > DRAW_RANGE || distance >= (trident ? tridentBest : best)) continue;
 			if (!headTurnedTo(mob.getYHeadRot(), mob.position(), body, DRAW_AIM_DEGREES)) continue;
 			if (!frame.canSeeEntity(mob)) continue;
-			best = distance;
-			nearest = mob;
+			if (trident) {
+				tridentBest = distance;
+				thrower = mob;
+			} else {
+				best = distance;
+				nearest = mob;
+			}
 		}
-		if (nearest instanceof net.minecraft.world.entity.monster.zombie.Drowned) TridentBeat.log(player, nearest);
-		return nearest;
+		// Only the nearest thrower's beat counts: two out of step would leave the shield up without a gap until the rule times out.
+		if (thrower == null || tridentBest >= best || !TridentBeat.due(thrower.getTicksUsingItem())) return nearest;
+		TridentBeat.log(player, thrower);
+		return thrower;
 	}
 
 	/**

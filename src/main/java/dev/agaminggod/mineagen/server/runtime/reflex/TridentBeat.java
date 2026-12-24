@@ -30,10 +30,10 @@ final class TridentBeat {
 	private TridentBeat() {
 	}
 
-	/** Whether {@code mob} is about to throw its trident at a body that has a shield in hand. */
-	static boolean throwing(Mob mob, ServerPlayer player) {
+	/** Whether {@code mob} has its trident up at a body that has a shield in hand; {@link #due} says when it throws. */
+	static boolean lifted(Mob mob, ServerPlayer player) {
 		if (!(mob instanceof Drowned) || !mob.isUsingItem() || !mob.getUseItem().is(Items.TRIDENT) || mob.getTarget() != player
-				|| !due(mob.getTicksUsingItem()) || !dev.agaminggod.mineagen.server.Switches.get("body.tridentBeat")) return false;
+				|| !dev.agaminggod.mineagen.server.Switches.get("body.tridentBeat")) return false;
 		return player.getOffhandItem().is(Items.SHIELD) || player.getMainHandItem().is(Items.SHIELD);
 	}
 

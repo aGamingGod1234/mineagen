@@ -17,6 +17,9 @@ public final class TridentBeatVerification {
 			check(!TridentBeat.due(thrown + 10) && !TridentBeat.due(thrown + 20), "down between two throws");
 		}
 		check(TridentBeat.due(3 * 41) && TridentBeat.due(3 * 41 - 10), "two throws missed for want of sight shift the beat by two ticks");
+		int up = 0, longest = 0;
+		for (int ticks = 0; ticks < 400; ticks++) longest = Math.max(longest, up = TridentBeat.due(ticks) ? up + 1 : 0);
+		check(longest <= 17, "one thrower always leaves a gap, so the shield never nears its 200-tick limit; longest " + longest);
 		check(TridentBeat.RAISE_BEFORE >= 5 + 5, "time to raise the shield and to turn");
 		return assertions;
 	}
