@@ -330,6 +330,8 @@ public final class ServerDigController implements ServerController {
 	private float lastHealth = Float.NaN;
 	/** body.loneMob: whether the order's owner fights one weak mob that comes here ({@link #meetsLoneMobs}). */
 	private java.util.function.BooleanSupplier meetsLone = () -> false;
+	/** The game tick health was last read at. */
+	private long healthAt;
 	/** Each sensed hostile's distance when first sensed and at the last check, for {@link #stopsDig}. */
 	private final java.util.Map<java.util.UUID, double[]> hostileDistances = new java.util.HashMap<>();
 	private float startHealth = Float.NaN;
@@ -489,6 +491,7 @@ public final class ServerDigController implements ServerController {
 				|| player.isInLava() || player.isUnderWater() || threat(player, false) != null) return result;
 		heldEnd = result;
 		heldHealth = player.getHealth() + player.getAbsorptionAmount();
+		healthAt = player.level().getGameTime();
 		return TickResult.running(progress(player));
 	}
 
@@ -502,6 +505,7 @@ public final class ServerDigController implements ServerController {
 		float health = player.getHealth() + player.getAbsorptionAmount();
 		if (health < heldHealth - 0.01F) return stop(player, "DAMAGE_TAKEN", "Took " + fmt(heldHealth - health) + " damage; health " + fmt(player.getHealth()));
 		heldHealth = health;
+		healthAt = player.level().getGameTime();
 		return null;
 	}
 
@@ -582,6 +586,7 @@ public final class ServerDigController implements ServerController {
 						+ (pattern.down() ? "stairs_up" : "stairs_down") + " or leave pattern out"), progress(player));
 			lastHealth = player.getHealth();
 			startHealth = lastHealth;
+			healthAt = player.level().getGameTime();
 			// A same-column x/z goal has no bearing; plan() still steers toward any horizontal displacement.
 			if (heading == null) heading = player.getDirection();
 			if (ordered == null && pattern == Pattern.TUNNEL && targetX == null && targetZ == null) ordered = heading;
@@ -793,8 +798,8 @@ public final class ServerDigController implements ServerController {
 
 	@Override
 	public void resumed(ServerPlayer player) {
-		// The defence met the mob first: what that fight cost was its own, as on a walk. Low health still stops the dig.
-		if (meetsLone.getAsBoolean()) {
+		// The defence met the mob first: what its blows cost was that fight's own. Any other hurt, and low health, still stops the dig.
+		if (meetsLone.getAsBoolean() && WeakHits.onlySince(player, healthAt)) {
 			lastHealth = player.getHealth();
 			heldHealth = player.getHealth() + player.getAbsorptionAmount();
 		}
@@ -863,6 +868,16 @@ public final class ServerDigController implements ServerController {
 		meetsLone = owner;
 	}
 
+	/**
+	 * The defence left the body off the dig: the dig's end so far, for the owner to walk back and dig on, or null when
+	 * the dig itself goes on from here: it was hurt by more than a weak mob, or it is on its way out of water or down a drop.
+	 */
+	TickResult movedOff(ServerPlayer player) {
+		if (!meetsLone.getAsBoolean() || !WeakHits.onlySince(player, healthAt) || gettingOut() || player.isUnderWater() || heldEnd != null || pendingCode != null
+				|| plannedFall > 0.0F || phase == Phase.SHAFT_FALL) return null;
+		return TickResult.failed("DIG_STUCK", summary(player, "The defence moved the body off the dig"), 0.0D);
+	}
+
 	private TickResult danger(ServerPlayer player) {
 		float health = player.getHealth();
 		boolean gettingOut = gettingOut();
@@ -876,6 +891,7 @@ public final class ServerDigController implements ServerController {
 			}
 		}
 		lastHealth = health;
+		healthAt = player.level().getGameTime();
 		// Stopping now would leave the body under water: mobs are the way out's own to judge, the rest waits for dry ground.
 		if (gettingOut) return null;
 		// Eyes under water: the breath is running out, so the model decides.

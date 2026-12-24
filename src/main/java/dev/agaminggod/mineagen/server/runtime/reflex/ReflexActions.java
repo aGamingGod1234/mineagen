@@ -922,7 +922,7 @@ final class ReflexActions {
 			}
 			boolean shield = player.getOffhandItem().is(Items.SHIELD) || player.getMainHandItem().is(Items.SHIELD);
 			Entity shot = ReflexSensors.incomingShot(player, SHIELD_SHOT_SECONDS);
-			HotbarWeapons.takeFromBag(player);
+			if (closing != null || meleeFocus(player, context.focus()) != null) HotbarWeapons.takeFromBag(player);
 			int weapon = HotbarWeapons.bestSlotOrNone(player);
 			if (startSlot < 0) startSlot = player.getInventory().getSelectedSlot();
 			int slot = weapon >= 0 && !player.getMainHandItem().is(Items.SHIELD) ? weapon : player.getInventory().getSelectedSlot();

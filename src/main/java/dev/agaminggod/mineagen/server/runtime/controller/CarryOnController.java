@@ -82,6 +82,10 @@ public final class CarryOnController implements ServerController {
 	private final Set<UUID> knownFromStart = new HashSet<>();
 	/** Health at the last look on the way back to a dig. */
 	private float healthSeen;
+	private long healthSeenAt;
+	/** With body.loneMob, where the dig last had the body on its feet, and whether the defence left it somewhere else. */
+	private BlockPos digging;
+	private boolean movedOff;
 	private BlockPos leftTable;
 	/** Why the last mob was not dealt with, for the model. */
 	private String leftToModel;
@@ -121,7 +125,20 @@ public final class CarryOnController implements ServerController {
 			for (Mob mob : strangers(player)) knownFromStart.add(mob.getUUID());
 		}
 		if (between != null) return betweenTick(player, now);
+		if (movedOff) {
+			movedOff = false;
+			TickResult off = deadline - now < CarryOnRules.MIN_LEFT_MS || !(inner instanceof ServerDigController own) ? null : own.movedOff(player);
+			CarryOnRules.Dug sofar = off == null ? null : CarryOnRules.dug(off.message());
+			if (sofar != null) {
+				inner.cancel(player);
+				stopped = off;
+				stoppedAt = digging;
+				dug = sofar;
+				return back(player, now);
+			}
+		}
 		TickResult result = inner.tick(player, now);
+		if (lone && dig && player.onGround()) digging = player.blockPosition();
 		if (result.state() != State.FAILED || !player.isAlive() || deadline - now < CarryOnRules.MIN_LEFT_MS) return report(result);
 		CarryOnRules.Dug done = dig ? CarryOnRules.dug(result.message()) : null;
 		if (dig && done == null) return report(result);
@@ -193,10 +210,10 @@ public final class CarryOnController implements ServerController {
 		return -1;
 	}
 
-	/** A weapon on the hotbar, or one in the backpack and a slot it may take. */
+	/** A weapon on the hotbar, or one in the backpack that the defence and the fight take out (fight.bagSword) and a slot it may take. */
 	static boolean canDraw(ServerPlayer player) {
 		int from = weaponSlot(player);
-		return from >= 0 && (from < 9 || HotbarWeapons.room(player) >= 0);
+		return from >= 0 && (from < 9 || dev.agaminggod.mineagen.server.Switches.get("fight.bagSword") && HotbarWeapons.room(player) >= 0);
 	}
 
 	/** Takes a backpack weapon onto the hotbar. */
@@ -294,6 +311,7 @@ public final class CarryOnController implements ServerController {
 		if (doing == Between.BACK) {
 			float before = healthSeen;
 			healthSeen = player.getHealth();
+			healthSeenAt = player.level().getGameTime();
 			if (healthSeen < before - 0.01F) return TickResult.failed("DAMAGE_TAKEN", String.format(Locale.ROOT, "Took %.1f damage on the way back to the dig; health %.1f",
 					before - healthSeen, healthSeen), 0.0D);
 		}
@@ -343,7 +361,9 @@ public final class CarryOnController implements ServerController {
 		} catch (AgentDomainException refused) {
 			result = TickResult.failed(refused.code(), String.valueOf(refused.getMessage()), 0.0D);
 		}
-		if (result.state() == State.RUNNING && doing == Between.FIGHT && !bailingOut() && !player.blockPosition().closerThan(stoppedAt, mobs ? CarryOnRules.LEASH : LONE_LEASH))
+		if (result.state() == State.RUNNING && doing == Between.FIGHT && !bailingOut() && !player.blockPosition().closerThan(stoppedAt, mobs ? CarryOnRules.LEASH : LONE_LEASH)
+				// A blow can throw the body that far: a mob still in reach is fought, not walked away from.
+				&& (mobs || player.distanceTo(facing) > CarryOnRules.IN_REACH))
 			result = TickResult.failed("APPROACH_BLOCKED", "it would not come", 0.0D);
 		if (result.state() == State.RUNNING) return TickResult.running(stopped.progress());
 		if (!player.isAlive()) return report(result);
@@ -407,6 +427,7 @@ public final class CarryOnController implements ServerController {
 		if (dig && !player.blockPosition().equals(stoppedAt)) {
 			doing = Between.BACK;
 			healthSeen = player.getHealth();
+			healthSeenAt = player.level().getGameTime();
 			between = hands.back(stoppedAt, Math.min(BACK_MS, deadline - now));
 			return TickResult.running(stopped.progress());
 		}
@@ -470,7 +491,14 @@ public final class CarryOnController implements ServerController {
 
 	@Override
 	public void resumed(ServerPlayer player) {
-		if (between != null) between.resumed(player);
-		else inner.resumed(player);
+		if (between != null) {
+			between.resumed(player);
+			// The defence fought on the way back: what a weak mob's blows cost was that fight's own.
+			if (lone && !mobs && doing == Between.BACK && fights < CarryOnRules.MAX_FIGHTS && WeakHits.onlySince(player, healthSeenAt)) healthSeen = player.getHealth();
+			return;
+		}
+		// Its step was checked from where it stood: from anywhere else the body goes back first.
+		movedOff = lone && dig && digging != null && !player.blockPosition().closerThan(digging, 2.0D);
+		inner.resumed(player);
 	}
 }

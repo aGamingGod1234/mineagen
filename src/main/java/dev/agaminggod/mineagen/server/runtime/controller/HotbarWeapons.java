@@ -52,17 +52,23 @@ public final class HotbarWeapons {
 	/** A sword, an axe or a spear: the ranks a fight wants in hand. */
 	private static final int ARMED = 2;
 
-	/** The hotbar slot a weapon may take: an empty one, else plain material or a spare stack of blocks, else the last stack of blocks. Never food, tools, buckets or pearls. */
+	/** The hotbar slot a weapon may take: an empty one, else plain material (torches and sand too), else a spare stack of full blocks. Never the only one, which a wall or a plug needs, nor food, tools, buckets or pearls. */
 	static int room(ServerPlayer player) {
 		List<Room> hotbar = new ArrayList<>(9);
 		boolean busy = player.isUsingItem() && player.getUsedItemHand() == net.minecraft.world.InteractionHand.MAIN_HAND;
 		for (int slot = 0; slot < 9; slot++) {
 			ItemStack stack = player.getInventory().getItem(slot);
 			hotbar.add(busy && slot == player.getInventory().getSelectedSlot() ? Room.KEEP : stack.isEmpty() ? Room.EMPTY
-					: stack.getItem() instanceof net.minecraft.world.item.BlockItem ? Room.BLOCKS
+					: stack.getItem() instanceof net.minecraft.world.item.BlockItem block ? walls(player, block) ? Room.BLOCKS : Room.MATERIAL
 					: stack.getMaxStackSize() == 64 && !stack.has(net.minecraft.core.component.DataComponents.FOOD) && !stack.is(ItemTags.ARROWS) ? Room.MATERIAL : Room.KEEP);
 		}
 		return room(hotbar);
+	}
+
+	/** Blocks the body builds a wall or a plug with. */
+	private static boolean walls(ServerPlayer player, net.minecraft.world.item.BlockItem item) {
+		return item.getBlock().defaultBlockState().isCollisionShapeFullBlock(player.level(), player.blockPosition())
+				&& !(item.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) && !(item.getBlock() instanceof net.minecraft.world.level.block.EntityBlock);
 	}
 
 	enum Room { EMPTY, MATERIAL, BLOCKS, KEEP }
@@ -70,7 +76,7 @@ public final class HotbarWeapons {
 	static int room(List<Room> hotbar) {
 		for (Room kind : new Room[] {Room.EMPTY, Room.MATERIAL, Room.BLOCKS}) {
 			int slot = hotbar.lastIndexOf(kind);
-			if (slot >= 0) return slot;
+			if (slot >= 0 && (kind != Room.BLOCKS || hotbar.indexOf(kind) != slot)) return slot;
 		}
 		return -1;
 	}
