@@ -201,8 +201,9 @@ export class ModelNotebook {
 		timer.unref?.();
 		this.#held.set(agentId, timer);
 	}
-	/** Saves what the disk refused before, of one agent or all; throws while it still refuses. */
+	/** Saves what the disk refused before, of one agent or all; throws while it still refuses one, after trying each. */
 	async flush(agentId) {
+		let refused = null;
 		for (const held of agentId === undefined ? [...this.#held.keys()] : [agentId]) {
 			const pending = (this.#pending.get(held) ?? Promise.resolve()).catch(() => {}).then(async () => {
 				if (!this.#held.has(held)) return;
@@ -210,8 +211,10 @@ export class ModelNotebook {
 				this.#release(held);
 			});
 			this.#pending.set(held, pending);
-			await pending.finally(() => { if (this.#pending.get(held) === pending) this.#pending.delete(held); });
+			await pending.catch((error) => { refused ??= error; });
+			if (this.#pending.get(held) === pending) this.#pending.delete(held);
 		}
+		if (refused !== null) throw refused;
 	}
 	/** flush() for an owner that stops: nothing is tried again after it. */
 	async close() {
