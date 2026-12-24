@@ -27,6 +27,7 @@ import { liveRecord, unshownTickRate } from './watch-replay.mjs';
 import { gameClockFromObservations } from '../../coordinator/src/game-clock.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { damageCounter, damageEvidence, deathCounter, deathEvidence, recordDamageEvidence, statCounter } from './lib/damage-counter.mjs';
+import { crystalTargets, fightLifecycle } from './lib/fight-lifecycle.mjs';
 import { finishRun, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -149,7 +150,7 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 			runtime.onActionResult(record, ev.payload);
 			s.bridge.send('action_result_ack', record.agentId, { goalRevision: record.goalRevision, actionId: ev.payload.actionId }).catch(() => {});
 		});
-		let calls = 0, harnessErrors = 0, staleRefusals = 0, liveStale = 0, runDeathsBefore = null, lastCommand = null;
+		let calls = 0, harnessErrors = 0, staleRefusals = 0, liveStale = 0, lifecycle = null, lastCommand = null;
 		// Every scripted command takes the path a model's command takes (runtime.execute), reflexes and vetting included.
 		const act = async (actionType, args, reflexes) => {
 			// A long crystal sequence runs many commands between loop passes: endermen are cleared before each one too.
@@ -162,12 +163,13 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 			// command sent just as it died is refused stale too, and that death is a FAIL, not invalid evidence). Whether the
 			// body lived is judged when the refusal comes, so a refusal before a later death still counts against the harness.
 			if (r?.reasonCode === 'FIXTURE_ERROR') harnessErrors += 1;
-			else if (/^STALE_/.test(String(r?.reasonCode ?? ''))) {
-				staleRefusals += 1;
+			const stale = /^STALE_/.test(String(r?.reasonCode ?? ''));
+			if (stale) staleRefusals += 1;
+			await lifecycle.afterAction(r);
+			if (stale) {
 				const raw = await s.observe().catch(() => null);
-				const deathsNow = await readDeaths().catch(() => null);
-				const died = raw === null || raw.player?.dead === true || raw.status === 'PLAYER_DEAD' || (raw.world?.dimension && raw.world.dimension !== 'minecraft:the_end')
-					|| Number.isInteger(deathsNow) && Number.isInteger(runDeathsBefore) && deathsNow > runDeathsBefore;
+				// A lost observation alone cannot excuse a stale command.
+				const died = raw?.player?.dead === true || raw?.status === 'PLAYER_DEAD' || (raw?.world?.dimension && raw.world.dimension !== 'minecraft:the_end');
 				if (!died) liveStale += 1;
 			}
 			// Anything but a success is not retried in a tight loop.
@@ -203,7 +205,7 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 		const readDealt = await statCounter(text => s.command(text), AGENT, 'qo_dealt', 'minecraft.custom:minecraft.damage_dealt');
 		for (let run = 1; run <= repeats; run++) {
 			const row = { run, room: results.arm, startedAt: Date.now() };
-			harnessErrors = 0; staleRefusals = 0; liveStale = 0; runDeathsBefore = null;
+			harnessErrors = 0; staleRefusals = 0; liveStale = 0; lifecycle = null;
 			results.runs.push(row);
 			try {
 				await s.normalRate();
@@ -236,7 +238,7 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 				for (let wait = 0; wait < 40 && !(latest?.reflexes?.rules ?? []).some(rule => /^default-/.test(rule.id) && /breath|void|gaze|ender/.test(rule.id)); wait++) { await s.observe(); await sleep(250); }
 				row.armed = (latest?.reflexes?.rules ?? []).map(rule => rule.id);
 				const deathsBefore = await readDeaths(), damageBefore = await readDamage(), dealtBefore = await readDealt().catch(() => null);
-				runDeathsBefore = deathsBefore;
+				lifecycle = fightLifecycle(deathsBefore, readDeaths);
 				await s.fastRate();
 				// The window is world ticks, not wall time: a server that cannot hold 20 TPS still plays the full game minutes.
 				const now = () => s.clock.now(), wall0 = Date.now(), timer = await s.gameTimer({ worldTicks: true }), t0 = now();
@@ -289,6 +291,7 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 				// crystal seen is remembered; each standing one is shot from a spot it can be hit from, and a caged one is opened
 				// first (pillar beside the cage, break the lowest side bars, shaft down, shoot from the ground through the gap).
 				const seenCrystals = new Map();
+				const availableCrystals = crystalTargets(OLD_PERCH ? 30 : 10);
 				// A sample whose entities are carried from memory says nothing new (rememberEndCrystals skips it too), and a
 				// crystal once broken stays broken: the sample right after the shot can still list it.
 				const remember = (rows, o = null) => {
@@ -601,11 +604,7 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 						if (now() - lastFetch > 45000) { lastFetch = now(); await fetchWater(); }
 					}
 					if (await recover(o, me)) return true;
-					let standing = [...seenCrystals.values()].filter(c => !c.gone && !c.gaveUp);
-					// Given up on every one left: try them again after a while (the body and the dragon have moved). With no swing at
-					// a perch while one stands (it heals the dragon), the wait is a third as long.
-					if (standing.length === 0 && passes % (OLD_PERCH ? 30 : 10) === (OLD_PERCH ? 29 : 9)) for (const c of seenCrystals.values()) if (!c.gone) Object.assign(c, { gaveUp: false, tries: 0, spot: 0, cageTries: 0 });
-					standing = [...seenCrystals.values()].filter(c => !c.gone && !c.gaveUp);
+					const standing = availableCrystals(seenCrystals.values(), passes);
 					if (standing.length === 0) return false;
 					const d = c => Math.hypot(c.x - me.x, c.z - me.z);
 					const c = standing.sort((a, b) => (CAGED_FIRST ? b.caged - a.caged : a.caged - b.caged) || d(a) - d(b))[0];
@@ -737,8 +736,14 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 								lastTrack = now();
 								pr.track.push({ t, phase, hp: me.health, me: [me.x, me.y, me.z].map(v => +v.toFixed(1)), head: perch?.head ? [perch.head.x, perch.head.y, perch.head.z] : null });
 							}
-							if (await perchStep(o, me, o.entities ?? [])) continue;
-							await waitLook(me);
+							try {
+								if (await perchStep(o, me, o.entities ?? [])) continue;
+								await waitLook(me);
+							} catch (error) {
+								if (!lifecycle.isDeath(error)) throw error;
+								dead = true;
+								break;
+							}
 							await s.clock.sleep(500);
 						}
 						tracing = null;
@@ -766,70 +771,75 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 					}
 				};
 				if (PERCH) await perchRoom();
-				while (!PERCH && await inWindow()) {
-					// The raw sample decides death: a dead body's sample may not adapt, and it respawns in the Overworld.
-					if (NO_ENDERMEN) await end(s, 'kill @e[type=minecraft:enderman]').catch(() => {});
-					const raw = await s.observe().catch(() => null);
-					// A lost sample feeds no reflex and shows no fall: counted, and more than two make the run invalid evidence.
-					if (raw === null) observeMisses += 1;
-					if (raw && (raw.player?.dead === true || raw.status === 'PLAYER_DEAD' || (raw.world?.dimension && raw.world.dimension !== 'minecraft:the_end'))) { dead = true; break; }
-					const deathsNow = await readDeaths().catch(() => null);
-					if (Number.isInteger(deathsNow) && Number.isInteger(deathsBefore) && deathsNow > deathsBefore) { dead = true; break; }
-					let o = null;
-					try { o = raw ? adaptObservation(raw) : null; } catch { o = null; }
-					if (o) minY = Math.min(minY, o.player?.y ?? minY);
-					lastDealt = await readDealt().catch(() => null);
-					if (o?.player) try { await angerHealth(traceEndermen(o)); } catch { /* a trace never fails the run */ }
-					if (!SURVIVE) {
-						const health = await dragonHealth();
-						if (Number.isFinite(health)) { if (health < lastDragon) dragonDrops += lastDragon - health; lastDragon = health; lowestDragon = Math.min(lowestDragon, health); }
-						if (Number.isFinite(health) && health <= 0) { killed = Number.isFinite(dragon); break; }
-						if (!Number.isFinite(health) && Number.isFinite(dragon)) {
-							// The island stays force-loaded, so a missing dragon is a dead one only if it is still missing 2 s later.
-							await s.clock.sleep(2000);
-							const gone = /Test failed/i.test(String(await end(s, 'execute if entity @e[type=minecraft:ender_dragon]')));
-							if (gone && !Number.isFinite(await dragonHealth())) { killed = true; break; }
+				try {
+					while (!PERCH && await inWindow()) {
+						// The raw sample decides death: a dead body's sample may not adapt, and it respawns in the Overworld.
+						if (NO_ENDERMEN) await end(s, 'kill @e[type=minecraft:enderman]').catch(() => {});
+						const raw = await s.observe().catch(() => null);
+						// A lost sample feeds no reflex and shows no fall: counted, and more than two make the run invalid evidence.
+						if (raw === null) observeMisses += 1;
+						if (raw && (raw.player?.dead === true || raw.status === 'PLAYER_DEAD' || (raw.world?.dimension && raw.world.dimension !== 'minecraft:the_end'))) { dead = true; break; }
+						const deathsNow = await readDeaths().catch(() => null);
+						if (Number.isInteger(deathsNow) && Number.isInteger(deathsBefore) && deathsNow > deathsBefore) { dead = true; break; }
+						let o = null;
+						try { o = raw ? adaptObservation(raw) : null; } catch { o = null; }
+						if (o) minY = Math.min(minY, o.player?.y ?? minY);
+						lastDealt = await readDealt().catch(() => null);
+						if (o?.player) try { await angerHealth(traceEndermen(o)); } catch { /* a trace never fails the run */ }
+						if (!SURVIVE) {
+							const health = await dragonHealth();
+							if (Number.isFinite(health)) { if (health < lastDragon) dragonDrops += lastDragon - health; lastDragon = health; lowestDragon = Math.min(lowestDragon, health); }
+							if (Number.isFinite(health) && health <= 0) { killed = Number.isFinite(dragon); break; }
+							if (!Number.isFinite(health) && Number.isFinite(dragon)) {
+								// The island stays force-loaded, so a missing dragon is a dead one only if it is still missing 2 s later.
+								await s.clock.sleep(2000);
+								const gone = /Test failed/i.test(String(await end(s, 'execute if entity @e[type=minecraft:ender_dragon]')));
+								if (gone && !Number.isFinite(await dragonHealth())) { killed = true; break; }
+							}
 						}
+						if (SURVIVE || !o) { await s.clock.sleep(1000); continue; }
+						const me = o.player;
+						const entities = o.entities ?? [];
+						const arrows = (o.inventory?.items ?? []).filter(i => /^minecraft:(arrow|spectral_arrow|tipped_arrow)$/.test(i.itemId)).reduce((n, i) => n + i.count, 0);
+						const ranged = (o.inventory?.items ?? []).some(i => i.itemId === 'minecraft:bow') && arrows > 0;
+						const dist = row => Math.hypot(row.x - me.x, row.y - me.y, row.z - me.z);
+						arrowsNow = arrows; arrowsStart ??= arrows;
+						if (Number.isFinite(me.health)) { if (Number.isFinite(lastHp) && lastHp - me.health >= 4 && hurtLog.length < 30) hurtLog.push({ t: Math.round((now() - t0) / 1000), from: lastHp, to: me.health, y: Math.round(me.y), cmd: lastCommand?.actionType ?? null, hunger: me.hunger ?? null, fountain: Math.round(Math.hypot(me.x - 0.5, me.z - 0.5)) }); lastHp = me.health; }
+						await trackCrystals();
+						if (CRYSTAL && clearedAt !== null) { row.bucketAtClear = (o.inventory?.items ?? []).some(i => i.itemId === 'minecraft:water_bucket'); row.healthAtClear = me.health; break; }
+						// 1. The crystals: positioned shots and opened cages; the old step shoots each once from where the body stands.
+						if (ranged && !OLD_CRYSTALS && await crystalStep(o, me)) continue;
+						const crystal = ranged && OLD_CRYSTALS ? entities.filter(row => row.type === 'minecraft:end_crystal' && !tried.has(row.stableId) && dist(row) <= 64)
+							.sort((a, b) => dist(a) - dist(b))[0] : undefined;
+						if (crystal) {
+							tried.add(crystal.stableId);
+							const r = await act('use_ranged', { targetId: crystal.stableId, drawDurationMs: 1100, timeoutMs: 6000 });
+							shots += 1; if (r.state === 'SUCCEEDED' && /broke/.test(r.message) && !/something else/.test(r.message)) crystalBreaks += 1;
+							note('shoot crystal', r); continue;
+						}
+						if (await perchStep(o, me, entities)) continue;
+						// 3. In flight and close: shoot the nearest of its body and head (--head-aim: the head first, which takes an arrow's
+						// full damage, every other part about a quarter). Only within 48 blocks (--range-cap: 26).
+						const part = ranged ? entities.filter(row => row.type === 'minecraft:ender_dragon' && /^(body|head)$/.test(row.partName ?? '') && dist(row) <= (OLD_RANGE ? 48 : 26))
+							.sort((a, b) => (OLD_AIM ? 0 : (a.partName === 'head' ? 0 : 1) - (b.partName === 'head' ? 0 : 1)) || dist(a) - dist(b))[0] : undefined;
+						if (part) {
+							const r = await act('use_ranged', { targetId: part.stableId, drawDurationMs: 1100, timeoutMs: 6000 });
+							flyingShots += 1; note('shoot flying dragon', r); continue;
+						}
+						// 4. Off the platform onto the island, then wait on open ground by the fountain; looking round shows new crystals.
+						if (Math.hypot(me.x - WAIT_SPOT.x, me.z - WAIT_SPOT.z) > 6) {
+							const y = await groundY(WAIT_SPOT.x, WAIT_SPOT.z);
+							const r = await act('travel_to', { x: WAIT_SPOT.x, y: y + 1, z: WAIT_SPOT.z, tolerance: 3, build: true, timeoutMs: 60000 });
+							note('to the fountain', r); continue;
+						}
+						// A crystal missed from one spot is tried again later (the body and its line of sight move).
+						if (++passes % 20 === 0) tried.clear();
+						await waitLook(me);
+						await s.clock.sleep(1000);
 					}
-					if (SURVIVE || !o) { await s.clock.sleep(1000); continue; }
-					const me = o.player;
-					const entities = o.entities ?? [];
-					const arrows = (o.inventory?.items ?? []).filter(i => /^minecraft:(arrow|spectral_arrow|tipped_arrow)$/.test(i.itemId)).reduce((n, i) => n + i.count, 0);
-					const ranged = (o.inventory?.items ?? []).some(i => i.itemId === 'minecraft:bow') && arrows > 0;
-					const dist = row => Math.hypot(row.x - me.x, row.y - me.y, row.z - me.z);
-					arrowsNow = arrows; arrowsStart ??= arrows;
-					if (Number.isFinite(me.health)) { if (Number.isFinite(lastHp) && lastHp - me.health >= 4 && hurtLog.length < 30) hurtLog.push({ t: Math.round((now() - t0) / 1000), from: lastHp, to: me.health, y: Math.round(me.y), cmd: lastCommand?.actionType ?? null, hunger: me.hunger ?? null, fountain: Math.round(Math.hypot(me.x - 0.5, me.z - 0.5)) }); lastHp = me.health; }
-					await trackCrystals();
-					if (CRYSTAL && clearedAt !== null) { row.bucketAtClear = (o.inventory?.items ?? []).some(i => i.itemId === 'minecraft:water_bucket'); row.healthAtClear = me.health; break; }
-					// 1. The crystals: positioned shots and opened cages; the old step shoots each once from where the body stands.
-					if (ranged && !OLD_CRYSTALS && await crystalStep(o, me)) continue;
-					const crystal = ranged && OLD_CRYSTALS ? entities.filter(row => row.type === 'minecraft:end_crystal' && !tried.has(row.stableId) && dist(row) <= 64)
-						.sort((a, b) => dist(a) - dist(b))[0] : undefined;
-					if (crystal) {
-						tried.add(crystal.stableId);
-						const r = await act('use_ranged', { targetId: crystal.stableId, drawDurationMs: 1100, timeoutMs: 6000 });
-						shots += 1; if (r.state === 'SUCCEEDED' && /broke/.test(r.message) && !/something else/.test(r.message)) crystalBreaks += 1;
-						note('shoot crystal', r); continue;
-					}
-					if (await perchStep(o, me, entities)) continue;
-					// 3. In flight and close: shoot the nearest of its body and head (--head-aim: the head first, which takes an arrow's
-					// full damage, every other part about a quarter). Only within 48 blocks (--range-cap: 26).
-					const part = ranged ? entities.filter(row => row.type === 'minecraft:ender_dragon' && /^(body|head)$/.test(row.partName ?? '') && dist(row) <= (OLD_RANGE ? 48 : 26))
-						.sort((a, b) => (OLD_AIM ? 0 : (a.partName === 'head' ? 0 : 1) - (b.partName === 'head' ? 0 : 1)) || dist(a) - dist(b))[0] : undefined;
-					if (part) {
-						const r = await act('use_ranged', { targetId: part.stableId, drawDurationMs: 1100, timeoutMs: 6000 });
-						flyingShots += 1; note('shoot flying dragon', r); continue;
-					}
-					// 4. Off the platform onto the island, then wait on open ground by the fountain; looking round shows new crystals.
-					if (Math.hypot(me.x - WAIT_SPOT.x, me.z - WAIT_SPOT.z) > 6) {
-						const y = await groundY(WAIT_SPOT.x, WAIT_SPOT.z);
-						const r = await act('travel_to', { x: WAIT_SPOT.x, y: y + 1, z: WAIT_SPOT.z, tolerance: 3, build: true, timeoutMs: 60000 });
-						note('to the fountain', r); continue;
-					}
-					// A crystal missed from one spot is tried again later (the body and its line of sight move).
-					if (++passes % 20 === 0) tried.clear();
-					await waitLook(me);
-					await s.clock.sleep(1000);
+				} catch (error) {
+					if (!lifecycle.isDeath(error)) throw error;
+					dead = true;
 				}
 				// One last sample after the window: a fall during the final wait is judged too.
 				if (!dead) { const last = await s.observe().catch(() => null); if (Number.isFinite(last?.player?.y ?? last?.position?.y)) minY = Math.min(minY, last.player?.y ?? last.position.y); }
