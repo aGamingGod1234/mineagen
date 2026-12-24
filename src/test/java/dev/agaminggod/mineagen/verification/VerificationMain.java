@@ -513,6 +513,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.BridgeAcknowledgementTickVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.BridgeJournalGroupVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.JournalPowerCutVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.bridge.JournalLifeVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ServerTaskPhaseVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.TerminalReplayFairnessVerification.verify();
 		passedAssertions += TerminalResultLedgerVerification.verify();

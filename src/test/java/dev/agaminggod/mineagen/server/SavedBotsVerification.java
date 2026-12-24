@@ -121,7 +121,10 @@ public final class SavedBotsVerification {
 			try {
 				List<AgentRecord> bots = data.registry().records();
 				if (bots.isEmpty() || bots.size() < 6 && random.nextInt(12) == 0) create();
-				else order(bots.get(random.nextInt(bots.size())), kind = random.nextInt(KINDS));
+				else {
+					AgentRecord bot = bots.get(random.nextInt(bots.size()));
+					order(bot, kind = likely(bot));
+				}
 			} catch (AgentDomainException exception) {
 				no = true;
 				if (kind >= 0) refused[kind]++;
@@ -135,6 +138,15 @@ public final class SavedBotsVerification {
 			data.setDirty(false);
 			kept = after;
 			checks++;
+		}
+
+		/** Any order, but often the one that comes next in a real game: finish the order, then go on with the waiting one. */
+		private int likely(AgentRecord bot) {
+			if (random.nextInt(4) == 0) {
+				if (bot.state() == AgentLifecycleState.COMPLETED && !bot.queuedGoals().isEmpty()) return random.nextInt(3) == 0 ? 22 : 21;
+				if (bot.state().isActive() && !bot.queuedGoals().isEmpty()) return 20;
+			}
+			return random.nextInt(KINDS);
 		}
 
 		private void create() {
