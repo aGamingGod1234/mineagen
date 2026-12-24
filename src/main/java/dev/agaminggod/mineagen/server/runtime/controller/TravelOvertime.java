@@ -12,12 +12,18 @@ final class TravelOvertime {
 	static final double NEAR = 6.0D;
 	private static final int SLOTS = (int) (WINDOW_MS / SAMPLE_MS) + 1;
 
-	private final long startedAt, timeoutMs;
+	private final long startedAt, timeoutMs, extraMs;
 	private final long[] at = new long[SLOTS];
 	private final double[] left = new double[SLOTS];
 	private int samples;
 
 	TravelOvertime(long startedAt, long timeoutMs) {
+		this(startedAt, timeoutMs, extraMs(timeoutMs));
+	}
+
+	/** {@code extraMs}: the most that may be added, which for what is left of an order is the whole order's. */
+	TravelOvertime(long startedAt, long timeoutMs, long extraMs) {
+		this.extraMs = extraMs;
 		this.startedAt = startedAt;
 		this.timeoutMs = timeoutMs;
 	}
@@ -42,7 +48,7 @@ final class TravelOvertime {
 
 	/** {@code toGo}: blocks still to go before the trip counts as arrived. */
 	boolean goesOn(long now, double blocksLeft, double toGo) {
-		long remaining = startedAt + timeoutMs + extraMs(timeoutMs) - now;
+		long remaining = startedAt + timeoutMs + extraMs - now;
 		if (remaining <= 0L || samples == 0) return false;
 		int oldest = samples <= SLOTS ? 0 : samples % SLOTS;
 		long over = now - at[oldest];

@@ -93,6 +93,14 @@ public final class DigPastWaterVerification {
 		again.goesOnFrom(first);
 		check(again.course().equals("ordered east, heading north for 3 steps"), "a dig begun again on a detour keeps its order: " + again.course());
 		straight.goesOnFrom(tunnel(Direction.EAST));
+		DigRoundWater paused = new DigRoundWater(), dug = new DigRoundWater();
+		check(paused.another(20, 0L) && dug.another(20, 0L), "met water once");
+		paused.waited(1_500L);
+		check(paused.another(20, 1_600L) && !dug.another(20, 1_600L), "a fight or a new pickaxe is not time spent digging without gain");
+		dug.plugged(wet);
+		dug.tried(wet).add(Direction.NORTH);
+		dug.elsewhere();
+		check(dug.holdsWater(wet) && dug.tried(wet).contains(Direction.NORTH) && dug.meets() == 0, "elsewhere the plugs still hold, the count begins again");
 		check(straight.course().equals("ordered null, heading east for 0 steps"), "off no detour it begins as ordered: " + straight.course());
 		return passed;
 	}

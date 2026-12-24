@@ -365,20 +365,48 @@ public final class ServerDigController implements ServerController {
 	private DigRoundWater round = DigRoundWater.enabled() ? new DigRoundWater() : null;
 	private ServerNavigationController backWalk;
 
+	/** A dig begun again: where the one before it stopped and at which of the body's ticks, and the height of its tunnel. */
+	private BlockPos wentOnFrom;
+	private int stoppedTick;
+	private Integer tunnelY;
+	private int lastTick;
+
 	/**
-	 * What the order learnt of water and ores still holds: its plugs, the sides found wet, its limits, and the direction it
-	 * was given, which the heading of a detour would take the place of.
+	 * What the order learnt of water and ores still holds: its plugs, the cells it opened, the sides found wet, its limits,
+	 * the height of its tunnel, and the direction it was given, which the heading of a detour would take the place of.
 	 */
 	@Override
 	public void goesOnFrom(ServerController before) {
 		if (!(before instanceof ServerDigController dig)) return;
+		if (DigRoundOre.enabled()) leftOres.addAll(dig.leftOres);
 		if (dig.round != null && round != null) {
 			round = dig.round;
+			cut.addAll(dig.cut);
 			lastStepHeading = dig.lastStepHeading;
 		}
-		if (dig.waterExit != null && waterExit != null) waterExit = dig.waterExit;
-		if (DigRoundOre.enabled()) leftOres.addAll(dig.leftOres);
+		if (dig.waterExit != null && waterExit != null) {
+			waterExit = dig.waterExit;
+			if (pattern == Pattern.TUNNEL) tunnelY = dig.feet != null ? dig.feet.getY() : dig.tunnelY != null ? dig.tunnelY : dig.startY;
+			// A shaft that flooded became stairs, and stays them.
+			if (pattern == Pattern.SHAFT && dig.active == Pattern.STAIRS_DOWN) { twoColumn = true; active = Pattern.STAIRS_DOWN; }
+		}
+		wentOnFrom = dig.feet;
+		stoppedTick = dig.lastTick;
 		if (dig.offCourse) detour(dig.ordered, dig.heading, dig.detourSteps);
+	}
+
+	/** The first tick of a dig begun again: the time between was not spent digging, and elsewhere the steps before lead nowhere. */
+	private void picksUp(ServerPlayer player) {
+		if (round != null && stoppedTick > 0) round.waited(player.tickCount - stoppedTick);
+		if (wentOnFrom == null || wentOnFrom.distManhattan(player.blockPosition()) <= 2) return;
+		detourSteps = 0;
+		lastStepHeading = null;
+		if (round != null) round.elsewhere();
+	}
+
+	/** The body is on its way out of the water it went under in. */
+	boolean gettingOut() {
+		return waterExit != null && waterExit.running();
 	}
 
 	/** Off its ordered direction, round water or an ore, for {@code steps} more. */
@@ -557,6 +585,7 @@ public final class ServerDigController implements ServerController {
 			if (ordered == null && pattern == Pattern.TUNNEL && targetX == null && targetZ == null) ordered = heading;
 			// Already falling when the call starts: the landing is not this call's surprise.
 			if (!player.onGround() && player.fallDistance > 0.0F) plannedFall = player.getHealth();
+			picksUp(player);
 			// A 1x1 shaft drops through unseen floors, so a player digs one only with water in hand. Without a bucket it goes
 			// down two columns wide: stairs_down turning back every step, so each floor is seen first.
 			if (pattern == Pattern.SHAFT && bucketSlot(player) < 0) {
@@ -564,6 +593,7 @@ public final class ServerDigController implements ServerController {
 				active = Pattern.STAIRS_DOWN;
 			}
 		}
+		lastTick = player.tickCount;
 		TickResult lava = douse(player);
 		if (lava != null) return lava;
 		if (phase == Phase.CAVE_LOOK) return caveLook(player);
@@ -576,6 +606,8 @@ public final class ServerDigController implements ServerController {
 		TickResult danger = danger(player);
 		if (danger != null) return danger;
 		if (waterExit != null && waterExit.handles(player) && !finishesSeal(player)) return leaveWater(player, nowEpochMs);
+		if (tunnelY != null && feet == null && player.blockPosition().getY() != tunnelY) return stop(player, "WATER_AHEAD",
+				"The tunnel ran at y" + tunnelY + " and the body is at y" + player.blockPosition().getY() + " after getting out of its way");
 		if (backWalk != null) return walkBack(player, nowEpochMs);
 		TickResult sight = sight(player, nowEpochMs);
 		if (sight != null) return sight;
@@ -771,7 +803,7 @@ public final class ServerDigController implements ServerController {
 	/** dig.leaveWater: out onto dry footing first, then on to the same goal from there. */
 	private TickResult leaveWater(ServerPlayer player, long nowEpochMs) {
 		if (!waterExit.running()) {
-			floodedAt = feet == null ? startY : feet.getY();
+			floodedAt = feet != null ? feet.getY() : tunnelY != null ? tunnelY : startY;
 			if (backWalk != null) backWalk.cancel(player);
 			backWalk = null;
 			releaseInput();
@@ -820,7 +852,7 @@ public final class ServerDigController implements ServerController {
 
 	private TickResult danger(ServerPlayer player) {
 		float health = player.getHealth();
-		boolean gettingOut = waterExit != null && waterExit.running();
+		boolean gettingOut = gettingOut();
 		if (health < lastHealth - 0.01F) {
 			String source = player.getLastDamageSource() == null ? "unknown" : player.getLastDamageSource().getMsgId();
 			// The fall the dig chose to take (a drop into a cave onto seen ground) is the expected damage, not a surprise.
@@ -839,6 +871,8 @@ public final class ServerDigController implements ServerController {
 		if (health <= LOW_HEALTH && !(startHealth <= LOW_HEALTH)) return stop(player, "LOW_HEALTH", "Health " + fmt(health) + " is at or below " + fmt(LOW_HEALTH));
 		if (player.getFoodData().getFoodLevel() <= LOW_FOOD)
 			return stop(player, "LOW_FOOD", "Food " + player.getFoodData().getFoodLevel() + " is at or below " + LOW_FOOD + " (no sprinting or healing soon)");
+		// Breath first: the way out of the water begins this tick, and what is near is judged from dry ground.
+		if (waterExit != null && waterExit.handles(player)) return null;
 		// Mid-drop nothing can be done about a mob; the stop waits for the landing.
 		if (player.tickCount % 5 == 0 && (plannedFall <= 0.0F || player.onGround()) && phase != Phase.SHAFT_FALL) {
 			Mob nearest = threat(player, climbsPast(active, heldEnd != null));

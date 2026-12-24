@@ -149,6 +149,11 @@ public final class CarryOnController implements ServerController {
 
 	/** What deals with this stop, or null to hand it back. */
 	private ServerController answer(ServerPlayer player, TickResult result, long now) {
+		// Breath comes before a fight or a workbench.
+		if (player.isUnderWater()) {
+			leftToModel = "the body is under water";
+			return null;
+		}
 		return switch (CarryOnRules.kind(result.reasonCode())) {
 			case TOOL -> {
 				if (!tools || toolsMade >= CarryOnRules.MAX_TOOLS) yield null;

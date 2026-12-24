@@ -19,6 +19,9 @@ public final class TravelOvertimeVerification {
 		TravelOvertime trip = new TravelOvertime(0L, 10_000L);
 		for (long now = 0L; now <= 29_000L; now += 50L) trip.observe(now, 30.0D - now / 1_000.0D);
 		check(trip.goesOn(29_000L, 1.0D, 0.5D) && !trip.goesOn(30_000L, 0.5D, 0.1D), "the extra time ends");
+		TravelOvertime rest = new TravelOvertime(20_000L, 63_000L, 29_500L);
+		for (long now = 20_000L; now <= 112_000L; now += 50L) rest.observe(now, 200.0D - now / 1_000.0D);
+		check(rest.goesOn(112_000L, 88.0D, 0.5D) && !rest.goesOn(112_500L, 87.5D, 0.1D), "what is left of an order ends no later than the whole order would");
 		TravelOvertime stuck = new TravelOvertime(0L, 60_000L);
 		for (long now = 0L; now <= 60_000L; now += 50L) stuck.observe(now, now < 40_000L ? 50.0D - now / 1_000.0D : 10.0D);
 		check(!stuck.goesOn(60_000L, 10.0D, 8.0D), "only the last 15 s count, not a good start");

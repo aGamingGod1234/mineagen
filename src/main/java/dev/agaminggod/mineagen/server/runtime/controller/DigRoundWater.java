@@ -59,6 +59,17 @@ final class DigRoundWater {
 		return level;
 	}
 
+	/** Game ticks the order spent on something else, a fight or a new pickaxe: they do not count as digging without gain. */
+	void waited(long ticks) {
+		gainedAt += ticks;
+	}
+
+	/** The dig goes on from another place: its plugs and wet sides hold, its steps and limits begin again. */
+	void elsewhere() {
+		forget();
+		meets = backs = levels = 0;
+	}
+
 	boolean level() {
 		return level > 0;
 	}
