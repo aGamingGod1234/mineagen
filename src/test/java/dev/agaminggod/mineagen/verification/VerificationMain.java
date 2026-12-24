@@ -120,6 +120,7 @@ import dev.agaminggod.mineagen.server.perception.WaterAirFactsVerification;
 import dev.agaminggod.mineagen.server.runtime.ToolContractTruthVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.BrinkGuardVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.BuildPlanVerification;
+import dev.agaminggod.mineagen.server.runtime.controller.PlanOrderVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.CombatPlanningVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.CombatResultContractVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.DigContinuationVerification;
@@ -390,6 +391,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.PoolRevisitVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.ClearLineVerification.verify();
 		passedAssertions += runSuite(BuildPlanVerification.class, BuildPlanVerification::verify);
+		passedAssertions += runSuite(PlanOrderVerification.class, PlanOrderVerification::verify);
 		passedAssertions += runSuite(DigPlanVerification.class, DigPlanVerification::verify);
 		passedAssertions += runSuite(DigPastWaterVerification.class, DigPastWaterVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification.class, dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification::verify);

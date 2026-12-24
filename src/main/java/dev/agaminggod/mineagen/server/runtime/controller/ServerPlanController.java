@@ -140,6 +140,7 @@ public final class ServerPlanController implements ServerController {
 	/** The pillar the body stands on: its foot, or null. */
 	private BlockPos pillarFoot;
 	private int descendTries;
+	private final Set<BlockPos> clearedPlants = new HashSet<>();
 
 	ServerPlanController(BuildPlan plan, BlockPos at, boolean partial, long timeoutMs, long now, Hands hands) {
 		this.plan = plan;
@@ -723,6 +724,7 @@ public final class ServerPlanController implements ServerController {
 		phase = Phase.WORK;
 		walkTo = spot;
 		barren++;
+		LOGGER.info("[plan] {} walks from {} to {}: {} cells left, {} set aside, {} of {} stand", name(player), xyz(player.blockPosition()), xyz(spot), left.size(), failed.size(), standing, total);
 		walk = new ServerNavigationController(Vec3.atBottomCenterOf(spot), 0.35D, false, now, 20_000L);
 		return running();
 	}
@@ -735,6 +737,20 @@ public final class ServerPlanController implements ServerController {
 			// The same search runs again from there and finds this pillar first.
 			LOGGER.info("[plan] {} walks to {} to step up {}", name(player), xyz(spot), height);
 			return running();
+		}
+		// Tall grass in the way of the look down keeps the hand off the ground under it.
+		for (BlockPos plant : List.of(s.best.above(), s.best)) {
+			BlockState state = known(player, plant);
+			if (state == null || state.isAir() || !state.getFluidState().isEmpty() || !clearedPlants.add(plant)) continue;
+			try {
+				child = hands.clear(player, plant, Math.min(20_000L, Math.max(1L, deadline - now)));
+				childFor = null;
+				search = null;
+				phase = Phase.WORK;
+				return running();
+			} catch (AgentDomainException refused) {
+				child = null;
+			}
 		}
 		String item = stepBlock(player, s.bestHeight);
 		if (item == null) {
@@ -802,7 +818,7 @@ public final class ServerPlanController implements ServerController {
 			newSpot();
 			if (result.state() != State.SUCCEEDED) {
 				LOGGER.info("[plan] {} pillar stopped: {} {}", name(player), result.reasonCode(), result.message());
-				phase = Phase.DESCEND;
+				if (pillarFoot != null) phase = Phase.DESCEND;
 			}
 			return running();
 		}
