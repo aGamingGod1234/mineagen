@@ -116,7 +116,7 @@ public final class CommandVoice {
 	}
 
 	/** The player's OK is only part of some tasks, and the server still checks the rest. */
-	static String confirmed(Who who) { return "You've agreed that " + who.name() + " is done. If part of the task is still missing, it keeps going."; }
+	static String confirmed(Who who) { return "You've agreed that " + who.name() + " is done. Its task only ends if nothing else is missing."; }
 
 	static String removed(Who who) { return who.name() + " has left your world."; }
 
