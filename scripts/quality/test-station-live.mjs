@@ -1,6 +1,6 @@
 // Provider-free check of the enchant and brew orders: node scripts/quality/test-station-live.mjs PLAN.json OUT_DIR [JAR]
 // PLAN.json: { seeds: [<seed>...], from: [[x, z]...], orders: [{ name, verb: 'enchant'|'brew', target, kit: [[itemId, count]...],
-//   level?, wear?: [[slot, itemId]...], station?, pond?: true, want: [[slots, item predicate, count]...], code?, timeoutMs? }] }.
+//   level?, wear?: [[slot, itemId]...], station?, pond?: true, want: [[slots, item predicate, count or [least, most]]...], code?, timeoutMs? }] }.
 // One fresh normal server per seed, monsters on, by day. Every order starts anew on open land at each point: its own bag and
 // level, the station (when named) on open land about 14 blocks off and a one-block pond about 8 blocks off when asked for.
 // No model call. What happened is asked of the game, never read from the order's own answer:
@@ -134,16 +134,22 @@ async function play(s, agent, seed, { from: [x, z], index, order, name }) {
 		await s.command('time set 1000');
 		await s.command('weather clear');
 		if (!((await health()) > 0) && !await respawnBody({ command: s.command, health, sleep, send: (...args) => s.bridge.send(...args) }, record, NAME)) throw new Error('the body did not come back after a death');
-		const onTop = (spot, run) => s.command(`execute positioned ${spot[0]} 0 ${spot[1]} positioned over motion_blocking_no_leaves run ${run}`);
+		/** Puts a block on the ground there, or in its place, and says which cell the game changed. */
+		const setOn = async (spot, dy, block) => {
+			const text = await s.command(`execute positioned ${spot[0]} 0 ${spot[1]} positioned over motion_blocking_no_leaves run setblock ~ ~${dy} ~ minecraft:${block}`);
+			const cell = /changed the block at (-?\d+),? (-?\d+),? (-?\d+)/i.exec(text);
+			if (cell === null) throw new Error(`no place for the ${block}: ${text.slice(0, 120)}`);
+			return cell.slice(1).join(' ');
+		};
 		if (order.station) {
 			const spot = await openLand(s.command, x + 14, z);
-			if (spot === null || !/changed the block/i.test(await onTop(spot, `setblock ~ ~ ~ minecraft:${station}`))) throw new Error('no place for the station');
-			row.station = spot;
+			if (spot === null) throw new Error('no place for the station');
+			row.station = await setOn(spot, '', station);
 		}
 		if (order.pond) {
 			const spot = await openLand(s.command, x, z + 8);
-			if (spot === null || !/changed the block/i.test(await onTop(spot, 'setblock ~ ~-1 ~ minecraft:water'))) throw new Error('no place for the pond');
-			row.pond = spot;
+			if (spot === null) throw new Error('no place for the pond');
+			row.pond = await setOn(spot, -1, 'water');
 		}
 		row.start = (await placeBody(s.command, NAME, x, z, { settle: () => s.clock.sleep(5_000) })).spot;
 		await s.command(`clear ${NAME}`);
@@ -166,16 +172,16 @@ async function play(s, agent, seed, { from: [x, z], index, order, name }) {
 		row.damage = (await damage()) - before;
 		row.has = [];
 		for (const [slots, item, n] of order.want) row.has.push([slots, item, n, await counted(s, `items entity ${NAME} ${slots} ${item}`)]);
-		const held = row.has.every(([, , n, has]) => has === n);
+		const held = row.has.every(([, , n, has]) => (Array.isArray(n) ? has >= n[0] && has <= n[1] : has === n));
 		// What an open or forgotten station still holds: the stand keeps things, the table drops them when it is shut.
-		if (row.station && station === 'brewing_stand') { const text = await onTop(row.station, 'data get block ~ ~-1 ~ Items'); row.left = /\{/.test(text) ? text.slice(0, 300) : null; }
+		if (row.station && station === 'brewing_stand') { const text = await s.command(`data get block ${row.station} Items`); row.left = /\{/.test(text) ? text.slice(0, 300) : null; }
 		row.outcome = !row.deaths && held && !row.left && (order.code === undefined ? result?.state === 'SUCCEEDED' : result?.reasonCode === order.code) ? 'done' : 'missed';
 		row.false = result?.state === 'SUCCEEDED' && !held;
 		row.log = [...agent.log]; row.actions = [...agent.actions];
-		console.log(`[${name}] ${row.outcome} ${result?.state} ${result?.reasonCode} ${row.seconds}s has=${row.has.map(([, , n, has]) => `${has}/${n}`).join(' ')} damage=${row.damage}${row.left ? ` LEFT ${row.left}` : ''} ${row.outcome === 'done' ? '' : row.result.message}`);
+		console.log(`[${name}] ${row.outcome} ${result?.state} ${result?.reasonCode} ${row.seconds}s has=${row.has.map(([, , n, has]) => `${has}/${Array.isArray(n) ? n.join('-') : n}`).join(' ')} damage=${row.damage}${row.left ? ` LEFT ${row.left}` : ''} ${row.outcome === 'done' ? '' : row.result.message}`);
 		await add(row);
-		if (row.station) await onTop(row.station, 'setblock ~ ~-1 ~ minecraft:air');
-		if (row.pond) await onTop(row.pond, 'setblock ~ ~-1 ~ minecraft:dirt');
+		if (row.station) await s.command(`setblock ${row.station} minecraft:air`);
+		if (row.pond) await s.command(`setblock ${row.pond} minecraft:dirt`);
 		await s.command(`kill @e[type=item,x=${x},z=${z},distance=..200]`);
 	} finally { await s.command(`forceload remove ${area}`); }
 }
