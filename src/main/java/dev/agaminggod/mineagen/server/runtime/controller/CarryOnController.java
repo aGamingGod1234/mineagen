@@ -44,13 +44,12 @@ public final class CarryOnController implements ServerController {
 
 	private static final long FIGHT_MS = 30_000L;
 	private static final long BACK_MS = 30_000L;
-	private static final int LOW_FOOD = 6;
-	/** A walk stops for a mob within 6 blocks and a dig within 4; one further off is not gone out to. */
-	private static final double LONE_NEAR = 6.0D;
+	private static final int LOW_FOOD = ThreatPerception.TRAVEL_LOW_FOOD;
+	private static final double LONE_NEAR = ThreatPerception.ORDER_LONE_NEAR;
 	/** It is fought where the work is: a step or two, never a walk after it. */
 	private static final double LONE_LEASH = 3.0D;
 	/** As far as a walk itself looks for mobs after the body. */
-	private static final double STRANGER_RANGE = 48.0D;
+	private static final double STRANGER_RANGE = ThreatPerception.ORDER_STRANGER_RANGE;
 
 	private final Function<JsonObject, ServerController> maker;
 	private final Hands hands;

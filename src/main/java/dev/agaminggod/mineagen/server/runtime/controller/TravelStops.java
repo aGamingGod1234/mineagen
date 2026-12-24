@@ -91,13 +91,13 @@ public final class TravelStops {
 	/** Mobs that have to come nearer first, wherever they climb, swim or hop. */
 	static final Set<String> FAR_WALKERS = Set.of("minecraft:zombie", "minecraft:husk", "minecraft:zombie_villager", "minecraft:drowned",
 			"minecraft:creeper", "minecraft:spider", "minecraft:cave_spider", "minecraft:silverfish", "minecraft:slime");
-	/** Any mob this near is there, path or not. A creeper lights at 3 and its blast reaches 6, and a walk may come 2 blocks nearer to it between two looks. */
-	static final double PASS_CLOSE = 4.0D, PASS_CREEPER = 5.0D, PASS_CREEPER_WALK = 7.0D;
+	static final double PASS_CLOSE = ThreatPerception.PASS_MOB_CLOSE, PASS_CREEPER = ThreatPerception.PASS_CREEPER_DIG,
+			PASS_CREEPER_WALK = ThreatPerception.PASS_CREEPER_WALK;
 	/** A walk goes on while a walker is further than this: it stops for it when it gets here. */
 	static final double PASS_FAR = 12.0D;
 	/** More mobs than this after the body are a crowd, which is the model's call. */
 	static final int PASS_HUNTERS = 3;
-	static final float PASS_HEALTH = 10.0F;
+	static final float PASS_HEALTH = ThreatPerception.PASS_MOB_HEALTH;
 	static final int PASS_HIT_TICKS = 200;
 
 	/**
