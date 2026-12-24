@@ -234,6 +234,7 @@ const READS = [
 	['body.junkRoom', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/KillDropCollector.java', 'Switches.get("body.junkRoom")'],
 	['orders.clockFollowsGame', 'coordinator/src/dynamic-main.mjs', "getSwitch('orders.clockFollowsGame', coordinatorEnvironment)"],
 	['orders.concurrentPlan', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.concurrentPlan', this.#environment)"],
+	['orders.clearWording', 'coordinator/src/clear-wording-repairs.mjs', "getSwitch('orders.clearWording').value"],
 	['orders.newerTakesOver', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.newerTakesOver')"],
 	['reflex.respawnRearm', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('reflex.respawnRearm')"],
 	['reflex.airLastBreath', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.airLastBreath')"],
