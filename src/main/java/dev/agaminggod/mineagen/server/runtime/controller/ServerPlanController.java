@@ -129,7 +129,7 @@ public final class ServerPlanController implements ServerController {
 
 	private Work current;
 	private Click click;
-	private int currentTicks;
+	private int currentTicks, sameLuck;
 	/** Cells that did not work from this spot, and cells already looked at from it. */
 	private final Set<BlockPos> stuckHere = new HashSet<>(), lookedHere = new HashSet<>();
 	private BlockPos lookAt;
@@ -475,8 +475,17 @@ public final class ServerPlanController implements ServerController {
 		if (underfoot(player, work.at)) return false;
 		boolean dig = work.kind == null || !state.canBeReplaced();
 		if (dig) return TargetSightline.block(player.level(), CollisionContext.of(player), eye, work.at, player.blockInteractionRange(), null) != null;
-		if (player.getBoundingBox().intersects(new AABB(work.at))) return false;
+		if (player.getBoundingBox().intersects(new AABB(work.at)) || !turnsAsDrawn(eye, work)) return false;
 		return sees(player, eye, work.at);
+	}
+
+	/** Stairs and the like come out the way the body looks, so it has to stand on the right side of the cell. */
+	private static boolean turnsAsDrawn(Vec3 eye, Work work) {
+		if (work.kind == null || work.kind.look() == null) return true;
+		double x = work.at.getX() + 0.5D - eye.x, z = work.at.getZ() + 0.5D - eye.z;
+		double along = x * work.kind.look().getStepX() + z * work.kind.look().getStepZ();
+		// The look goes to a face, not to the middle: a little room to both sides.
+		return along > 0.2D && along * 1.15D >= Math.abs(work.kind.look().getStepX() == 0 ? x : z);
 	}
 
 	/** The block the body stands on, or one of the pillar under it. */
@@ -550,6 +559,8 @@ public final class ServerPlanController implements ServerController {
 			pause = 2;
 			return running();
 		}
+		if (why.equals(work.why) && ++sameLuck >= 3) { sameLuck = 0; return giveUpHere(work, why); }
+		if (!why.equals(work.why)) sameLuck = 0;
 		work.why = why;
 		trace(player, "no luck " + xyz(work.at) + ": " + why);
 		pause = 3;
@@ -710,7 +721,7 @@ public final class ServerPlanController implements ServerController {
 		for (Work work : s.active) {
 			if (Vec3.atCenterOf(work.at).distanceToSqr(eye) > (reach + 0.4D) * (reach + 0.4D)) continue;
 			if (work.at.equals(spot) || work.at.equals(spot.above()) || work.at.equals(spot.below())) continue;
-			if (!digs(player, work) && work.kind != null && !turnedTo(player, eye, work.at, reach, s.holds)) continue;
+			if (!digs(player, work) && work.kind != null && (!turnsAsDrawn(eye, work) || !turnedTo(player, eye, work.at, reach, s.holds))) continue;
 			near.add(work);
 			if (near.size() >= 40) break;
 		}

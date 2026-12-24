@@ -2187,6 +2187,7 @@ public final class ServerActionExecutor {
 					BlockHitResult hit = placementHit(body, at, face, stack, true, desired);
 					AgentInputState aim = AgentInputStates.lookingAt(body, hit.getLocation(), 0, 0, false, false, false, false, false, InteractionHand.MAIN_HAND);
 					Look look = requiredPlacementLook(body, (BlockItem) stack.getItem(), stack, hit, desired, new Look(aim.yaw(), aim.pitch()));
+					if (look != null && lookDistance(new Look(aim.yaw(), aim.pitch()), look) > 25.0D) throw new AgentDomainException("PLACEMENT_STATE_MISMATCH", "from here it would be turned another way");
 					return new dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.Click(face,
 							look == null ? hit.getLocation() : body.getEyePosition().add(Vec3.directionFromRotation(look.pitch(), look.yaw()).scale(4.0D)));
 				} catch (AgentDomainException refused) {

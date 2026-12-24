@@ -29,8 +29,11 @@ final class BuildPlan {
 	static final int MAX_SIDE = 48;
 	static final int MAX_BLOCKS = 4_096;
 
-	/** One kind of block of the plan. {@code late}: 0 stands by itself, 1 hangs on or stands on the rest, 2 is a door. */
-	record Kind(String item, String block, DesiredBlockState desired, int late, Direction partner) {
+	/**
+	 * One kind of block of the plan. {@code late}: 0 stands by itself, 1 hangs on or stands on the rest, 2 is a door.
+	 * {@code look}: the way the body must look to turn it as drawn, null when any will do.
+	 */
+	record Kind(String item, String block, DesiredBlockState desired, int late, Direction partner, Direction look) {
 		boolean stands(BlockState state) { return state != null && desired.matches(state); }
 	}
 
@@ -112,7 +115,18 @@ final class BuildPlan {
 		Direction partner = block instanceof DoorBlock ? Direction.UP
 				: block instanceof BedBlock ? Direction.byName(desired.properties().getOrDefault("facing", "north")) : null;
 		int late = block instanceof DoorBlock ? 2 : partner != null || leans(block) ? 1 : 0;
-		return new Kind(itemId.contains(":") ? itemId : "minecraft:" + itemId, blockId, desired, late, partner);
+		return new Kind(itemId.contains(":") ? itemId : "minecraft:" + itemId, blockId, desired, late, partner, look(block, desired));
+	}
+
+	/** Stairs, doors, beds and gates turn the way one looks, furnaces and chests face the one who places them; ladders and torches go by the wall. */
+	private static Direction look(Block block, DesiredBlockState desired) {
+		String facing = desired.properties().get("facing");
+		Direction way = facing == null ? null : Direction.byName(facing);
+		if (way == null || way.getAxis().isVertical()) return null;
+		if (block instanceof StairBlock || block instanceof DoorBlock || block instanceof BedBlock || block instanceof net.minecraft.world.level.block.FenceGateBlock) return way;
+		if (block instanceof net.minecraft.world.level.block.LadderBlock || block instanceof net.minecraft.world.level.block.TrapDoorBlock || block instanceof net.minecraft.world.level.block.FaceAttachedHorizontalDirectionalBlock
+				|| block.defaultBlockState().getCollisionShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()) return null;
+		return way.getOpposite();
 	}
 
 	/** Whether the block goes in after the walls, floors and roof: it needs one of them, or stands in the way of the work. */
