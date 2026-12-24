@@ -265,7 +265,7 @@ test('a mob that comes and goes gets one eight-second hold, not a new one at eve
 		const refused = [];
 		for (let ms = 200; ms <= 60_000; ms += 100) {
 			const inSight = ms % (shown + hidden) < shown;
-			sample(ms, health, undefined, { player: { health, threats: inSight ? threats : [], foodLevel, x: 0, y: 70, z: 0, yaw: 0 } });
+			sample(ms, health, undefined, { player: { health, threats: inSight ? threats : [], foodLevel, bestFood: { itemId: 'minecraft:bread', slot: 0, count: 1 }, x: 0, y: 70, z: 0, yaw: 0 } });
 			if (protect()) refused.push(ms);
 		}
 		assert.ok(refused.length > 0 && refused.at(-1) <= 8_100, `${threats[0].type} at ${health} HP still refused at ${refused.at(-1)} ms`);
@@ -313,4 +313,22 @@ test('a blaze starts a hold only once the body is really sprinting away', () => 
 	assert.equal(protect(), null);
 	sample(1100, 9, blaze, { reflexes: { firing: { id: 'default-retreat' } } });
 	assert.equal(protect().reasonCode, 'RETREAT_RECOVERY');
+});
+
+test('a starving body with a chaser on it may strike back: no order is held where nothing heals', () => {
+	const { protect, sample } = scene();
+	const starving = (foodLevel, more = {}) => ({ player: { health: 6, threats: [zombie], foodLevel, x: 0, y: 70, z: 0, yaw: 0, ...more } });
+	sample(500, 6, [zombie], starving(4));
+	assert.equal(protect(), null);
+	sample(1000, 6, [zombie], starving(4, { bestFood: { itemId: 'minecraft:bread', slot: 0, count: 1, canEatNow: true } }));
+	assert.equal(protect().reasonCode, 'RETREAT_RECOVERY', 'with a meal in hand the escape comes first');
+});
+
+test('with retreat.finishFirst off no order is held and the lines stay as before', (t) => {
+	process.env.MINEAGEN_RETREAT_FINISH = 'off';
+	t.after(() => { delete process.env.MINEAGEN_RETREAT_FINISH; });
+	const { book, protect, rule } = scene();
+	assert.equal(protect(), null);
+	assert.equal(book.stance('a'), 'fight');
+	assert.equal(rule('default-eat').when[0].value, 18);
 });

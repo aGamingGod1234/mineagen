@@ -232,6 +232,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.unarmouredFloor', env: 'MINEAGEN_UNARMOURED_FLOOR', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A fight with under 6 armour keeps the steady retreat (7) and cover (6) floors instead of the fight 4; in 8 fresh games on main 069e471, 40 of 42 deaths had no armour on. off is the A/B off arm.',
 		readers: ['coordinator/src/reflexes.mjs materializeDefault (per call)'] }),
+	// coordinator/src/retreat-recovery.mjs finishFirst: per call.
+	entry({ name: 'retreat.finishFirst', env: 'MINEAGEN_RETREAT_FINISH', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'A body chased at low health that can still heal finishes its escape or meal first: for up to 8 s a new fight, a rod hunt or a walk straight into the chaser is refused, and it uses the careful retreat and meal lines at once. Off is as before.',
+		readers: ['coordinator/src/retreat-recovery.mjs finishFirst (per call)'] }),
 	// coordinator/src/night-cover.mjs nightMoveStop(..., { environment }): per call.
 	entry({ name: 'night.cover', env: 'MINEAGEN_NIGHT_COVER', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Keeps an unarmoured bot under cover on its first night; off restores the old climb-out for room A/Bs (#117).',

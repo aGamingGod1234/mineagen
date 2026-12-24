@@ -155,6 +155,7 @@ const READS = [
 	['obtain.cleanupGoOn', 'coordinator/src/obtain-runner.mjs', "getSwitch('obtain.cleanupGoOn', process.env)"],
 	['obtain.fillEdge', 'coordinator/src/obtain-runner.mjs', "const FILL_EDGE = getSwitch('obtain.fillEdge').value;"],
 	['route.forestPearls', 'coordinator/src/skill-fits.mjs', "getSwitch('route.forestPearls').value"],
+	['retreat.finishFirst', 'coordinator/src/retreat-recovery.mjs', "getSwitch('retreat.finishFirst').value"],
 	['fortress.focus', 'coordinator/src/fortress-focus.mjs', "getSwitch('fortress.focus').value"],
 	['kit.habit', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.habit', environment)"],
 	['kit.netherEntry', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.netherEntry', environment)"],
