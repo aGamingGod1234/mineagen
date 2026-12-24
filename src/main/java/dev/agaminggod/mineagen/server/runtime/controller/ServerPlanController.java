@@ -99,6 +99,8 @@ public final class ServerPlanController implements ServerController {
 		boolean early;
 		/** The trunk of a tree in the way. */
 		boolean tree;
+		/** The turn of the furniture right under it, which it would bury: a pot on a barrel goes in with the barrel, after it. */
+		int after;
 		int tries, waited;
 		String why = "";
 		Work(BlockPos at, BuildPlan.Kind kind) { this.at = at; this.kind = kind; }
@@ -155,6 +157,7 @@ public final class ServerPlanController implements ServerController {
 	private BlockPos lastLeg;
 	/** The way it walks as it last saw it: a walk by itself forgets in seconds the ground behind a door or under a floor. */
 	private Map<BlockPos, BlockState> trail = Map.of();
+	private final List<BlockPos> doorsOnTrail = new ArrayList<>();
 	private int pause;
 
 	private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<BlockState> lastSeen = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
@@ -164,7 +167,7 @@ public final class ServerPlanController implements ServerController {
 	private long laidAt;
 	private static final int LOOK_AFTER_TICKS = 4;
 	private int glanced;
-	private int look, surveys, siteLooks, jumps, freedAt = -1, lookedAgainAt = -1;
+	private int look, surveys, siteLooks, jumps, freedAt = -1, cameDownAt = -1, lookedAgainAt = -1;
 	private long surveyedAt = Long.MIN_VALUE / 2, tick;
 	private boolean lookOnly, rechecked;
 
@@ -260,6 +263,7 @@ public final class ServerPlanController implements ServerController {
 		}
 		if (child != null) return childTick(player, now);
 		if (walk != null) {
+			if (!doorsOnTrail.isEmpty()) seeDoors(player);
 			TickResult moved = walk.tick(player, now);
 			if (moved.state() == State.RUNNING) return running();
 			walk.cancel(player);
@@ -605,6 +609,9 @@ public final class ServerPlanController implements ServerController {
 			held.put(back, work);
 			if (solidPlan.contains(back.above())) held.put(back.above(), work);
 		}
+		Map<BlockPos, Work> furniture = new HashMap<>();
+		for (Work work : left) if (work.kind != null && work.kind.late() > 0 && work.kind.late() < 3 && !work.early) furniture.put(work.at, work);
+		for (Work work : left) if (work.kind != null && work.kind.late() == 0 && work.kind.small() && furniture.containsKey(work.at.below())) work.after = furniture.get(work.at.below()).kind.late();
 		int up = Math.min(MAX_PILLAR, plan.high.getY() - 3);
 		TickResult missing = missing(player, need, up > 0 && need.isEmpty() ? 0 : up);
 		if (missing != null) return missing;
@@ -722,6 +729,23 @@ public final class ServerPlanController implements ServerController {
 		if (pillarFoot == null && towers.isEmpty() && dropUnsupplied(player)) return running();
 		List<Work> active = active(player);
 		if (uncover(active) || foot(player, active)) return running();
+		TickResult here = workHere(player, active);
+		if (here != null) return here;
+		if (activeStage == 0 && active.stream().allMatch(work -> work.trim && work.own)) {
+			// Nothing but its own leftovers to fetch elsewhere: what can be laid from here goes in before it leaves, but nothing that would hide one of them.
+			List<Work> due = active(player, true);
+			due.removeIf(work -> left.stream().anyMatch(own -> own.trim && own.own && Math.abs(own.at.getX() - work.at.getX()) <= 1 && Math.abs(own.at.getY() - work.at.getY()) <= 1 && Math.abs(own.at.getZ() - work.at.getZ()) <= 1));
+			here = activeStage == 0 || activeStage > 3 ? null : workHere(player, due);
+			if (here != null) return here;
+		}
+		search = null;
+		phase = Phase.SEARCH;
+		trace(player, "looks for a spot, " + active.size() + " cells due, " + stuckHere.size() + " stuck here");
+		return running();
+	}
+
+	/** Takes up the next of these cells that can be worked from where the body stands; null when there is none. */
+	private TickResult workHere(ServerPlayer player, List<Work> active) {
 		Vec3 eye = player.getEyePosition();
 		double reach = player.blockInteractionRange();
 		List<Work> near = new ArrayList<>();
@@ -751,10 +775,7 @@ public final class ServerPlanController implements ServerController {
 			currentTicks = 0;
 			return running();
 		}
-		search = null;
-		phase = Phase.SEARCH;
-		trace(player, "looks for a spot, " + active.size() + " cells due, " + stuckHere.size() + " stuck here");
-		return running();
+		return null;
 	}
 
 	/** Tall grass, flowers and thin snow on the ground to be dug, or where a block goes, hide the face to click: they go first. */
@@ -916,10 +937,12 @@ public final class ServerPlanController implements ServerController {
 	}
 
 	/** Openings first, from the top; then what stands by itself, lowest layers first; then what hangs on it; doors last. */
-	private List<Work> active(ServerPlayer player) {
+	private List<Work> active(ServerPlayer player) { return active(player, false); }
+
+	private List<Work> active(ServerPlayer player, boolean pastOwn) {
 		int stage = Integer.MAX_VALUE, edge = 0;
 		for (Work work : left) {
-			if (waits(work)) continue;
+			if (waits(work) || pastOwn && work.trim && work.own) continue;
 			int at = stage(work);
 			if (at > stage) continue;
 			int y = at == 0 ? -work.at.getY() : work.at.getY();
@@ -930,10 +953,10 @@ public final class ServerPlanController implements ServerController {
 		activeStage = stage;
 		int layers = stage == 1 && edge <= origin.getY() ? 0 : LAYERS_AT_ONCE;
 		List<Work> out = new ArrayList<>();
-		for (Work work : left) if (!waits(work) && stage(work) == stage && (stage == 0 ? -work.at.getY() : work.at.getY()) <= edge + layers) out.add(work);
+		for (Work work : left) if (!waits(work) && !(pastOwn && work.trim && work.own) && stage(work) == stage && (stage == 0 ? -work.at.getY() : work.at.getY()) <= edge + layers) out.add(work);
 		if (stage != 1 || edge <= origin.getY()) return out;
 		Map<BlockPos, Work> due = new HashMap<>();
-		for (Work work : left) if (work.kind != null && !work.prop && work.kind.late() == 0 && work.at.getY() > origin.getY()) due.put(work.at, work);
+		for (Work work : left) if (work.kind != null && !work.prop && work.kind.late() == 0 && work.after == 0 && work.at.getY() > origin.getY()) due.put(work.at, work);
 		Map<BlockPos, Boolean> cache = new HashMap<>();
 		List<Work> free = new ArrayList<>();
 		for (Work work : out) if (work.prop || !buries(player, work, due, cache) && !overOpenWork(player, work, due, cache)) free.add(work);
@@ -970,7 +993,7 @@ public final class ServerPlanController implements ServerController {
 	private boolean waits(Work work) { return work.kind != null && held.containsKey(work.at) && left.contains(held.get(work.at)) || !towers.isEmpty() && wayDown(work.at) || !work.prop && !props.isEmpty() && props.containsKey(work.at); }
 
 	/** What stands in the way above the ground row goes first too, whatever comes there: a trunk or leaves hide the floor. */
-	private int stage(Work work) { return work.kind == null || inTheWay(work) ? 0 : work.early ? 1 : 1 + work.kind.late(); }
+	private int stage(Work work) { return work.kind == null || inTheWay(work) ? 0 : work.early ? 1 : 1 + Math.max(work.kind.late(), work.after); }
 
 	private boolean inTheWay(Work work) {
 		if (work.kind == null || work.prop || work.at.getY() <= origin.getY() && (!buried.contains(work.at.below()) || note.done.contains(work.at.below()))) return false;
@@ -1444,6 +1467,12 @@ public final class ServerPlanController implements ServerController {
 	private boolean freeWay(ServerPlayer player, Search s, long now) {
 		if (pillarFoot != null) return false;
 		if (towers.isEmpty()) return jumpDown(player, s, now);
+		// Off a roof the pillar is the way down: it digs that away from under its feet, not from beside.
+		if (climbDown(player, s, now)) {
+			if (cameDownAt != placed) barren = 0;
+			cameDownAt = placed;
+			return true;
+		}
 		// Once for the blocks that stand now: up and down again without one more laid, it gives up as before.
 		if (freedAt == placed) return false;
 		freedAt = placed;
@@ -1749,9 +1778,11 @@ public final class ServerPlanController implements ServerController {
 	private TickResult walkTo(ServerPlayer player, BlockPos spot, long now) {
 		legs.clear();
 		trail = Map.of();
+		doorsOnTrail.clear();
 		if (search != null) for (Node node : search.spots) {
 			if (!node.at().equals(spot)) continue;
 			trail = trail(node);
+			trail.forEach((at, state) -> { if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) doorsOnTrail.add(at); });
 			boolean straight = node.walked() <= 3.0D + 1.5D * Math.sqrt(spot.distSqr(player.blockPosition()));
 			int n = 0;
 			// Walking forgets in seconds what it does not see, a builder knows the wall it laid: up there it goes step by step, each one in sight from the last.
@@ -1788,6 +1819,27 @@ public final class ServerPlanController implements ServerController {
 			}
 		}
 		return out;
+	}
+
+	/** A door on the way opens and shuts while the body walks: the way keeps it as last seen, and one half seen tells the other. */
+	private void seeDoors(ServerPlayer player) {
+		var open = net.minecraft.world.level.block.DoorBlock.OPEN;
+		var terrain = SeenTerrain.of(player);
+		for (BlockPos at : doorsOnTrail) {
+			if (!terrain.eyeSeesNow(at.getX(), at.getY(), at.getZ())) continue;
+			BlockState state = known(player, at);
+			if (state == null) continue;
+			trail.put(at, state);
+			if (!(state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)) continue;
+			boolean lower = state.getValue(net.minecraft.world.level.block.DoorBlock.HALF) == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER;
+			BlockPos other = lower ? at.above() : at.below();
+			BlockState half = trail.get(other);
+			if (half == null || half.getBlock() != state.getBlock() || half.getValue(open).equals(state.getValue(open)) || terrain.eyeSeesNow(other.getX(), other.getY(), other.getZ())) continue;
+			half = half.setValue(open, state.getValue(open));
+			trail.put(other, half);
+			lastSeen.put(other.asLong(), half);
+			note.laidUnseen.remove(other.asLong());
+		}
 	}
 
 	private void nextLeg(long now) {
@@ -1896,7 +1948,7 @@ public final class ServerPlanController implements ServerController {
 			if (phase == Phase.DESCEND) { if (result.state() == State.SUCCEEDED) descendTries = 0; return running(); }
 			newSpot();
 			if (result.state() != State.SUCCEEDED) {
-				LOGGER.info("[plan] {} pillar stopped: {} {}", name(player), result.reasonCode(), result.message());
+				LOGGER.info("[plan] {} {} stopped: {} {}", name(player), pillarFoot != null ? "pillar" : "step", result.reasonCode(), result.message());
 				if (pillarFoot != null) phase = Phase.DESCEND;
 			}
 			return running();

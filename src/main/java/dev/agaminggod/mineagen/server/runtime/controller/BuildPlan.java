@@ -66,6 +66,14 @@ public final class BuildPlan {
 					|| kind.defaultBlockState().getCollisionShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
 		}
 
+		/** A pot, a candle, a head: little enough to stand on furniture, and no fence or wall that joins its neighbours. */
+		boolean small() {
+			Block kind = BuiltInRegistries.BLOCK.getValue(Identifier.tryParse(block));
+			if (kind instanceof net.minecraft.world.level.block.CrossCollisionBlock || kind instanceof net.minecraft.world.level.block.WallBlock) return false;
+			var shape = kind.defaultBlockState().getCollisionShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+			return !shape.isEmpty() && shape.bounds().getXsize() < 0.8D && shape.bounds().getZsize() < 0.8D;
+		}
+
 		/** Whether it falls off or cannot be placed with nothing under it, whatever stands beside it. */
 		boolean needsFloor() {
 			Block kind = BuiltInRegistries.BLOCK.getValue(Identifier.tryParse(block));
