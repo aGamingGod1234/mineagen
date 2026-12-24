@@ -55,15 +55,23 @@ public final class HeardName {
 		return names;
 	}
 
-	/** True when the line says one of the names, as whole words. */
-	public static boolean says(String text, Set<List<String>> names) {
+	/** True when the line says one of the names, as whole words and not only as part of a longer one of {@code others}. */
+	public static boolean says(String text, Set<List<String>> names, Set<List<String>> others) {
 		List<String> line = words(text);
-		for (List<String> name : names) {
-			for (int at = 0; at + name.size() <= line.size(); at++) {
-				if (line.subList(at, at + name.size()).equals(name)) return true;
-			}
+		for (int[] said : places(line, names)) {
+			if (places(line, others).stream().noneMatch(other -> other[0] <= said[0] && said[1] <= other[1] && other[1] - other[0] > said[1] - said[0])) return true;
 		}
 		return false;
+	}
+
+	private static List<int[]> places(List<String> line, Set<List<String>> names) {
+		List<int[]> places = new java.util.ArrayList<>();
+		for (List<String> name : names) {
+			for (int at = 0; at + name.size() <= line.size(); at++) {
+				if (line.subList(at, at + name.size()).equals(name)) places.add(new int[] { at, at + name.size() });
+			}
+		}
+		return places;
 	}
 
 	/** The request without the name it opens with ("hey Sol, get wood" is "get wood"); the line itself when it opens otherwise. */

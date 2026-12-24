@@ -9,6 +9,8 @@ export class TaskRequests {
 	#pending = new Map();
 	// Timed-out questions whose answer may still come, oldest first.
 	#late = new Map();
+	// chat.sideJobs: per agent, the operators' messages that came with one that changed the task and were not acted on yet.
+	#left = new Map();
 	#timeoutMs;
 	#send;
 	#trace;
@@ -42,12 +44,14 @@ export class TaskRequests {
 	 * With chat.sideJobs an operator's message may also change the running task (tool.change).
 	 */
 	async adopt(work, tool) {
-		const change = work.request.conversationOnly === true ? undefined : tool.change;
-		if (work.request.conversationOnly !== true && change === undefined) {
+		// With no running task there is nothing to do first; a paused one can still be corrected or followed.
+		const idle = work.request.conversationOnly === true;
+		const change = idle && tool.change === 'first' ? undefined : tool.change;
+		if (!idle && change === undefined) {
 			return { state: 'REJECTED', reasonCode: 'TASK_ALREADY_ACTIVE', executed: false,
 				message: `You already have a task. takeTask only adopts an operator request when you have none; treat an operator message as input to your current task and act on it now (awaiting operator confirmation never blocks this).${sideJobs() ? ' Pass change:"first" to do it now and go on after.' : ''}` };
 		}
-		if (change === undefined && work.taskAdopted !== undefined) return { ...work.taskAdopted, executed: false };
+		if ((change === undefined || idle && change !== 'after') && work.taskAdopted !== undefined) return { ...work.taskAdopted, executed: false };
 		const received = [...(work.request.deliveredPlayerRequests ?? []), ...(work.steeredPlayerRequests ?? [])];
 		// Only the operator gives tasks; Minecraft enforces this too.
 		const delivered = received.filter((entry) => entry.operator === true);
@@ -70,10 +74,14 @@ export class TaskRequests {
 			&& (tool.request === undefined || entry.text === tool.request)).at(-1);
 		if (asked === undefined) return { state: 'REJECTED', reasonCode: 'REQUEST_MISMATCH', executed: false,
 			message: 'request must exactly match delivered operator words; omit it for their latest message. Never credit another sender to the operator.' };
-		if (change === 'first') return { state: 'SUCCEEDED', reasonCode: 'SIDE_JOB', requesterId,
-			message: 'Your goal stays as it is. Do what they ask now, in this turn and the next ones, then go on with the goal.' };
+		if (change === 'first') {
+			this.#taken(work, asked);
+			return { state: 'SUCCEEDED', reasonCode: 'SIDE_JOB', requesterId,
+				message: 'Your goal stays as it is. Do what they ask now, in this turn and the next ones, then go on with the goal.' };
+		}
 		// Someone else spoke too, so touching the goal needs the operator's own words quoted, not just the fact that they spoke.
-		if (change !== undefined && tool.request === undefined && received.length > delivered.length) {
+		if (change !== undefined && tool.request === undefined
+			&& (received.length > delivered.length || work.request.othersSpoke === true || work.othersSpoke === true)) {
 			return { state: 'REJECTED', reasonCode: 'REQUEST_MISMATCH', executed: false,
 				message: 'Another player spoke too. Only the operator changes your goal: pass request with their exact words that ask for it, or keep your goal.' };
 		}
@@ -98,6 +106,7 @@ export class TaskRequests {
 
 	async #submit(work, tool, asked, requesterId, change) {
 		const requestId = randomUUID();
+		if (change !== 'after') this.#keepRest(work, asked);
 		const outcome = new Promise((resolve) => {
 			const timer = setTimeout(() => this.#fail(requestId, 'TASK_REQUEST_TIMEOUT',
 				'Minecraft did not answer in time. The task status is unknown. Do not resubmit: takeTask for the same message only reads a late answer. End this turn and check the current goal on your next turn.',
@@ -115,13 +124,13 @@ export class TaskRequests {
 			throw error;
 		}
 		const result = await outcome;
-		if (result.status !== 'timed_out') return this.#settle(work, requesterId, result, change);
+		if (result.status !== 'timed_out') return this.#settle(work, asked, requesterId, result, change);
 		this.#traceResult(work, result);
 		const timeout = { state: 'PENDING', reasonCode: result.reasonCode, requesterId, message: result.message };
 		work.timedOutTaskRequests ??= new Map();
 		work.timedOutTaskRequests.set(asked.sequence, timeout);
 		this.#late.set(requestId, { agentId: work.agentId,
-			settle: (late) => work.timedOutTaskRequests.set(asked.sequence, this.#settle(work, requesterId, late, change)) });
+			settle: (late) => work.timedOutTaskRequests.set(asked.sequence, this.#settle(work, asked, requesterId, late, change)) });
 		if (this.#late.size > MAX_LATE) this.#late.delete(this.#late.keys().next().value);
 		return timeout;
 	}
@@ -130,13 +139,38 @@ export class TaskRequests {
 		this.#trace('native_task_request', { agentId: work.agentId, goalRevision: work.goalRevision, status: result.status, reasonCode: result.reasonCode });
 	}
 
-	#settle(work, requesterId, result, change) {
+	#taken(work, asked) {
+		work.takenRequests = (work.takenRequests ?? new Set()).add(asked.sequence);
+		const left = this.#left.get(work.agentId)?.filter((entry) => entry.sequence !== asked.sequence);
+		if (left !== undefined) this.#left.set(work.agentId, left);
+	}
+
+	/** Changing the task ends this turn, so what the operators said along with it goes to the next one. Kept before
+	 * Minecraft is asked: its goal_control may start that turn before its answer is read here. */
+	#keepRest(work, asked) {
+		if (!sideJobs()) return;
+		const rest = [...(work.request.deliveredPlayerRequests ?? []), ...(work.steeredPlayerRequests ?? [])]
+			.filter((entry) => entry.operator === true && entry.sequence !== asked.sequence && !work.takenRequests?.has(entry.sequence));
+		if (rest.length === 0) this.#left.delete(work.agentId);
+		else this.#left.set(work.agentId, rest);
+	}
+
+	/** Those messages, for the agent's next turn; empty while chat.sideJobs is off. */
+	leftOver(agentId) { return this.#left.get(agentId) ?? []; }
+
+	/** The turn that showed them was read by the AI: they are not shown again. */
+	leftOverRead(agentId, shown) { if (this.#left.get(agentId) === shown) this.#left.delete(agentId); }
+
+	#settle(work, asked, requesterId, result, change) {
 		this.#traceResult(work, result);
 		if (result.status === 'rejected') {
+			// This turn goes on and still has them.
+			if (change !== 'after') this.#left.delete(work.agentId);
 			return { state: 'REJECTED', reasonCode: result.reasonCode, executed: false,
 				message: `${result.message} Tell the player with say.` };
 		}
-		if (change === 'after') {
+		this.#taken(work, asked);
+		if (change === 'after' && (work.request.conversationOnly !== true || result.reasonCode === 'TASK_QUEUED')) {
 			return { state: result.status === 'pending' ? 'PENDING' : 'SUCCEEDED', reasonCode: result.reasonCode, requesterId,
 				message: `${result.message} Tell the player briefly with say and go on with your current task.` };
 		}
@@ -161,6 +195,8 @@ export class TaskRequests {
 	}
 
 	cancel(agentId, reasonCode, message) {
+		if (agentId === undefined) this.#left.clear();
+		else this.#left.delete(agentId);
 		for (const [requestId, late] of this.#late) if (agentId === undefined || late.agentId === agentId) this.#late.delete(requestId);
 		for (const [requestId, pending] of this.#pending) {
 			if (agentId === undefined || pending.agentId === agentId) this.#fail(requestId, reasonCode, message);

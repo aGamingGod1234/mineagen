@@ -50,11 +50,13 @@ public final class ModelTaskAdoption {
 
 	/**
 	 * As above, and with chat.sideJobs an operator may also end the running task for this one, put this one after it,
-	 * add these words to it, or stop it (it stays paused, to be resumed).
+	 * add these words to it, or stop it (it stays paused, to be resumed). A paused task is still the task: it can be
+	 * corrected, which takes it up again, and another can wait behind it.
 	 */
 	public static Operation operation(AgentLifecycleState state, boolean resumeRequested, Change change, boolean operator, boolean reserved) {
 		if (change == Change.NONE || resumeRequested || reserved || !operator) return operation(state, resumeRequested, operator, reserved);
-		if (!state.isActive()) {
+		boolean paused = state == AgentLifecycleState.PAUSED && (change == Change.CORRECT || change == Change.AFTER);
+		if (!state.isActive() && !paused) {
 			if (change == Change.STOP || change == Change.CORRECT) throw new AgentDomainException("NOTHING_TO_STOP", "I have no running task.");
 			return operation(state, false, true, false);
 		}
@@ -150,6 +152,16 @@ public final class ModelTaskAdoption {
 		public synchronized Optional<SpokenRequest> find(AgentId agentId, long sequence) {
 			return Stream.of(byOperators, byAgent).map(kept -> kept.get(agentId)).filter(Objects::nonNull)
 					.flatMap(ArrayDeque::stream).filter(entry -> entry.sequence() == sequence).findFirst();
+		}
+
+		/** The task changed, but what operators said before it did was said about this same work: it may still be acted on. */
+		public synchronized void carry(AgentId agentId, long fromRevision, long toRevision) {
+			ArrayDeque<SpokenRequest> recent = byOperators.get(agentId);
+			if (recent == null) return;
+			List<SpokenRequest> kept = recent.stream().map(entry -> entry.goalRevision() != fromRevision ? entry
+					: new SpokenRequest(entry.sequence(), entry.sourceId(), toRevision, entry.text())).toList();
+			recent.clear();
+			recent.addAll(kept);
 		}
 
 		/** One message adopts at most one task. */

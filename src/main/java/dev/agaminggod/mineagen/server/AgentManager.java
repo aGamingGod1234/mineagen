@@ -424,6 +424,9 @@ public final class AgentManager {
 				draft.originalRequest(), predicate, draft.createdAtTick());
 		validateGoalForActivation(spec);
 		long now = System.currentTimeMillis();
+		// The job it was to wait behind never began, so nothing would ever start it.
+		if (operation == GoalDraftResolution.Operation.QUEUE && record.state() == dev.agaminggod.mineagen.agent.AgentLifecycleState.IDLE
+				&& Switches.get("chat.sideJobs") && !startComing(record)) operation = GoalDraftResolution.Operation.START;
 		AgentTransition transition = switch (operation) {
 			case START -> savedData.registry().start(draft.agentId(), spec, advisoryRoute, now);
 			case REPLACE -> savedData.registry().replace(draft.agentId(), spec, advisoryRoute, now);
@@ -431,6 +434,7 @@ public final class AgentManager {
 			case CANCEL -> throw new AssertionError("cancel handled above");
 		};
 		savedData.removeGoalDraft(draftId);
+		if (operation != GoalDraftResolution.Operation.QUEUE) carryTalk(record, transition);
 		return Optional.of(new GoalDraftResult(operation, draft.agentId(), Optional.of(transition)));
 	}
 
@@ -658,6 +662,10 @@ public final class AgentManager {
 				record.state(), request.resume(), request.change(), GoalControl.mayControl(requester.createCommandSourceStack()),
 				AgentControlReservations.isReserved(server, agentId));
 		AgentControlReservations.requireUnreserved(server, agentId);
+		// "After that" while the first job is still being made checkable: it waits behind that one.
+		if (request.change() == ModelTaskAdoption.Change.AFTER && operation == ModelTaskAdoption.Operation.START && startComing(record)) {
+			operation = ModelTaskAdoption.Operation.QUEUE;
+		}
 		if (operation == ModelTaskAdoption.Operation.RESUME) {
 			AgentTransition resumed = savedData.registry().resume(agentId, System.currentTimeMillis());
 			spokenRequests().consume(agentId, request.conversationSequence());
@@ -671,6 +679,7 @@ public final class AgentManager {
 		if (operation == ModelTaskAdoption.Operation.CORRECT) {
 			AgentTransition corrected = savedData.registry().correct(agentId, task, System.currentTimeMillis());
 			spokenRequests().consume(agentId, request.conversationSequence());
+			carryTalk(record, corrected);
 			return ModelTaskAdoption.Outcome.accepted("TASK_CORRECTED", "Added to the task; it goes on.", corrected.after().goalRevision());
 		}
 		GoalSubmission submission = submitGoal(agentId.toString(), task, requester.level(),
@@ -689,12 +698,24 @@ public final class AgentManager {
 		}
 		if (submission.transition().isPresent()) {
 			AgentRecord started = submission.transition().orElseThrow().after();
+			carryTalk(record, submission.transition().orElseThrow());
 			started.currentGoal().ifPresent(goal -> modelTaskRequesters().startedGoal(agentId, goal.goalId(), request.requesterId()));
 			return ModelTaskAdoption.Outcome.accepted("TASK_STARTED", "Started the task.", started.goalRevision());
 		}
 		modelTaskRequesters().pendingDraft(agentId, submission.pendingDraft().orElseThrow().draftId(), request.requesterId());
 		return ModelTaskAdoption.Outcome.pending("TASK_TRANSLATING",
 				"Minecraft is turning this into a checkable goal; it starts by itself once validated.", record.goalRevision());
+	}
+
+	/** chat.sideJobs: "make it spruce" and "after that build a hut" said together; the second still counts after the first. */
+	private void carryTalk(AgentRecord before, AgentTransition change) {
+		if (Switches.get("chat.sideJobs")) spokenRequests().carry(before.agentId(), before.goalRevision(), change.after().goalRevision());
+	}
+
+	/** True while a request to start is still being turned into a checkable goal. */
+	private boolean startComing(AgentRecord record) {
+		return savedData.goalDrafts().stream().anyMatch(draft -> draft.matches(record)
+				&& (draft.intent() == DraftIntent.TRANSLATE_START || draft.intent() == DraftIntent.TRANSLATE_REPLACE));
 	}
 
 	private boolean currentGoalAuthority(UUID playerId) {

@@ -769,7 +769,17 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			send("goal_control", transition.after().agentId().toString(), goalControlPayload(transition, operation));
 			return null;
 		});
+		askAgainForWaitingJobs(transition);
 		actionJournal.retainGoalForTick(transition.after().agentId(), logicalGoalId(transition.after()));
+	}
+
+	/** chat.sideJobs: the coordinator drops every translation when the goal changes; a job that waits in line is still wanted. */
+	private void askAgainForWaitingJobs(AgentTransition transition) {
+		if (transition.after().goalRevision() == transition.before().goalRevision() || !dev.agaminggod.mineagen.server.Switches.get("chat.sideJobs")) return;
+		for (PendingGoalDraft draft : manager.goalDrafts()) {
+			if (draft.agentId().equals(transition.after().agentId()) && draft.proposedPredicate().isEmpty()
+					&& draft.intent() == dev.agaminggod.mineagen.server.goal.DraftIntent.TRANSLATE_QUEUE) publishGoalSpecRequest(draft);
+		}
 	}
 
 	void setHandshakeSnapshotHookForVerification(Runnable hook) {

@@ -414,7 +414,8 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 					: newContext === true && !DANGER_DECISION_TRIGGERS.has(trigger)
 						? NEW_CONTEXT_EVENT_INSTRUCTION
 						: GENERIC_FACTS_INSTRUCTION;
-	const chat = chatLine(unreadConversation.entries, { busy: !conversationOnly && !awaitingConfirmation });
+	const chat = chatLine(unreadConversation.entries, {
+		task: awaitingConfirmation ? 'done' : !conversationOnly ? 'running' : record?.state === 'PAUSED' ? 'paused' : null });
 	if (chat !== null) instruction = instruction === GENERIC_FACTS_INSTRUCTION ? `Live Minecraft event: ${chat}` : `${instruction} ${chat}`;
 	if (oreLead !== null) instruction = instruction === GENERIC_FACTS_INSTRUCTION
 		? `Needed ore on your way: ${oreLead}` : `${instruction} Needed ore on your way: ${oreLead}`;
@@ -452,7 +453,7 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 	}
 	// Survival facts and finished-goal ownership must both reach the model, including lava/fire wakes.
 	if (awaitingConfirmation) {
-		if (instruction !== AWAITING_CONFIRMATION_EVENT_INSTRUCTION) instruction += ` ${AWAITING_CONFIRMATION_EVENT_INSTRUCTION}`;
+		if (!instruction.includes(AWAITING_CONFIRMATION_EVENT_INSTRUCTION)) instruction += ` ${AWAITING_CONFIRMATION_EVENT_INSTRUCTION}`;
 		if (confirmationFacts?.some(fact => fact.type !== 'operator_confirmed' && fact.satisfied === true)) {
 			instruction += ' Minecraft verified the factual goal conditions at your last finish check (completion.factsAtFinish). Only operator confirmation remains; keep waiting without repeating the work.';
 		}

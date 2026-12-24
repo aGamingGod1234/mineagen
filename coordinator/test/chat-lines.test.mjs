@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chatLine, givesTask } from '../src/chat-lines.mjs';
+import { chatLine, givesTask, leftOverLine } from '../src/chat-lines.mjs';
 import { TaskRequests } from '../src/task-requests.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 import { conversationWakes, canonicalConversationEntry } from '../src/conversation-memory.mjs';
@@ -29,21 +29,68 @@ test('ordinary chat meant for the bot wakes it, reaches the AI marked toYou, and
 
 test('the side-job line is there only for an operator, at work, with the switch on', () => {
 	const direct = message({ scope: 'direct' });
-	assert.match(chatLine([direct], { busy: true, environment: ON }), /your goal goes on after/);
-	assert.equal(chatLine([direct], { busy: true, environment: {} }), null);
-	assert.equal(chatLine([direct], { busy: false, environment: ON }), null);
-	assert.equal(chatLine([{ ...direct, operator: undefined }], { busy: true, environment: ON }), null);
-	assert.equal(chatLine([message()], { busy: true, environment: ON }), null, 'ordinary chat between others');
+	assert.match(chatLine([direct], { task: 'running', environment: ON }), /your goal goes on after/);
+	assert.equal(chatLine([direct], { task: 'running', environment: {} }), null);
+	assert.equal(chatLine([direct], { task: null, environment: ON }), null);
+	assert.equal(chatLine([{ ...direct, operator: undefined }], { task: 'running', environment: ON }), null);
+	assert.equal(chatLine([message()], { task: 'running', environment: ON }), null, 'ordinary chat between others');
+	assert.match(chatLine([direct], { task: 'paused', environment: ON }), /paused, not over/);
+	assert.match(chatLine([direct], { task: 'done', environment: ON }), /waits for their yes/);
 });
 
-function working(entries) {
+test('a paused job is corrected or followed, not dropped', async () => {
+	const operator = { sequence: 4, sourceId: OPERATOR, operator: true, text: 'make it spruce' };
+	for (const [change, sentAs] of [['correct', 'correct'], ['after', 'after'], ['instead', 'instead'], ['first', undefined], [undefined, undefined]]) {
+		const { sent, requests, work } = working([operator], { conversationOnly: true });
+		await requests.adopt(work, { kind: 'take_task', resume: false, change });
+		assert.deepEqual(sent.map((payload) => payload.change), [sentAs]);
+	}
+});
+
+test('what the operator said along with a change is offered once more in the next turn', async (t) => {
+	process.env.MINEAGEN_CHAT_SIDE_JOBS = 'on';
+	t.after(() => { delete process.env.MINEAGEN_CHAT_SIDE_JOBS; });
+	const spruce = { sequence: 4, sourceId: OPERATOR, operator: true, text: 'make it spruce' };
+	const hut = { sequence: 5, sourceId: OPERATOR, operator: true, text: 'after that build a hut' };
+	const stranger = { sequence: 6, sourceId: '22222222-2222-4222-8222-222222222222', operator: false, text: 'lol' };
+	const { requests, work } = working([spruce, hut, stranger]);
+	assert.equal((await requests.adopt(work, { kind: 'take_task', resume: false, change: 'correct', request: spruce.text })).reasonCode, 'TASK_CORRECTED');
+	const left = requests.leftOver('agent-a');
+	assert.deepEqual(left, [hut]);
+	assert.match(leftOverLine(left), /"after that build a hut"/);
+	const next = { agentId: 'agent-a', goalRevision: 3, connectionEpoch: 1, request: { deliveredPlayerRequests: left } };
+	requests.leftOverRead('agent-a', left);
+	assert.deepEqual(requests.leftOver('agent-a'), []);
+	assert.equal(leftOverLine([]), null);
+	assert.equal((await requests.adopt(next, { kind: 'take_task', resume: false, change: 'after' })).reasonCode, 'TASK_QUEUED');
+	assert.deepEqual(requests.leftOver('agent-a'), [], 'nothing is left when all was taken');
+	const both = working([spruce, hut]);
+	await both.requests.adopt(both.work, { kind: 'take_task', resume: false, change: 'after', request: hut.text });
+	await both.requests.adopt(both.work, { kind: 'take_task', resume: false, change: 'correct', request: spruce.text });
+	assert.deepEqual(both.requests.leftOver('agent-a'), [], 'a job already waiting is not offered again');
+	delete process.env.MINEAGEN_CHAT_SIDE_JOBS;
+	const off = working([spruce, hut], { conversationOnly: true });
+	await off.requests.adopt(off.work, { kind: 'take_task', resume: false, request: spruce.text });
+	assert.deepEqual(off.requests.leftOver('agent-a'), [], 'nothing is kept with the switch off');
+});
+
+test('a public line not meant for the bot counts as someone else speaking', async () => {
+	const thanks = { sequence: 4, sourceId: OPERATOR, operator: true, text: 'thanks!' };
+	for (const where of [{ request: { deliveredPlayerRequests: [thanks], othersSpoke: true } }, { othersSpoke: true }]) {
+		const { sent, requests, work } = working([thanks]);
+		assert.equal((await requests.adopt({ ...work, ...where }, { kind: 'take_task', resume: false, change: 'stop' })).reasonCode, 'REQUEST_MISMATCH');
+		assert.equal(sent.length, 0);
+	}
+});
+
+function working(entries, request = {}) {
 	const sent = [];
 	const requests = new TaskRequests({ timeoutMs: 1_000, trace: () => {}, send: async (_epoch, type, _agent, payload) => {
 		sent.push(validateProtocolV2Payload(type, payload));
-		const reasonCode = { after: 'TASK_QUEUED', stop: 'TASK_STOPPED', correct: 'TASK_CORRECTED', instead: 'TASK_STARTED' }[payload.change];
+		const reasonCode = { after: 'TASK_QUEUED', stop: 'TASK_STOPPED', correct: 'TASK_CORRECTED', instead: 'TASK_STARTED' }[payload.change] ?? 'TASK_STARTED';
 		requests.answer({ agentId: 'agent-a', payload: { requestId: payload.requestId, status: 'accepted', reasonCode, message: 'Done.', goalRevision: 3 } });
 	} });
-	return { sent, requests, work: { agentId: 'agent-a', goalRevision: 2, connectionEpoch: 1, request: { deliveredPlayerRequests: entries } } };
+	return { sent, requests, work: { agentId: 'agent-a', goalRevision: 2, connectionEpoch: 1, request: { deliveredPlayerRequests: entries, ...request } } };
 }
 
 test('a working bot changes its task only for an operator and only when it says how', async () => {

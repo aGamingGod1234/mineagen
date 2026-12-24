@@ -25,8 +25,8 @@ final class OrdinaryChat {
 			Set<List<String>> otherNames, boolean beside, long nowMs) {
 		Pair pair = new Pair(Objects.requireNonNull(agentId, "agentId must not be null"), Objects.requireNonNull(playerId, "playerId must not be null"));
 		talking.values().removeIf(at -> nowMs - at >= GOING_ON_MS);
-		boolean named = HeardName.says(text, names);
-		if (!named && HeardName.says(text, otherNames)) {
+		boolean named = HeardName.says(text, names, otherNames);
+		if (!named && HeardName.says(text, otherNames, names)) {
 			talking.remove(pair);
 			return false;
 		}

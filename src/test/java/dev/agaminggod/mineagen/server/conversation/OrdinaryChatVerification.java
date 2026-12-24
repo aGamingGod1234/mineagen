@@ -9,7 +9,10 @@ import dev.agaminggod.mineagen.agent.goal.GoalPredicate;
 import dev.agaminggod.mineagen.agent.goal.GoalSpec;
 import dev.agaminggod.mineagen.server.conversation.ModelTaskAdoption.Change;
 import dev.agaminggod.mineagen.server.conversation.ModelTaskAdoption.Operation;
+import dev.agaminggod.mineagen.server.goal.DraftIntent;
+import dev.agaminggod.mineagen.server.goal.PendingGoalDraft;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -23,18 +26,22 @@ public final class OrdinaryChatVerification {
 	}
 
 	public static int verify() {
-		return verifyNames() + verifyMeantFor() + verifyChanges() + verifyCorrection();
+		return verifyNames() + verifyMeantFor() + verifyChanges() + verifyCorrection() + verifyWaitingJobs();
 	}
 
 	private static int verifyNames() {
-		assertEquals(true, HeardName.says("yo SOL, come here", SOL), "a name counts in any case");
-		assertEquals(true, HeardName.says("where is GPT-6.1 Sol?", SOL), "so does the whole name as shown");
-		assertEquals(false, HeardName.says("the solution is water", SOL), "part of another word does not");
+		assertEquals(true, HeardName.says("yo SOL, come here", SOL, ROOK), "a name counts in any case");
+		assertEquals(true, HeardName.says("where is GPT-6.1 Sol?", SOL, ROOK), "so does the whole name as shown");
+		assertEquals(false, HeardName.says("the solution is water", SOL, ROOK), "part of another word does not");
 		assertEquals("get wood", HeardName.withoutName("hey Rook, get wood", ROOK), "the task is what follows the name");
 		assertEquals("get wood for rook", HeardName.withoutName("get wood for rook", ROOK), "a name inside the sentence stays");
 		assertEquals("rook", HeardName.withoutName("rook", ROOK), "a name alone stays");
 		assertEquals("i need wood", HeardName.withoutSpeaker("<Alex> i need wood"), "chat loses its speaker");
-		return 7;
+		Set<List<String>> second = Set.of(List.of("gpt", "6", "1", "sol", "2"));
+		assertEquals(false, HeardName.says("GPT-6.1 Sol 2, get wood", SOL, second), "a longer name is the other bot's");
+		assertEquals(true, HeardName.says("GPT-6.1 Sol 2, get wood", second, SOL), "and that bot's own");
+		assertEquals(true, HeardName.says("GPT-6.1 Sol 2 help GPT-6.1 Sol", SOL, second), "both when both are named");
+		return 10;
 	}
 
 	private static int verifyMeantFor() {
@@ -67,7 +74,10 @@ public final class OrdinaryChatVerification {
 		assertEquals(Operation.START, ModelTaskAdoption.operation(AgentLifecycleState.IDLE, false, Change.REPLACE, true, false), "with no task it is simply the task");
 		refused("NOTHING_TO_STOP", AgentLifecycleState.IDLE, Change.STOP, true, false);
 		refused("NOTHING_TO_STOP", AgentLifecycleState.IDLE, Change.CORRECT, true, false);
-		return assertions + 3;
+		assertEquals(Operation.CORRECT, ModelTaskAdoption.operation(AgentLifecycleState.PAUSED, false, Change.CORRECT, true, false), "a paused task is corrected, not replaced");
+		assertEquals(Operation.QUEUE, ModelTaskAdoption.operation(AgentLifecycleState.PAUSED, false, Change.AFTER, true, false), "and another can wait behind it");
+		refused("NOTHING_TO_STOP", AgentLifecycleState.PAUSED, Change.STOP, true, false);
+		return assertions + 6;
 	}
 
 	private static int verifyCorrection() {
@@ -83,6 +93,35 @@ public final class OrdinaryChatVerification {
 		AgentGoal game = AgentGoal.create("beat the game", GoalSpec.create("beat the game", dragon, 5L), 1_000L);
 		assertEquals(dragon, game.correct("no beds, use a bow", 2_000L).spec().completion(), "beating the game still ends at the dragon");
 		return 6;
+	}
+
+	private static int verifyWaitingJobs() {
+		ModelTaskAdoption.SpokenRequests spoken = new ModelTaskAdoption.SpokenRequests();
+		UUID alex = new UUID(0L, 7L);
+		spoken.record(new ConversationEvent(BOT, alex.toString(), BOT.toString(), ConversationAudience.DIRECT, ConversationKind.PLAYER_MESSAGE,
+				"after that build a hut", 3L, 1_000L, 5L, "minecraft:overworld", "", true, ConversationEvent.Wake.USUAL));
+		spoken.carry(BOT, 3L, 4L);
+		ModelTaskAdoption.requireSpokenBy(spoken.find(BOT, 5L), alex, 4L, "after that build a hut");
+		spoken.carry(BOT, 3L, 9L);
+		assertEquals(4L, spoken.find(BOT, 5L).orElseThrow().goalRevision(), "only words about the changed task move with it");
+		PendingGoalDraft hut = draft(1L, DraftIntent.TRANSLATE_QUEUE);
+		PendingGoalDraft farm = draft(2L, DraftIntent.TRANSLATE_QUEUE);
+		assertEquals(true, hut.replacedBy(farm), "as before while the switch is off");
+		String saved = System.getProperty("mineagen.chat.sideJobs");
+		try {
+			System.setProperty("mineagen.chat.sideJobs", "true");
+			assertEquals(false, hut.replacedBy(farm), "a second waiting job leaves the first one alone");
+			assertEquals(false, draft(3L, DraftIntent.TRANSLATE_START).replacedBy(farm), "and the job it waits for");
+			assertEquals(true, draft(3L, DraftIntent.TRANSLATE_START).replacedBy(draft(4L, DraftIntent.TRANSLATE_START)), "a new task still takes the place of an unready one");
+		} finally {
+			if (saved == null) System.clearProperty("mineagen.chat.sideJobs");
+			else System.setProperty("mineagen.chat.sideJobs", saved);
+		}
+		return 6;
+	}
+
+	private static PendingGoalDraft draft(long id, DraftIntent intent) {
+		return new PendingGoalDraft(new UUID(1L, id), BOT, new UUID(0L, 7L), "build a hut", Optional.empty(), intent, 1L, 3L, Optional.empty());
 	}
 
 	private static void refused(String code, AgentLifecycleState state, Change change, boolean operator, boolean reserved) {

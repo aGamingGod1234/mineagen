@@ -415,8 +415,8 @@ public final class ServerAgentConversationRouter {
 		boolean replaceRequested = ConversationWakePolicy.mayReplaceGoalFromSpeech(
 				target.state(), event.kind(), event.audience(), operator);
 		if (GoalCompiler.isLiveSteeringRequest(event.text())) return GoalRoute.EVENT_ONLY;
-		// chat.sideJobs: a bot at work reads the request first; only its takeTask with a change ends, stops or follows the task.
-		if (target.state().isActive() && dev.agaminggod.mineagen.server.Switches.get("chat.sideJobs")) return GoalRoute.EVENT_ONLY;
+		// chat.sideJobs: a bot with a task, paused or not, reads the request first; only its takeTask changes that task.
+		if ((target.state().isActive() || target.state() == dev.agaminggod.mineagen.agent.AgentLifecycleState.PAUSED) && dev.agaminggod.mineagen.server.Switches.get("chat.sideJobs")) return GoalRoute.EVENT_ONLY;
 		if (!GoalCompiler.consumePlayerSpeechAsGoal(
 				!ConversationWakePolicy.mayInstallNewGoalFromSpeech(target.state()), event.text(), replaceRequested)) {
 			return GoalRoute.EVENT_ONLY;
