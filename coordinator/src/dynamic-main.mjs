@@ -50,6 +50,7 @@ import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
 import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor, programName } from './provider-cli-health.mjs';
 import { TroubleNotices } from './provider-blocked-notice.mjs';
+import { ProviderWait } from './provider-wait.mjs';
 import { PROVIDER_IDS, TOOL_BOUNDARY_STEER_PROVIDERS } from './provider-identity.mjs';
 import { ProviderDiscovery, createAccountReaders } from './provider-discovery.mjs';
 import { registerDiscoveredPrice } from './call-cost.mjs';
@@ -252,6 +253,7 @@ export class DynamicCoordinator extends EventEmitter {
 		send: (connectionEpoch, agentId, notice) => this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, notice),
 		now: () => safeClockRead(this.#epochNow) ?? Date.now(),
 	});
+	#providerWait = new ProviderWait({ now: () => safeClockRead(this.#epochNow) ?? Date.now() });
 	#providerCliStartupLogged = false;
 	#providerDiscovery;
 	#usageLedger;
@@ -2592,6 +2594,7 @@ export class DynamicCoordinator extends EventEmitter {
 		call.done = new Promise((resolve) => { call.resolve = resolve; });
 		const finishPredecessors = toolRequest.tool.kind === 'finish' ? [...work.toolSupervision.values()].map((pending) => pending.done) : [];
 		work.toolSupervision.set(toolRequest.callId, call);
+		this.#providerWait.answered(work.provider, work);
 		if (!onlyLooks(toolRequest.tool)) work.request.nativeConversationDelivery?.inbox.acted(work.request.nativeConversationDelivery.token); // It acts on what it read, so nobody has to say that again.
 		let supervisionToken = null;
 		let result;
@@ -2708,6 +2711,7 @@ export class DynamicCoordinator extends EventEmitter {
 		// supervision entry, so failNativeTurn can arrange autonomous recovery.
 		this.#goalSupervisor.end(work.supervisionToken, { progress: (result?.toolCalls ?? 0) > 0 });
 		this.#troubleNotices.worked(work.agentId);
+		this.#providerWait.answered(work.provider, work);
 		if (work.request.conversationOnly === true && this.#providerWork.get(work.agentId) === work) this.#goalSupervisor.terminate(work.supervisionKey);
 		// Disk completion can race replacement work just like provider completion.
 		if (this.#providerWork.get(work.agentId) !== work) return null;
@@ -2767,6 +2771,7 @@ export class DynamicCoordinator extends EventEmitter {
 
 	async #failNativeTurn(work, error) {
 		this.#noteProviderBlocked(work, error);
+		const refused = this.#noteProviderRefused(work, error);
 		let recovery = classifyRecoveryFailure(error);
 		let classification = recovery.retryable ? 'recoverable' : classifyNativeGoalError(error);
 		this.#writeTrace('native_turn_failed', { agentId: work.agentId, goalRevision: work.goalRevision,
@@ -2795,7 +2800,8 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#reschedulePendingNativeTurn(pending);
 			return null;
 		}
-		await this.#nativeRuntime.dispose(work.agentId, 'native_turn_failed');
+		// A refusal between two tools says nothing about the body: it goes on with what it is doing.
+		if (!refused || work.toolSupervision.size > 0) await this.#nativeRuntime.dispose(work.agentId, 'native_turn_failed');
 		// The goal can change while the session is disposed (a steer, a replacement, the mod failing the goal). This failure
 		// then belongs to the old goal: writing it would be refused as stale, and its agent_error would fail the new goal.
 		record = this.#registry.get(work.agentId);
@@ -2910,7 +2916,35 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#deferredProviderRecovery.delete(record.agentId);
 			request = mergePlannerRequest(deferred, request);
 		}
-		return request;
+		if (this.#providerWork.has(record.agentId)) return request;
+		const retryAt = this.#providerWait.hold(record.provider, record.agentId);
+		if (retryAt === null) return request;
+		this.#waitForProvider(record, request, retryAt);
+		return null;
+	}
+
+	/** The provider refuses for now, as another bot's turn has shown. The wake is kept and asked again when the wait ends. */
+	#waitForProvider(record, request, nextProbeAtEpochMs) {
+		const supervisionKey = this.#supervisionKey(record, request.lifecycleGeneration);
+		this.#goalSupervisor.activate(supervisionKey);
+		if (request.conversationOnly === true) this.#nativeConversationRecoveries.set(record.agentId, { supervisionKey, request });
+		else this.#deferredProviderRecovery.set(record.agentId, request);
+		this.#nativeObservationSignatures.delete(record.agentId);
+		this.#goalSupervisor.recover(supervisionKey, this.#recoveryDetails(record.agentId, { errorCode: 'PROVIDER_UNAVAILABLE', recoveryKind: 'infrastructure', nextProbeAtEpochMs }));
+		this.#tellLastingRefusal(record.agentId, record.provider, request.connectionEpoch);
+	}
+
+	/** The provider refused the asker itself. All bots of this server now wait together (see provider-wait.mjs). */
+	#noteProviderRefused({ agentId, provider, connectionEpoch }, error, asker = agentId) {
+		if (error?.providerRefused !== true) { this.#providerWait.gaveUp(provider, asker); return false; }
+		error.nextProbeAtEpochMs = this.#providerWait.refused(provider, asker);
+		this.#writeTrace('provider_refused', { agentId, provider, code: error.code, nextProbeAtEpochMs: error.nextProbeAtEpochMs });
+		this.#tellLastingRefusal(agentId, provider, connectionEpoch);
+		return true;
+	}
+
+	#tellLastingRefusal(agentId, provider, connectionEpoch) {
+		if (this.#providerWait.lasts(provider)) this.#troubleNotices.blocked(agentId, provider, { code: 'PROVIDER_UNAVAILABLE' }, null, connectionEpoch);
 	}
 
 	#unbindBridge() {
@@ -3621,6 +3655,13 @@ export class DynamicCoordinator extends EventEmitter {
 			if (this.#goalSpecRequests.get(key) === entry) this.#scheduleGoalSpecRequest(key, entry, GOAL_SPEC_PROPOSAL_RETRY_MS);
 			return;
 		}
+		const translator = `${key} order`;
+		const retryAt = this.#providerWait.hold(entry.provider, translator);
+		if (retryAt !== null) {
+			this.#tellLastingRefusal(entry.agentId, entry.provider, entry.connectionEpoch);
+			this.#scheduleGoalSpecRequest(key, entry, Math.max(0, retryAt - (safeClockRead(this.#epochNow) ?? Date.now())));
+			return;
+		}
 		const translation = {};
 		entry.translation = translation;
 		try {
@@ -3633,12 +3674,14 @@ export class DynamicCoordinator extends EventEmitter {
 				...(entry.correctiveFeedback === null ? {} : { correctiveFeedback: entry.correctiveFeedback }),
 				...(this.#goalStartsBeforePlan ? { onGoal: this.#beforePlans.listener(entry, () => this.#goalSpecRequests.get(key) === entry) } : {}),
 			});
+			this.#providerWait.answered(entry.provider, translation);
 			if (entry.translation !== translation) return;
 			if (!await this.#beforePlans.arrived(entry, plan)) this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, plan);
 			// A goal already sent stays the one Minecraft judges.
 			entry.proposal ??= proposal;
 			entry.attempts = 0;
 		} catch (error) {
+			this.#noteProviderRefused(entry, error, translator);
 			if (entry.translation !== translation) return;
 			if (entry.proposal !== null) {
 				// The goal was already sent, so only its optional plan is lost.
