@@ -37,9 +37,9 @@ public final class KeepOrePickVerification {
 		net.minecraft.server.Bootstrap.bootStrap();
 		Map<Holder.Reference<Item>, DataComponentMap> bindings = new LinkedHashMap<>();
 		try {
-			List<Block> picks = List.of(Blocks.STONE, Blocks.COAL_ORE, Blocks.IRON_ORE, Blocks.DIAMOND_ORE);
-			bind(Items.WOODEN_PICKAXE, 59, bindings, Tool.Rule.deniesDrops(set(Blocks.IRON_ORE, Blocks.DIAMOND_ORE)), Tool.Rule.minesAndDrops(set(picks), 2.0F));
-			bind(Items.STONE_PICKAXE, 131, bindings, Tool.Rule.deniesDrops(set(Blocks.DIAMOND_ORE)), Tool.Rule.minesAndDrops(set(picks), 4.0F));
+			List<Block> picks = List.of(Blocks.STONE, Blocks.COAL_ORE, Blocks.IRON_ORE, Blocks.DIAMOND_ORE, Blocks.GOLD_ORE);
+			bind(Items.WOODEN_PICKAXE, 59, bindings, Tool.Rule.deniesDrops(set(Blocks.IRON_ORE, Blocks.DIAMOND_ORE, Blocks.GOLD_ORE)), Tool.Rule.minesAndDrops(set(picks), 2.0F));
+			bind(Items.STONE_PICKAXE, 131, bindings, Tool.Rule.deniesDrops(set(Blocks.DIAMOND_ORE, Blocks.GOLD_ORE)), Tool.Rule.minesAndDrops(set(picks), 4.0F));
 			bind(Items.IRON_PICKAXE, 250, bindings, Tool.Rule.minesAndDrops(set(picks), 6.0F));
 			String before = System.getProperty(PROPERTY);
 			try {
@@ -87,6 +87,7 @@ public final class KeepOrePickVerification {
 		check(KeepOrePick.keeps(inventory, stone, diamond), "the last uses are not for stone");
 		check(!KeepOrePick.keeps(inventory, stone, null), "no ore wanted: nothing is kept");
 		check(!KeepOrePick.keeps(inventory, diamond, diamond), "the ore itself gets the kept pickaxe");
+		check(!KeepOrePick.keeps(inventory, Blocks.GOLD_ORE.defaultBlockState(), diamond), "gold ore in the way: only the iron pickaxe gets it, so it is not kept back");
 		check(!KeepOrePick.keeps(inventory, Blocks.DIRT.defaultBlockState(), diamond), "dirt needs no pickaxe");
 		inventory.setItem(20, iron(100));
 		check(!KeepOrePick.keeps(inventory, stone, diamond), "a second iron pickaxe in the bag counts");

@@ -26,8 +26,8 @@ export function tripPicks(y, uses) {
 	return Math.min(MAX_TRIP_PICKS, Math.max(0, Math.ceil(short / STONE_USES)));
 }
 
-/** Whether a plan's next work is a blind search for deep ore: its pickaxe is made, nothing else is open, none is in sight. */
+/** Whether a plan's next work is a blind search for deep ore: the pickaxe for it is held (the need names no tool), none is in sight. */
 export function goesDeep(plan, seen) {
-	return plan.ops.every((op) => op.kind !== 'craft' || !/_pickaxe$/.test(op.outputs[0])) && plan.needs.some((need) => !need.tool && need.blocks.length > 0 && need.blocks.every(isDeepOre))
-		&& !plan.needs.some((need) => need.blocks.some((block) => isDeepOre(block) && seen.has(block)));
+	const deep = plan.needs.filter((need) => need.blocks.some(isDeepOre));
+	return deep.some((need) => !need.tool && need.blocks.every(isDeepOre)) && !deep.some((need) => need.blocks.some((block) => isDeepOre(block) && seen.has(block)));
 }

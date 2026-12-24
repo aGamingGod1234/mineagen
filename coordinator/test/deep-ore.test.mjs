@@ -40,6 +40,8 @@ test('only a blind search with its pickaxe in hand is a trip down', () => {
 	assert.equal(goesDeep(plan({ iron_pickaxe: 1 }, ['diamond_ore']), new Set(['diamond_ore'])), false, 'the ore is in sight');
 	assert.equal(goesDeep(plan({ iron_ingot: 3, stick: 2, crafting_table: 1 }), new Set()), false, 'the iron pickaxe is still to be made');
 	assert.equal(goesDeep(plan({}), new Set()), false);
+	const tool = planObtain({ ids: ['diamond_pickaxe'], count: 1 }, { held: new Map(Object.entries({ iron_pickaxe: 1, stick: 2, crafting_table: 1 })), seen: new Set() });
+	assert.equal(goesDeep(tool, new Set()), true, 'diamonds for a diamond pickaxe are the same trip');
 	assert.equal(goesDeep(planObtain({ ids: ['raw_iron'], count: 3 }, { held: new Map([['stone_pickaxe', 1]]), seen: new Set() }), new Set()), false, 'iron is no deep ore');
 });
 

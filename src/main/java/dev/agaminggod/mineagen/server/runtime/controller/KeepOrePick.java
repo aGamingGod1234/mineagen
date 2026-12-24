@@ -39,7 +39,8 @@ final class KeepOrePick {
 
 	/** Whether the pickaxes that get {@code ore} are down to their kept uses, so {@code rock} is not worth one. */
 	static boolean keeps(Inventory inventory, BlockState rock, BlockState ore) {
-		if (ore == null || !rock.requiresCorrectToolForDrops() || DigRoundOre.sameOre(ServerDigController.blockId(rock), ServerDigController.blockId(ore))) return false;
+		// The ore itself, and any other block a stone pickaxe does not get (gold or redstone in the way), takes the iron one.
+		if (ore == null || !rock.requiresCorrectToolForDrops() || !new ItemStack(Items.STONE_PICKAXE).isCorrectToolForDrops(rock)) return false;
 		int uses = 0;
 		boolean any = false;
 		for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
