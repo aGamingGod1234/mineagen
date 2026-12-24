@@ -179,15 +179,15 @@ public final class ServerFollowController implements ServerController {
 
 	/** What the ordinary travel asks on its way, asked beside the player and on the straight walk to them too: a hit, or a mob that comes for the body. */
 	private TickResult trouble(ServerPlayer player, long elapsed) {
-		float health = player.getHealth(), lost = lastHealth < 0.0F ? 0.0F : lastHealth - health;
+		float health = player.getHealth(), before = lastHealth < 0.0F ? health : lastHealth;
 		lastHealth = health;
 		if (!watches || leg != null && !legNear) return null;
-		if (lost > 1.0E-3F) {
+		if (health < before - 1.0E-3F) {
+			float lost = before - health;
 			var source = player.getLastDamageSource();
-			boolean fromEntity = source != null && source.getEntity() != null;
-			if (!TravelStops.shrugsOff(source == null ? null : source.getMsgId(), fromEntity, lost, shrugged, health, ServerTravelController.DEFAULT_MIN_HEALTH)) {
-				return TickResult.failed("TRAVEL_DAMAGED", String.format(Locale.ROOT, "With %s: took %.1f damage (%s%s); health %.1f", mateName, lost,
-						source == null ? "unknown" : source.getMsgId(), fromEntity ? " from " + BuiltInRegistries.ENTITY_TYPE.getKey(source.getEntity().getType()) : "", health), progress(elapsed));
+			String cause = source == null ? "unknown" : source.getMsgId() + (source.getEntity() == null ? "" : " from " + BuiltInRegistries.ENTITY_TYPE.getKey(source.getEntity().getType()));
+			if (!TravelStops.shrugsOff(source == null ? null : source.getMsgId(), source != null && source.getEntity() != null, lost, shrugged, health, ServerTravelController.DEFAULT_MIN_HEALTH)) {
+				return TickResult.failed("TRAVEL_DAMAGED", String.format(Locale.ROOT, "With %s: took %.1f damage (%s); health %.1f", mateName, lost, cause, health), progress(elapsed));
 			}
 			shrugged += lost;
 		}
