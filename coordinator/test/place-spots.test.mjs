@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { drawLot, mcnemar, summarize } from '../../scripts/quality/test-place-spots-live.mjs';
+import { drawShelter, shell } from '../../scripts/quality/test-shelter-lots-live.mjs';
 import { drawPillar, pillarCause } from '../../scripts/quality/test-pillar-lots-live.mjs';
 
 test('a lot is the same for the same seed and another for another', () => {
@@ -36,4 +37,14 @@ test('a pillar lot is the same for the same seed, and its cause is told from the
 	assert.equal(pillarCause({ reasonCode: 'BUILD_BLOCKED', message: 'minecraft:stone over the head at 1,2,3 stops the pillar' }), 'OVER_HEAD');
 	assert.equal(pillarCause({ reasonCode: 'BUILD_BLOCKED', message: 'Could not pillar up at 1,2,3' }), 'STUCK');
 	assert.equal(pillarCause({ reasonCode: 'HOSTILE_NEAR', message: '' }), 'HOSTILE_NEAR');
+});
+
+test('a shelter lot is the same for the same seed, and its shell has one window', () => {
+	assert.deepEqual(drawShelter('a', 'platform', 3), drawShelter('a', 'platform', 3));
+	const lots = Array.from({ length: 300 }, (_, index) => drawShelter('a', 'platform', index)), own = lots.filter(lot => lot.ask.every(step => step === 0)).length;
+	assert.ok(own > 130 && own < 190, `half ask for the body's own cell: ${own}`);
+	const { solid, open } = shell([0, 60, 0], 'east');
+	assert.equal(new Set(solid.map(String)).size, 9);
+	assert.deepEqual(open, [1, 61, 0]);
+	assert.ok(!solid.some(cell => String(cell) === String(open)));
 });

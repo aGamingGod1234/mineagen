@@ -19,6 +19,8 @@ public final class ServerShelterController implements ServerController {
 		Vec3 aim(ServerPlayer body, BlockPos at, Direction face);
 		String place(ServerPlayer body, BlockPos at, Direction face);
 		ServerController clear(ServerPlayer body, BlockPos at, boolean sneak, long timeoutMs);
+		/** Lays a block from beside or over the edge, with the shelter's own keys; null when these hands cannot. */
+		default ServerController lay(BlockPos at, Direction face, long until, java.util.function.Consumer<AgentInputState> press, Runnable let) { return null; }
 	}
 
 	public record Cell(BlockPos at, Direction face, boolean jump) { }
@@ -60,9 +62,10 @@ public final class ServerShelterController implements ServerController {
 		return List.of();
 	}
 
-	private final BlockPos center;
+	private BlockPos center;
 	private final Direction opening;
 	private final List<Cell> cells;
+	private ShelterHere here;
 	private final long deadline;
 	private final Environment environment;
 	private final CombatInputLease input = new CombatInputLease();
@@ -125,6 +128,46 @@ public final class ServerShelterController implements ServerController {
 		return this;
 	}
 
+	/** An order of the AI's own: walls that cannot stand where it asked go up where the body is (build.shelterHere). */
+	public ServerShelterController here() {
+		here = ShelterHere.of();
+		return this;
+	}
+
+	/** The walls go round the nearest cell the body can stand in, once; false when there is none within a step or two. */
+	private boolean moved(ServerPlayer player) {
+		if (here == null || here.asked != null || index > 0 || placed > 0 || !player.onGround()) return false;
+		var seen = SeenTerrain.of(player);
+		var body = player.getBoundingBox();
+		BlockPos cell = ShelterHere.cell(center, player.getX(), player.getY(), player.getZ(), at -> {
+			BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
+			// What the feet touch is felt, not seen.
+			if (state == null && body.move(0.0D, -0.2D, 0.0D).intersects(new net.minecraft.world.phys.AABB(at))) state = player.level().getBlockState(at);
+			return state != null && walls(state, player, at) && !state.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK);
+		}, at -> {
+			if (body.intersects(new net.minecraft.world.phys.AABB(at))) return true;
+			BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
+			return state != null && state.getCollisionShape(player.level(), at).isEmpty() && state.getFluidState().isEmpty() && !TravelBuilder.fire(state);
+		});
+		if (cell == null) return false;
+		here.asked = center;
+		BlockPos from = center;
+		cells.replaceAll(old -> new Cell(old.at().offset(cell.subtract(from)), old.face(), old.jump()));
+		center = cell;
+		return true;
+	}
+
+	/** The floor under a wall cell with nothing below it, laid out from the block underfoot; null when it stays as it is. */
+	private ServerController floorUnder(ServerPlayer player, Cell cell, SeenTerrain.Reader<BlockState> seen, long now) {
+		BlockPos at = cell.at(), below = at.below();
+		if (here == null || cellTicks < ShelterHere.LAY_AFTER || cell.face() != Direction.UP || cell.jump() || at.getY() != center.getY() || !here.tried.add(at)) return null;
+		BlockState under = seen.known(below.getX(), below.getY(), below.getZ());
+		if (under != null && !under.canBeReplaced()) return null;
+		Direction out = opening;
+		for (Direction side : Direction.Plane.HORIZONTAL) if (center.relative(side).equals(at)) out = side;
+		return environment.lay(below, out, Math.min(deadline, now + ShelterHere.LAY_MS), state -> input.apply(player, state), input::release);
+	}
+
 	/** Held through the approach, jump placements and the obstruction-clearing child. */
 	public ServerShelterController crouched(boolean crouched) {
 		this.crouched = crouched;
@@ -133,7 +176,8 @@ public final class ServerShelterController implements ServerController {
 
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
-		if (now >= deadline) return finish(player, "SHELTER_TIMEOUT", "Time limit reached", true);
+		// Laying a floor ends by itself at the deadline, with the body back from the edge.
+		if (now >= deadline && (here == null || here.laying == null)) return finish(player, "SHELTER_TIMEOUT", "Time limit reached", true);
 		if (!player.isAlive()) return finish(player, "AGENT_DEAD", "Body died while building", false);
 		if (!HazardExits.fireResistant(player) && HazardExits.contact(player) == HazardExits.Contact.LAVA)
 			return finish(player, "IN_LAVA", "Construction cannot continue in damaging lava", false);
@@ -142,6 +186,17 @@ public final class ServerShelterController implements ServerController {
 			if (approach != null) { approach.cancel(player); approach = null; }
 			if (clearing != null) clearing.cancel(player);
 			clearing = null; clearingAt = flame; clearAimTicks = 0;
+			if (here != null && here.laying != null) { here.laying.cancel(player); here.laying = null; }
+		}
+		if (here != null && here.laying != null) {
+			TickResult laid = here.laying.tick(player, now);
+			if (laid.state() == State.RUNNING) return TickResult.running(progress());
+			here.laying.cancel(player); here.laying = null;
+			if (laid.state() == State.SUCCEEDED) { supports++; cellTicks = 0; }
+			else here.unlaid = "; " + laid.message();
+			// It may have laid the block from another cell: back to the middle first.
+			building = false;
+			return TickResult.running(progress());
 		}
 		if (clearingAt != null) return clearTick(player, now);
 		// Navigation gets to the cell; ordinary crouched input centres the body inside its narrow walls.
@@ -167,7 +222,7 @@ public final class ServerShelterController implements ServerController {
 				if (result.state() == State.RUNNING) return result;
 				approach.cancel(player);
 				approach = null;
-				if (result.state() != State.SUCCEEDED) return finish(player, result.reasonCode(), result.message(), false);
+				if (result.state() != State.SUCCEEDED && !(ShelterHere.noWay(result.reasonCode()) && moved(player))) return finish(player, result.reasonCode(), result.message(), false);
 				return TickResult.running(progress());
 			}
 			building = true;
@@ -244,8 +299,14 @@ public final class ServerShelterController implements ServerController {
 		var occupant = player.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, cellBox, mob -> mob != player && mob.isAlive());
 		if (!occupant.isEmpty()) return finish(player, "SHELTER_BLOCKED", net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(occupant.getFirst().getType())
 				+ " stands in the wall cell " + at.toShortString(), false);
+		ServerController laying = floorUnder(player, cell, seen, now);
+		if (laying != null) {
+			here.laying = laying;
+			input.release();
+			return TickResult.running(progress());
+		}
 		if (++cellTicks > 80) return finish(player, crouched ? "SNEAK_SHELTER_BLOCKED" : "SHELTER_BLOCKED",
-				"Could not repair " + describe(player, at, known) + (crouched ? " while holding sneak:true; construction handed back crouched: " : ": ") + refusal, false);
+				"Could not repair " + describe(player, at, known) + (crouched ? " while holding sneak:true; construction handed back crouched: " : ": ") + refusal + (here == null ? "" : here.unlaid), false);
 		Vec3 aim = Vec3.atCenterOf(at.relative(cell.face().getOpposite())).add(cell.face().getStepX() * 0.499D, cell.face().getStepY() * 0.499D, cell.face().getStepZ() * 0.499D);
 		try { aim = environment.aim(player, at, cell.face()); }
 		catch (AgentDomainException blocked) { refusal = blocked.code() + ": " + blocked.getMessage(); }
@@ -330,15 +391,21 @@ public final class ServerShelterController implements ServerController {
 
 	private double progress() { return (double) index / cells.size(); }
 	private String facts() { return "Shelter interior=" + center.toShortString() + "; opening=" + opening.getSerializedName()
-			+ "; placed=" + placed + "; cleared=" + cleared + (supports > 0 ? "; supports=" + supports : "") + "; completed=" + index + "/" + cells.size(); }
+			+ "; placed=" + placed + "; cleared=" + cleared + (here != null && here.asked != null ? "; no way to stand at " + here.asked.toShortString() + ", so it goes round where the body is" : "") + (supports > 0 ? "; supports=" + supports : "") + "; completed=" + index + "/" + cells.size(); }
 	private TickResult finish(ServerPlayer player, String code, String message, boolean timeout) {
 		cancel(player);
 		return timeout ? TickResult.timedOut(code, facts() + "; " + message, progress()) : TickResult.failed(code, facts() + "; " + message, progress());
 	}
 	@Override
+	public void resumed(ServerPlayer player) {
+		if (here != null && here.laying != null) here.laying.resumed(player);
+	}
+
+	@Override
 	public void cancel(ServerPlayer player) {
 		if (approach != null) approach.cancel(player);
 		if (clearing != null) clearing.cancel(player);
+		if (here != null && here.laying != null) { here.laying.cancel(player); here.laying = null; }
 		input.release();
 	}
 }
