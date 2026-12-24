@@ -87,7 +87,6 @@ public final class CageLob implements ServerTransactionAdapter.ActiveTransaction
 	private final ServerPlayer player;
 	private final EndCrystal crystal;
 	private final InteractionHand hand;
-	private final ItemStack bow;
 	private final long timeoutMs;
 	private final Float fleeAtHealth;
 	private final ElapsedTimeAccumulator elapsedTime;
@@ -125,7 +124,7 @@ public final class CageLob implements ServerTransactionAdapter.ActiveTransaction
 			throw new AgentDomainException("RANGED_TARGET_DENIED", "Ranged target is protected, invulnerable, or not projectile-hittable");
 		int slot = ServerRangedUseController.heldBow(player) ? -1 : ServerRangedUseController.hotbarBowSlot(player);
 		this.hand = slot >= 0 ? InteractionHand.MAIN_HAND : ServerRangedUseController.bowHand(player);
-		this.bow = slot >= 0 ? player.getInventory().getItem(slot) : player.getItemInHand(hand);
+		ItemStack bow = slot >= 0 ? player.getInventory().getItem(slot) : player.getItemInHand(hand);
 		if (!(bow.getItem() instanceof BowItem)) throw new AgentDomainException("BOW_NOT_EQUIPPED", "A bow must be held in either hand");
 		if (!ServerRangedUseController.canStartBowUse(!player.getProjectile(bow).isEmpty(), player.hasInfiniteMaterials()))
 			throw new AgentDomainException("PROJECTILE_REQUIRED", "Vanilla bow use requires an owned arrow");
@@ -141,8 +140,22 @@ public final class CageLob implements ServerTransactionAdapter.ActiveTransaction
 				player.getScoreboardName(), crystal.blockPosition().toShortString(), Math.round(out(player.position(), crystal)), lob.drawTicks(), Math.round(lob.share() * 100.0D));
 	}
 
+	/** Whether the bow is what the player is using now. */
+	private boolean drawn() {
+		return player.isUsingItem() && player.getUsedItemHand() == hand && player.getUseItem().getItem() instanceof BowItem;
+	}
+
+	/** Whether the shooting hand holds a bow, after taking one from the hotbar when it does not. */
+	private boolean takeBow() {
+		if (player.getItemInHand(hand).getItem() instanceof BowItem) return true;
+		int slot = hand == InteractionHand.MAIN_HAND ? ServerRangedUseController.hotbarBowSlot(player) : -1;
+		if (slot < 0) return false;
+		player.getInventory().setSelectedSlot(slot);
+		return true;
+	}
+
 	private boolean hasArrow() {
-		return ServerRangedUseController.canStartBowUse(!player.getProjectile(bow).isEmpty(), player.hasInfiniteMaterials());
+		return ServerRangedUseController.canStartBowUse(!player.getProjectile(player.getItemInHand(hand)).isEmpty(), player.hasInfiniteMaterials());
 	}
 
 	@Override
@@ -161,6 +174,12 @@ public final class CageLob implements ServerTransactionAdapter.ActiveTransaction
 			return stop(TickResult.failed("LOW_HEALTH_BAILOUT", "Health is at the floor you gave; the caged crystal still stands"));
 		if (elapsed >= timeoutMs)
 			return stop(TickResult.timedOut("RANGED_VOLLEY_TIMED_OUT", String.format(Locale.ROOT, "The caged crystal still stands after %.0f s", timeoutMs / 1000.0D)));
+		drawing = drawing && drawn();
+		if (!drawing) {
+			// A reflex may have left something else in the hand, or still be using it (food, the shield).
+			if (player.isUsingItem()) return TickResult.running();
+			if (!takeBow()) return !flying.isEmpty() ? TickResult.running() : stop(TickResult.failed("BOW_NOT_EQUIPPED", "No bow is left in either hand or the hotbar"));
+		}
 		if (dry >= MOST_DRY) return stop(TickResult.failed("RANGED_USE_NOT_STARTED", "The bow loosed no arrow " + dry + " times in a row"));
 		if (loosed >= MOST_ARROWS || !drawing && !hasArrow()) {
 			// The last arrows may still come down on it.
@@ -180,7 +199,6 @@ public final class CageLob implements ServerTransactionAdapter.ActiveTransaction
 
 	/** One tick of the bow: turn up first, then draw, and let go on the planned tick. */
 	private void shoot() {
-		if (drawing && (!player.isUsingItem() || player.getUsedItemHand() != hand)) drawing = false;
 		int held = drawing ? player.getTicksUsingItem() : 0;
 		if (held > lob.drawTicks() + LATE_TICKS) {
 			// Held too long to be the soft shot planned: put the bow down and draw again.
@@ -194,7 +212,7 @@ public final class CageLob implements ServerTransactionAdapter.ActiveTransaction
 		if (!drawing) {
 			if (!onAim || !still() || flying.size() >= IN_THE_AIR) return;
 			InteractionResult result = player.gameMode.useItem(player, player.level(), player.getItemInHand(hand), hand);
-			drawing = result.consumesAction() && player.isUsingItem() && player.getUsedItemHand() == hand;
+			drawing = result.consumesAction() && drawn();
 			if (!drawing) dry++;
 			return;
 		}
@@ -245,7 +263,7 @@ public final class CageLob implements ServerTransactionAdapter.ActiveTransaction
 	}
 
 	private void put() {
-		if (drawing && player.isUsingItem()) player.stopUsingItem();
+		if (drawing && drawn()) player.stopUsingItem();
 		drawing = false;
 	}
 
