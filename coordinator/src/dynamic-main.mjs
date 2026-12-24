@@ -2535,6 +2535,7 @@ export class DynamicCoordinator extends EventEmitter {
 		}
 		// A model tool invocation proves this turn input was consumed, even if the provider fails later.
 		this.#settleFailureDelivery(work.request, true);
+		this.#settlePlanShown(work.request, true);
 		if (toolRequest.tool.kind === 'take_task') return this.#taskRequests.adopt(work, toolRequest.tool);
 		let deliveredConfirmationAuthority = false;
 		if (sameSupervisionKey(this.#nativeConfirmationWaits.get(work.agentId), work.supervisionKey)) {
@@ -3732,6 +3733,7 @@ export class DynamicCoordinator extends EventEmitter {
 		if (!isCurrent()) throw Object.assign(new Error('Native input belongs to an obsolete lifecycle'), { code: 'STALE_PLAN' });
 		this.#settleMovementLoopDelivery(request, false);
 		this.#settleFailureDelivery(request, false);
+		this.#settlePlanShown(request, false);
 		delete request.nativeConversationDelivery;
 		request.deliveredPlayerRequests = [];
 		const inbox = this.#pendingConversationInbox(record.agentId);
@@ -3791,6 +3793,7 @@ export class DynamicCoordinator extends EventEmitter {
 			});
 			const builtPayload = JSON.parse(input.slice(input.indexOf('\n') + 1));
 			request.survivalFacts = builtPayload;
+			if (builtPayload.now?.plan !== undefined || builtPayload.progress !== undefined) request.planToShow = this.#taskViews.planToShow(record);
 			this.#noteAssessmentBuilt(record, request, input, builtPayload);
 			if (movementLoop && (builtPayload.movementLoop === true || builtPayload.trigger === 'movement_loop')) {
 				loopState.movementLoopDelivery = { version: loopState.movementLoopVersion };
@@ -3986,6 +3989,7 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#settleSituationChange(request, true);
 		this.#settleMovementLoopDelivery(request, true);
 		this.#settleFailureDelivery(request, true);
+		this.#settlePlanShown(request, true);
 	}
 
 	#restoreNativeConversation(request) {
@@ -3996,6 +4000,13 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#settleSituationChange(request, false);
 		this.#settleMovementLoopDelivery(request, false);
 		this.#settleFailureDelivery(request, false);
+		this.#settlePlanShown(request, false);
+	}
+
+	/** A saved plan counts as seen once the provider took an input that showed it. */
+	#settlePlanShown(request, delivered) {
+		if (delivered && request?.planToShow) this.#taskViews.planShown(request.planToShow);
+		if (request) delete request.planToShow;
 	}
 
 	#forgetNativeConversationRecovery(supervisionKey) {
