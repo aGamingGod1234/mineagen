@@ -160,8 +160,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: coordinator/package-lock.json
       - name: Compute Gradle cache key
         id: cache-key
         run: echo "hash=$(node scripts/gradle-cache-key.mjs 26.3)" >> "$GITHUB_OUTPUT"
@@ -176,7 +174,7 @@ jobs:
           restore-keys: gradle-${{ runner.os }}-mc26.3-
       - name: Fetch third-party mod JARs
         run: ./scripts/fetch-libs.sh
-      # verifyCore depends on installCoordinatorProductionDependencies; jar also checks manifest generation.
+      # jar also checks manifest generation.
       - name: Verify core Java checks and JAR packaging
         run: ./gradlew verifyCore jar --no-daemon --console=plain -x sourcesJar
 
@@ -201,8 +199,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: coordinator/package-lock.json
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -221,7 +217,7 @@ jobs:
           restore-keys: gradle-${{ runner.os }}-mc${{ matrix.mc }}-
       - name: Fetch third-party mod JARs for ${{ matrix.mc }}
         run: ./scripts/fetch-libs.sh ${{ matrix.mc }}
-      # Gradle's build depends on check, which runs verifyCore and installs locked coordinator dependencies once.
+      # Gradle's build depends on check, which runs verifyCore once.
       - name: Build, check and verify mixin targets for ${{ matrix.mc }}
         run: ./gradlew -Pmc=${{ matrix.mc }} build verifyMixinTargets ${{ matrix.mc != '26.3' && 'verifyPovPorts' || '' }} writeServerLaunch --no-daemon --console=plain -x sourcesJar
       - name: Test mixin checker and door closing
