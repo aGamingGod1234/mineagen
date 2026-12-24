@@ -71,7 +71,8 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	private final CoordinatorProcessOwnership.SupervisorIdentity supervisorIdentity =
 			CoordinatorProcessOwnership.SupervisorIdentity.create();
 	private final long createdAtEpochMs;
-	private int agentLimit = AgentConstants.DEFAULT_AGENT_LIMIT;
+	/** Read from the settings file by the maintenance worker, never by the game's own thread. */
+	private volatile int agentLimit = AgentConstants.DEFAULT_AGENT_LIMIT;
 	private boolean settingsRefused;
 	private final CoordinatorLaunchPolicy.RestartBudget restartBudget = new CoordinatorLaunchPolicy.RestartBudget();
 	private final ConcurrentLinkedQueue<MaintenanceResult> maintenanceResults = new ConcurrentLinkedQueue<>();
@@ -336,7 +337,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 
 	private sealed interface MaintenanceResult permits DependencyMaintenanceResult,
 			DependencyFingerprintChanged, LaunchMaintenanceResult, TerminationMaintenanceResult,
-			PromotionMaintenanceResult, RollbackMaintenanceResult {
+			PromotionMaintenanceResult, RollbackMaintenanceResult, SettingsMistakeRead {
 	}
 
 	private record DependencyMaintenanceResult(
@@ -351,6 +352,10 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	}
 
 	private record DependencyFingerprintChanged(long generation) implements MaintenanceResult {
+	}
+
+	/** Why the coordinator refused the settings file; null when its log does not say. */
+	private record SettingsMistakeRead(String reason) implements MaintenanceResult {
 	}
 
 	private record LaunchMaintenanceResult(
@@ -588,7 +593,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	}
 
 	/** The most agents the owner's settings file allows. */
-	synchronized int agentLimit() {
+	int agentLimit() {
 		return agentLimit;
 	}
 
@@ -934,7 +939,6 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 		}
 		if (runtime != null) configureSharedSecretPaths(runtime.secret(), runtime.voiceSecretPath());
 		if (runtime != null) configureSharedVoiceEndpoint(runtime.config());
-		if (runtime != null) agentLimit = DefaultDependencyResolver.agentLimit(runtime.config());
 		boolean sharedSecretChanged = runtime != null && (previous == null
 				|| !previous.secret().equals(runtime.secret())
 				|| !previous.voiceSecretPath().equals(runtime.voiceSecretPath())
@@ -1161,6 +1165,10 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 				nextDependencyCheckEpochMs = 0L;
 				continue;
 			}
+			if (result instanceof SettingsMistakeRead mistake) {
+				if (settingsRefused && child == null) showSettingsMistake(mistake.reason());
+				continue;
+			}
 			maintenancePending = false;
 			if (result instanceof DependencyMaintenanceResult dependency) {
 				dependencyFingerprint = dependency.fingerprint();
@@ -1266,7 +1274,9 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	private DependencyResolution resolveDependencies(String fingerprint) {
 		try {
 			DependencyResolution resolution = dependencyResolver.resolve(fingerprint);
-			return Objects.requireNonNull(resolution, "dependency resolution must not be null");
+			Objects.requireNonNull(resolution, "dependency resolution must not be null");
+			if (resolution.runtime() != null) agentLimit = DefaultDependencyResolver.agentLimit(resolution.runtime().config());
+			return resolution;
 		} catch (RuntimeException exception) {
 			return DependencyResolution.blocked(
 					"COORDINATOR_STARTUP_INVALID",
@@ -1404,7 +1414,6 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	 * is kept, and only a changed file (or the slow probe) starts it again.
 	 */
 	private void recordSettingsMistake(long now) {
-		String reason = settingsMistakeIn(gameDirectory.resolve(COORDINATOR_ERROR_LOG));
 		candidateAttemptQualified = false;
 		settingsRefused = true;
 		state = CoordinatorRecoveryState.BACKOFF;
@@ -1416,6 +1425,15 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 		authenticatedSinceEpochMs = 0L;
 		coordinatorReconciled = false;
 		stabilityCredited = false;
+		try {
+			maintenanceWorker.execute(() -> publishMaintenanceResult(
+					new SettingsMistakeRead(settingsMistakeIn(gameDirectory.resolve(COORDINATOR_ERROR_LOG)))));
+		} catch (RuntimeException unavailable) {
+			showSettingsMistake(null);
+		}
+	}
+
+	private void showSettingsMistake(String reason) {
 		setDiagnostic(SETTINGS_INVALID, reason == null ? "the reason is in " + COORDINATOR_ERROR_LOG : reason, "settings_file");
 	}
 

@@ -21,6 +21,7 @@ The settings are in `mineagen-runtime/runtime/dynamic-agents.json` in the server
 | Setting | What it does |
 |---|---|
 | `limits.agentCap` | The most agents, from 1 to 16. Agents already in the world stay when you lower it. |
+| `limits.goalQueueCap` | No effect. The game keeps up to 32 waiting tasks for each agent. |
 | `limits.planningConcurrency` | How many agents may think at the same time. It is never more than `agentCap`. |
 | `bridge.port`, `voice.port` | The two ports the game and its AI use to talk to each other on this computer (25570 and 8766). They are not open to the network. |
 | `claude.models`, `claude.reasoningEfforts` | The Claude models and thinking levels people can pick. |
@@ -46,7 +47,7 @@ The file is strict: a misspelled name, a comment or a number in quotes is refuse
 
 ## When the agents can't think
 
-`/mineagen start` and the control center say why. More is in `logs/mineagen-coordinator-error.log` and the server's own log.
+`/mineagen start` and the control center say why. More is in `logs/mineagen-coordinator-error.log` and the server's own log, `logs/latest.log`.
 
 | What you read | What to do |
 |---|---|

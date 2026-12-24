@@ -35,7 +35,7 @@ import { ProviderService } from './provider-service.mjs';
 import { ProviderTurnRecorder } from './provider-turn-recorder.mjs';
 import { DangerSteerCoalescer } from './danger-steer-coalescer.mjs';
 import { owedWakeEvents, protectedNativeWake, waitedWakeEvents, withWaitedSightings } from './native-wake-events.mjs';
-import { DEFAULT_AGENT_CAP, DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP, defaultServiceTier } from './constants.mjs';
+import { DEFAULT_AGENT_CAP, DEFAULT_GOAL_QUEUE_CAP, DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP, defaultServiceTier } from './constants.mjs';
 import { PlanningScheduler } from './planning-scheduler.mjs';
 import { MAX_VERBOSE_MESSAGE_LENGTH, MultiplexedServerBridge, ProtocolV2Error, VERBOSE_STAGES } from './protocol-v2.mjs';
 import { adaptObservation } from './observation-adapter.mjs';
@@ -4120,9 +4120,8 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 			config.voice.provider === 'openai' ? { speechApiKeyEnvironmentVariable: config.voice.openaiApiKeyEnvironmentVariable } : {}),
 	]));
 	const registry = dependencies.registry ?? new AgentRegistry({
-		// limits.agentCap is kept where agents are made, in the mod. Agents already in the world above it still get their turns.
-		agentCap: DEFAULT_AGENT_CAP,
-		queueCap: config.limits.goalQueueCap,
+		// The game's own limits, not the owner's: refusing what the game already has would leave those agents without an AI.
+		agentCap: DEFAULT_AGENT_CAP, queueCap: DEFAULT_GOAL_QUEUE_CAP,
 		now: dependencies.now ?? Date.now,
 	});
 	const scheduler = dependencies.scheduler ?? new PlanningScheduler({

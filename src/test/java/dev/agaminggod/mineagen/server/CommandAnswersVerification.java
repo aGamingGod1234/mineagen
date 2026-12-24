@@ -93,7 +93,7 @@ public final class CommandAnswersVerification {
 			answers(ready, "list", "Rook | Ready. Current task: none. Queued tasks: 0.", "Rook has nothing to do yet.");
 			answers(ready, "stop Rook", "Stopped Rook's current action (no task to pause).", "Rook has stopped. There was nothing to pause.");
 			answers(ready, "resume Rook", "AUTOMATION_UNAVAILABLE: Automation is offline. Restart Minecraft after checking the bridge setup.",
-					"Your agents can't think right now. Restart Minecraft to wake them up; if that doesn't help, the reason is in logs/mineagen-coordinator-error.log.");
+					"Your agents can't think right now. Restart Minecraft to wake them up; if that doesn't help, the reason is in logs/mineagen-coordinator-error.log or logs/latest.log.");
 			answers(ready, "respawn Rook", "AGENT_NOT_DEAD: Only a dead agent can be respawned", "Rook isn't dead, so there's nothing to bring back.");
 			answers(ready, "auto Rook", "Automatic agent progress disabled", "Rook will keep quiet in chat now.");
 			answers(quiet, "auto Rook", "Automatic agent progress enabled", "Rook will tell you what it's doing again.");

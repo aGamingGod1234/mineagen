@@ -97,7 +97,7 @@ public final class CommandVoice {
 		int port = message.indexOf(AgentServerRuntime.PORT_TAKEN);
 		if (port >= 0) return "Your agents can't think right now. " + message.substring(port);
 		return "Your agents can't think right now. Restart Minecraft to wake them up; if that doesn't help, the reason is in"
-				+ " logs/mineagen-coordinator-error.log.";
+				+ " logs/mineagen-coordinator-error.log or logs/latest.log.";
 	}
 
 	static String spawnProtected(String name) {

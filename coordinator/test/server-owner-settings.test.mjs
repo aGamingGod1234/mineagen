@@ -68,16 +68,16 @@ test('a mistake ends the coordinator with its own exit code and one line the mod
 	}
 });
 
-test('agents already in the world above a lowered limit are still taken in and answered', async () => {
+test('agents and waiting tasks above a lowered limit are still taken in and answered', async () => {
 	const bridge = new FakeBridge();
 	const coordinator = createDynamicCoordinator(
-		{ ...shippedWith({ agentCap: 2 }), bridge: { port: 25570, secret: 's'.repeat(32) } },
+		{ ...shippedWith({ agentCap: 2, goalQueueCap: 1 }), bridge: { port: 25570, secret: 's'.repeat(32) } },
 		{ bridge, codexService: realPlannerProvider(async () => ({ status: 'completed', toolCalls: 0 })) },
 	);
 	await coordinator.start();
 	try {
 		const names = ['agent-a', 'agent-b', 'agent-c', 'agent-d', 'agent-e'];
-		bridge.emit('ready', { serverInstanceId: 'test', registry: names.slice(0, 4).map(record) });
+		bridge.emit('ready', { serverInstanceId: 'test', registry: names.slice(0, 4).map((name) => ({ ...record(name), queue: Array.from({ length: 32 }, (_, index) => `Task ${index}.`) })) });
 		bridge.emit('agent_registered', { agentId: 'agent-e', payload: { record: record('agent-e') } });
 		await eventually(() => bridge.sent.filter(({ type }) => type === 'agent_ready').length === names.length, 'all five agents ready');
 		assert.deepEqual(bridge.sent.filter(({ type }) => type === 'agent_ready').map(({ agentId }) => agentId).sort(), names);
