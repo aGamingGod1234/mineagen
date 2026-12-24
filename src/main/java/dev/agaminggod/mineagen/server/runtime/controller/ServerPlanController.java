@@ -142,6 +142,7 @@ public final class ServerPlanController implements ServerController {
 	/** Cells of a footing two or more deep: what lies over them has to come out before they can be laid. */
 	private final Set<BlockPos> buried = new HashSet<>();
 	private int total, standing, placed, opened, retriedAt = -1, activeStage;
+	private int proppedAt = -1;
 
 	private ServerController child;
 	private Work childFor;
@@ -698,6 +699,7 @@ public final class ServerPlanController implements ServerController {
 			if (!failed.isEmpty() && retriedAt != placed + opened) {
 				// Blocks placed since may hold up what found no hold before.
 				retriedAt = placed + opened;
+				if (proppedAt != placed) { proppedAt = placed; propped.clear(); }
 				for (Work work : failed) work.tries = 0;
 				List<Work> again = List.copyOf(failed);
 				failed.clear();
@@ -711,7 +713,7 @@ public final class ServerPlanController implements ServerController {
 			return finish(player);
 		}
 		if (pillarFoot == null && towers.isEmpty() && dropUnsupplied(player)) return running();
-		List<Work> active = active();
+		List<Work> active = active(player);
 		if (uncover(active) || foot(player, active)) return running();
 		Vec3 eye = player.getEyePosition();
 		double reach = player.blockInteractionRange();
@@ -778,12 +780,12 @@ public final class ServerPlanController implements ServerController {
 		}
 	}
 
-	/** Where the ground drops away under a door or a carpet and nothing is drawn there, a block of its own goes in, and stays. */
+	/** Where the ground drops away under a door, a carpet or a post and nothing is drawn there, a block of its own goes in, and stays. */
 	private boolean foot(ServerPlayer player, List<Work> active) {
 		boolean any = false;
 		for (Work work : active) {
 			BlockPos under = work.at.below();
-			if (work.kind == null || !work.kind.needsFloor() || drawn.contains(under)) continue;
+			if (work.kind == null || work.prop || drawn.contains(under) || !work.kind.needsFloor() && !postInTheAir(player, work)) continue;
 			BlockState state = lastSeen.get(under.asLong());
 			if (state == null || !state.canBeReplaced() || footed.contains(under)) continue;
 			String item = stepBlock(player, 1, null);
@@ -796,6 +798,15 @@ public final class ServerPlanController implements ServerController {
 			any = true;
 		}
 		return any;
+	}
+
+	/** A post is laid on what is under it: with nothing there, nothing over it to hang from, and ground beside that place to begin on. */
+	private boolean postInTheAir(ServerPlayer player, Work work) {
+		if (work.kind.late() != 0 || !work.kind.from(Direction.DOWN)) return false;
+		for (Direction side : Direction.Plane.HORIZONTAL) if (work.kind.from(side)) return false;
+		if (holds(player, work.at.above(), null)) return false;
+		for (Direction side : Direction.values()) if (side != Direction.UP && holds(player, work.at.below().relative(side), null)) return true;
+		return false;
 	}
 
 	/** Nothing drawn or grown gives these cells a face to click: a block of its own is set beside one, and comes away after. */
@@ -889,7 +900,7 @@ public final class ServerPlanController implements ServerController {
 	}
 
 	/** Openings first, from the top; then what stands by itself, lowest layers first; then what hangs on it; doors last. */
-	private List<Work> active() {
+	private List<Work> active(ServerPlayer player) {
 		int stage = Integer.MAX_VALUE, edge = 0;
 		for (Work work : left) {
 			if (waits(work)) continue;
@@ -904,7 +915,30 @@ public final class ServerPlanController implements ServerController {
 		int layers = stage == 1 && edge <= origin.getY() ? 0 : LAYERS_AT_ONCE;
 		List<Work> out = new ArrayList<>();
 		for (Work work : left) if (!waits(work) && stage(work) == stage && (stage == 0 ? -work.at.getY() : work.at.getY()) <= edge + layers) out.add(work);
-		return out;
+		if (stage != 1 || edge <= origin.getY()) return out;
+		Set<BlockPos> due = new HashSet<>();
+		for (Work work : left) if (work.kind != null && !work.prop && work.kind.late() == 0 && work.at.getY() > origin.getY()) due.add(work.at);
+		Map<BlockPos, Boolean> cache = new HashMap<>();
+		List<Work> free = new ArrayList<>();
+		for (Work work : out) if (work.prop || !buries(player, work, due, cache)) free.add(work);
+		// Two that would each shut in the other: one of them goes first after all.
+		return free.isEmpty() ? out : free;
+	}
+
+	/** Whether it would shut in a neighbour that is still to be laid: a corner against a bank goes in before the walls that hide it. */
+	private boolean buries(ServerPlayer player, Work work, Set<BlockPos> due, Map<BlockPos, Boolean> cache) {
+		for (Direction side : Direction.values()) {
+			BlockPos beside = work.at.relative(side);
+			if (!due.contains(beside)) continue;
+			BlockPos over = beside.above();
+			boolean open = !over.equals(work.at) && !solidPlan.contains(over) && !holds(player, over, cache);
+			for (Direction next : Direction.Plane.HORIZONTAL) {
+				BlockPos at = beside.relative(next);
+				open |= !at.equals(work.at) && !holds(player, at, cache);
+			}
+			if (!open) return true;
+		}
+		return false;
 	}
 
 	private boolean waits(Work work) { return work.kind != null && held.containsKey(work.at) && left.contains(held.get(work.at)) || !towers.isEmpty() && wayDown(work.at) || !work.prop && !props.isEmpty() && props.containsKey(work.at); }
@@ -1239,7 +1273,7 @@ public final class ServerPlanController implements ServerController {
 			boolean allOpen = triedSpots.isEmpty() || triedSpots.size() == 1 && triedSpots.contains(player.blockPosition());
 			triedSpots.add(player.blockPosition().immutable());
 			search = new Search();
-			search.active = active();
+			search.active = active(player);
 			search.allOpen = allOpen && unreachable.isEmpty();
 			BlockPos feet = player.blockPosition().immutable();
 			search.open.add(new Node(feet, 0.0D, null));
@@ -1827,7 +1861,7 @@ public final class ServerPlanController implements ServerController {
 		long unlooked = fromMemory.stream().filter(at -> !lastSeen.containsKey(at.asLong())).count();
 		return "build plan: " + standing + " of " + total + " blocks stand as drawn at " + xyz(origin) + " (the plan's 0,0,0; from " + xyz(origin.offset(plan.low)) + " to "
 				+ xyz(origin.offset(plan.high)) + "); placed " + placed + ", cleared " + opened + " cells"
-				+ (footed.isEmpty() ? "" : "; put " + footed.size() + " blocks of its own where the ground was missing under a door or carpet")
+				+ (footed.isEmpty() ? "" : "; put " + footed.size() + " blocks of its own where the ground was missing under a door, carpet or post")
 				+ (falls > 0 ? "; fell " + falls + " times without much harm" : "")
 				+ (unlooked > 0 ? "; " + unlooked + " of them are out of sight now and were taken to stand as they were left" : "")
 				+ (own > 0 ? "; " + own + " blocks of its own step-up pillar still stand" : "")

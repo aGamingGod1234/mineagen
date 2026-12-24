@@ -28,7 +28,7 @@ final class EdgeLean implements ServerController {
 	/** Stepped back beside a block to come, this near to it, so that the look goes past its side. */
 	static final double BED_SIDE = 0.13D;
 	/** Clear of the ladder's rim, and never farther out than this while its feet are still on something. */
-	private static final double RIM_OUT = 0.08D, RIM_FAR = 0.2D;
+	private static final double RIM_OUT = 0.08D, RIM_FAR = 0.5D;
 	private static final double BACK = 0.1D, MIDDLE = 0.17D;
 	private static final int MOVE_TICKS = 60, AIM_TICKS = 60, RIM = 3;
 
@@ -153,7 +153,9 @@ final class EdgeLean implements ServerController {
 	/** Always crouched, looking back at the block it stands on, whichever way it goes. */
 	private void move(ServerPlayer player, int sign, long now) {
 		double side = side(player);
-		if (stage == 0 && aside != 0.0D && Math.abs(side) >= 0.1D && out(player) >= far) sign = 0;
+		// Along the edge first, then out: on stairs that steps down to their lower half, and a body in the air is not held at the lip.
+		if (stage == 0 && !player.onGround()) sign = out(player) > 0.0D ? -1 : 0;
+		else if (stage == 0 && aside != 0.0D && Math.abs(side) >= 0.1D && ticks <= MOVE_TICKS / 2) sign = 0;
 		double dx = way.getStepX() * sign, dz = way.getStepZ() * sign;
 		if (way.getAxis() == Direction.Axis.X) dz = side; else dx = side;
 		apply(player, new AgentInputStates.MotorTarget(TravelBuilder.yaw(way.getOpposite()), 75.0F, true, false, false, (float) Math.toDegrees(Math.atan2(-dx, dz))), now);
