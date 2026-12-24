@@ -403,11 +403,30 @@ public final class BreakLines {
 		} catch (Throwable broken) {
 			return "NOTICED\tpreparation\t" + words(broken instanceof InvocationTargetException t ? t.getCause() : broken);
 		}
+		List<String> before = new ArrayList<>();
 		for (Suite suite : usable) {
 			String said = play(loader, suite.name, suite.ms * 5 + 5_000);
-			if (said != null) return "NOTICED\t" + suite.name + "\t" + said;
+			before.add(suite.name);
+			if (said == null) continue;
+			if (said.equals("TIMEOUT") || passesUnbroken(before, suite)) return "NOTICED\t" + suite.name + "\t" + said;
+			unsure = true; // it fails in this company without any break: no evidence
 		}
 		return (unsure ? "UNSURE" : "SURVIVED") + "\t" + usable.size() + " suites passed\t";
+	}
+
+	static final Map<String, Boolean> UNBROKEN = new HashMap<>();
+
+	/** Whether this suite passes on the unbroken code after the same suites before it. */
+	static boolean passesUnbroken(List<String> names, Suite last) throws Exception {
+		String key = String.join(",", names);
+		Boolean known = UNBROKEN.get(key);
+		if (known != null) return known;
+		ModLoader loader = loaderFor(null);
+		prepare(loader);
+		String said = null;
+		for (String name : names) said = play(loader, name, 60_000);
+		UNBROKEN.put(key, said == null);
+		return said == null;
 	}
 
 	static void work(Path dir, int worker, int workers, long deadline, boolean blunt) throws Exception {
