@@ -205,7 +205,8 @@ jobs:
             $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'AppData-Local-Temp-of-runner')).FullName
           }
           # Gradle's own Java may still be shutting down, and the updater refuses beside a Java process it cannot read.
-          Get-Process -Name java -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
+          try { Get-Process -Name java -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue }
+          catch { Write-Host "Java ended while it was being waited for: $_" }
           # The slow normal-profile updater test runs beside the checks that start no Java: it refuses to work beside any
           # javaw.exe, even the installer's own "javaw -version".
           $start = [Diagnostics.ProcessStartInfo]::new()
