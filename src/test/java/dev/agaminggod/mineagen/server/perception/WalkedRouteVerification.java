@@ -177,7 +177,7 @@ public final class WalkedRouteVerification {
   savedRoutesAreReadAhead(memory.text());
   return 52;
  }
- /** A bot knows its saved ways from its first look; a person's are read beside the game, and nothing is kept for them until then. */
+ /** A bot knows its saved ways from its first look; a file not read at the start is read beside the game, and nothing is kept for its owner until then. */
  private static void savedRoutesAreReadAhead(String text) {
   java.util.UUID bot=java.util.UUID.randomUUID(),person=java.util.UUID.randomUUID(),stranger=java.util.UUID.randomUUID();
   java.nio.file.Path folder=null;
@@ -194,7 +194,7 @@ public final class WalkedRouteVerification {
    RouteMemory theirs=RouteMemory.memory(person);
    long until=System.nanoTime()+10_000_000_000L;
    while(!theirs.text().equals(text) && System.nanoTime()<until) {java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);theirs=RouteMemory.memory(person);}
-   check(theirs.text().equals(text),"a person's saved ways arrive a moment later");
+   check(theirs.text().equals(text),"saved ways not read at the start arrive a moment later");
    check(RouteMemory.memory(person)==theirs,"and are kept from then on");
    check(theirs.stamp().equals(theirs.savedStamp()),"a memory just read is not written again");
    RouteMemory.readBots(folder.resolve("none"),java.util.List.of(java.util.UUID.randomUUID()));
