@@ -368,12 +368,11 @@ test('pending inbox: wake inspection crosses pages without consuming or duplicat
   await inbox.append('one', entry(66));
   assert.equal(await inbox.hasUnreadWake(), true);
   const first = await inbox.reserve();
-  assert.equal(first.conversation.entries[0].sequence, 1, 'inspection does not advance delivery');
-  await inbox.commit(first.token);
-  const second = await inbox.reserve(); await inbox.commit(second.token);
-  const third = await inbox.reserve();
+  assert.deepEqual(first.conversation.entries.map(e => e.sequence), Array.from({ length: 32 }, (_, i) => i + 35), 'the DM goes first, with the lines just before it');
   assert.equal(await inbox.hasUnreadWake(), false, 'reserved DM is already owned by a provider delivery');
-  inbox.rollback(third.token);
+  const second = await inbox.reserve(); await inbox.commit(second.token);
+  assert.equal(second.conversation.entries[0].sequence, 1, 'inspection does not advance delivery');
+  inbox.rollback(first.token);
   assert.equal(await inbox.hasUnreadWake(), true, 'rejected delivery remains a legitimate wake');
   await inbox.close();
   const reload = create(); await reload.open('one');
