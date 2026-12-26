@@ -1167,6 +1167,8 @@ public final class ServerTravelController implements ServerController {
 		else {
 			if (checkpointSearch != null && !checkpointSearch.origin.equals(feet(player))) checkpointSearch = null;
 			if (checkpointSearch == null) {
+				// Picking spots cannot be cut short: when many bots set off together, the ones this tick has no time for wait their turn.
+				if (ServerPathPlanner.tickSpent()) return waits(player, nowEpochMs);
 				List<GridPosition> spots = groundWait % GROUND_LOOK_TICKS == 0 ? sightedSpots(player) : List.of();
 				if (spotsPending && groundWait < GROUND_WAIT_TICKS) {
 					groundWait++;

@@ -265,6 +265,7 @@ public final class TravelVerification {
 		int slices = 1;
 		while (!pending.finished() && slices++ < 100) detourRoute = pending.advance(longDetour);
 		check(pending.finished() && detourRoute != null, "retaining the search finds the connected route after " + slices + " slices");
+		verifySearchesShareTheTick(longDetour, detourRoute);
 		Grid unseen = new Grid();
 		unseen.floor(-40, 40, -40, 40, 63);
 		unseen.seenUpTo = 2;
@@ -465,6 +466,29 @@ public final class TravelVerification {
 		slope.exposed.add(new GridPosition(1, 63, 0));
 		check(TravelBuilder.decide(slope, states::get, feet, Direction.EAST, true, 0).kind() != TravelBuilder.Kind.STEP,
 				"never step down to a cell with lava beside it: the line stays on its level and bridges");
+	}
+
+	/** Bots that set off together search from one allowance a tick, not one each; every one still finds the way it finds alone. */
+	private static void verifySearchesShareTheTick(Grid ground, TravelCheckpoints.Checkpoint alone) {
+		TravelCheckpoints.WalkingSearch[] bots = new TravelCheckpoints.WalkingSearch[16];
+		for (int i = 0; i < bots.length; i++) bots[i] = TravelCheckpoints.beginWalkingPick(ground, 0.5, 64, 0.5, 200.5, Double.NaN, 0.5, 48, cell -> false, java.util.List.of());
+		int perTick = 1_000, ticks = 0, found = 0;
+		for (; found < bots.length && ticks < 1_000; ticks++) {
+			try (ServerPathPlanner.TickScope scope = ServerPathPlanner.beginServerTick(perTick, 1L, () -> 0L)) {
+				for (int k = 0; k < bots.length; k++) {
+					TravelCheckpoints.WalkingSearch bot = bots[(ticks + k) % bots.length];
+					if (bot.finished()) continue;
+					TravelCheckpoints.Checkpoint route = bot.advance(ground);
+					if (!bot.finished()) continue;
+					found++;
+					check(alone.equals(route), "a shared tick changes when a route is found, not which: " + route + ", alone " + alone);
+				}
+				if (ticks == 0) check(scope.budget().expandedNodes() == perTick && ServerPathPlanner.tickSpent(),
+						"sixteen searches in one tick together take one allowance: " + scope.budget().expandedNodes());
+			}
+		}
+		check(found == bots.length, "every one of sixteen searches ends: " + found + " in " + ticks + " ticks");
+		check(!ServerPathPlanner.tickSpent(), "outside a server tick nothing is used up");
 	}
 
 	private static void verifyJumpLineUp() {

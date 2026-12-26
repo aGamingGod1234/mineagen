@@ -94,12 +94,23 @@ public final class ServerPathPlanner {
 
 	/** As above, also pausing once the caller's own share of this tick ({@code sliceOver}) is spent. */
 	public PlanningResult resume(LocalPathfinder.Search search, WalkabilityView view, java.util.function.BooleanSupplier sliceOver) {
-		TickBudget tick = CURRENT_BUDGET.get();
-		LocalPathfinder.SearchBudget budget = tick == null
-				? new LocalPathfinder.SearchBudget(MAX_EXPANDED_NODES_PER_TICK, MAX_PLANNING_TIME_NANOS_PER_TICK, System::nanoTime)
-				: tick.searchBudget;
+		LocalPathfinder.SearchBudget budget = searchBudget();
 		PathPlan result = search.advance(view, budget, sliceOver);
 		return new PlanningResult(result, !search.finished());
+	}
+
+	/** What is left of this server tick's search budget, which every bot takes from; outside a server tick, a fresh one. */
+	static LocalPathfinder.SearchBudget searchBudget() {
+		TickBudget tick = CURRENT_BUDGET.get();
+		return tick == null
+				? new LocalPathfinder.SearchBudget(MAX_EXPANDED_NODES_PER_TICK, MAX_PLANNING_TIME_NANOS_PER_TICK, System::nanoTime)
+				: tick.searchBudget;
+	}
+
+	/** Whether every bot's planning together has used up this server tick; never outside one. */
+	static boolean tickSpent() {
+		TickBudget tick = CURRENT_BUDGET.get();
+		return tick != null && tick.spent();
 	}
 
 	public record PlanningResult(PathPlan plan, boolean deferred) {
@@ -138,6 +149,9 @@ public final class ServerPathPlanner {
 		}
 
 		public boolean tryPrepare() { return searchBudget.tryPrepare(); }
+
+		/** Whether this tick has no planning left: work that cannot be cut in half waits for the next tick. */
+		public boolean spent() { return searchBudget.spent(); }
 
 		public int preparationWork() { return searchBudget.preparationWork(); }
 

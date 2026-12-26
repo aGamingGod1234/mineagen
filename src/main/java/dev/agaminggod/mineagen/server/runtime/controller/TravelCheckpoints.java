@@ -177,11 +177,10 @@ final class TravelCheckpoints {
 		boolean finished() { return done; }
 
 		Checkpoint advance(WalkabilityView world) {
-			var budget = new dev.agaminggod.mineagen.client.navigation.LocalPathfinder.SearchBudget(
-					dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_EXPANDED_NODES - expanded,
-					dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_PLANNING_TIME_NANOS, System::nanoTime);
-			var route = search.advance(world, budget);
-			expanded += budget.expandedNodes();
+			var budget = ServerPathPlanner.searchBudget();
+			int already = budget.expandedNodes(), allowed = dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_EXPANDED_NODES - expanded;
+			var route = search.advance(world, budget, () -> budget.expandedNodes() - already >= allowed);
+			expanded += budget.expandedNodes() - already;
 			done = search.finished() || expanded >= dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_EXPANDED_NODES;
 			if (!done) return null;
 			if (route.nodes().isEmpty() || route.nodes().stream().anyMatch(n -> world.exposureCost(n.position()) > 0)) return null;

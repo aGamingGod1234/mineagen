@@ -76,6 +76,7 @@ public final class TravelStallTickVerification {
 		verifyCutBamboo();
 		verifyWaitsForGround();
 		verifyWaitedTimeIsGivenBack();
+		verifyWaitsItsTurn();
 		return assertions;
 	}
 
@@ -122,6 +123,34 @@ public final class TravelStallTickVerification {
 			StallLevel.unfinishedFrom = 2;
 			BlockPos seen = ServerTravelController.sees(player, "minecraft:stone");
 			check(seen != null && seen.getX() < 32, "what lies before the unfinished ground is seen: " + seen);
+		} finally {
+			StallLevel.chunks = null;
+			StallLevel.unfinishedFrom = Integer.MAX_VALUE;
+		}
+	}
+
+	/** When the other bots used up this tick's planning, a trip neither looks nor picks: it asks again next tick, and the wait costs it nothing. */
+	private static void verifyWaitsItsTurn() throws Exception {
+		try {
+			StallLevel.chunks = (StallChunks) unsafe.allocateInstance(StallChunks.class);
+			StallLevel.unfinishedFrom = 2;
+			StallPlayer player = player();
+			ServerTravelController trip = trip(false);
+			set(trip, "ticks", 0);
+			for (int i = 1; i <= 250; i++) {
+				long[] clock = {0L};
+				try (ServerPathPlanner.TickScope scope = ServerPathPlanner.beginServerTick(1, 1L, () -> clock[0])) {
+					clock[0] = 1L;
+					ServerController.TickResult waiting = trip.tick(player, 50L * i);
+					check(waiting.state() == ServerController.State.RUNNING && get(trip, "phase") == phase("PLAN") && get(trip, "checkpointSearch") == null
+							&& !(boolean) get(trip, "spotsPending") && (int) get(trip, "groundWait") == 0, "tick " + i + ": no time left, so nothing is looked at or picked: " + waiting);
+				}
+			}
+			check(((TravelStallWatch) get(trip, "stallWatch")).stillTicks(250) == 0L && (long) get(trip, "bestAt") == 12_500L, "waiting its turn is not standing still");
+			try (ServerPathPlanner.TickScope scope = ServerPathPlanner.beginServerTick()) {
+				trip.tick(player, 12_550L);
+			}
+			check((int) get(trip, "groundWait") == 1, "with time left it looks at once");
 		} finally {
 			StallLevel.chunks = null;
 			StallLevel.unfinishedFrom = Integer.MAX_VALUE;

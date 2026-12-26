@@ -909,6 +909,11 @@ public final class LocalPathfinder implements PathPlanner {
 			return exhaustionOutcome;
 		}
 
+		/** Whether nothing more may be claimed from it. */
+		public boolean spent() {
+			return exhausted || timeExceeded();
+		}
+
 		private boolean timeExceeded() {
 			if (exhausted) return exhaustionOutcome == PathOutcome.TIME_LIMIT;
 			if (monotonicClock.getAsLong() - startedAtNanos < timeBudgetNanos) return false;
