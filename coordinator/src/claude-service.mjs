@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { terminateChildProcess, spawnOwnedProcess as nodeSpawn } from './child-process-lifecycle.mjs';
 import { ClaudeToolServer } from './claude-tool-server.mjs';
-import { DEFAULT_CONTEXT_ROTATION_TOKENS, ToolDigests, conversationLine } from './context-carry-over.mjs';
+import { DEFAULT_CONTEXT_ROTATION_TOKENS, ToolDigests, keepRecent } from './context-carry-over.mjs';
 import { FailureCarryOver, correlateFailureEvent, shareVisibleFailureFields } from './failure-carry-over.mjs';
 import { HandoffBudget } from './handoff-budget.mjs';
 import { goalSpecInstructions, nativeInstructions, nativeRecoveryInstructions, nativeToolSchedulingClass, isNativeBodyTool, presentNativeToolResult } from './codex-service.mjs';
@@ -1476,7 +1476,7 @@ ${encoded}`);
 				? `${reason}: an active tool turn resumes below. Use the completed tool result once, then continue the current goal with the latest event facts.`
 				: `${reason}: earlier turns are not shown. The event restates goal, intent (now), task memory and facts; read taskPlan or memory for more.`,
 			...(lines.length === 0 ? [] : ['Your most recent tool calls (oldest first):', ...lines]),
-			...(this.#recentConversation.length === 0 ? [] : ['Recent conversation already delivered to you (oldest first):', ...this.#recentConversation.map((entry) => `- ${entry}`)]),
+			...(this.#recentConversation.length === 0 ? [] : ['Recent conversation already delivered to you (oldest first):', ...this.#recentConversation.map(({ line }) => `- ${line}`)]),
 			...this.#failureCarryOver.lines(visible),
 			...(this.#lastAgentText === null ? [] : [`Your last note: ${JSON.stringify(this.#lastAgentText)}`]),
 		].join('\n');
@@ -1494,9 +1494,8 @@ ${encoded}`);
 			this.#failureCarryOver.noteEnvelope(correlateFailureEvent(event));
 		}
 		for (const entry of Array.isArray(value?.conversation?.entries) ? value.conversation.entries : []) {
-			if (typeof entry?.text === 'string') this.#recentConversation.push(conversationLine(entry));
+			if (typeof entry?.text === 'string') keepRecent(this.#recentConversation, entry, CARRY_OVER_CONVERSATION);
 		}
-		if (this.#recentConversation.length > CARRY_OVER_CONVERSATION) this.#recentConversation.splice(0, this.#recentConversation.length - CARRY_OVER_CONVERSATION);
 	}
 
 	#rememberTool(name, args, result, digests) {

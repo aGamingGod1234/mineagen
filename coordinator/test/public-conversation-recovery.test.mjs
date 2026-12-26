@@ -25,7 +25,10 @@ for (const count of [32, 33, 97]) test(`public-only recovery of ${count} message
     assert.deepEqual(f.errors, []);
     await f.bridge.deliver('conversation_event', event(count + 1, false));
     await until(() => f.calls.some(c => c.conversation.entries.some(e => e.sequence === count + 1)), 'DM behind public prefix delivered');
-    assert.deepEqual(f.calls.flatMap(c => c.conversation.entries).map(e => e.sequence), Array.from({ length: count + 1 }, (_, i) => i + 1));
+    assert.deepEqual(f.calls[0].conversation.entries.map(e => e.sequence), Array.from({ length: 32 }, (_, i) => count - 30 + i), 'the first turn has the DM and the lines just before it');
+    // Any later turn takes the older lines from the front; what is left starts none.
+    const later = f.calls.slice(1).flatMap(c => c.conversation.entries).map(e => e.sequence);
+    assert.deepEqual(later, Array.from({ length: later.length }, (_, i) => i + 1));
   } finally { await f.coordinator.stop(); }
 });
 test('recovery finds a DM beyond two pages and leaves public-only suffix for later wakes', { timeout: 120_000 }, async t => {
@@ -33,13 +36,22 @@ test('recovery finds a DM beyond two pages and leaves public-only suffix for lat
   const memoryDirectory = await persisted(t, messages);
   const f = await fixture({ memoryDirectory });
   try {
-    await until(() => f.traces.filter(t => t.event === 'native_turn_completed').length >= 4, 'DM delivery and visible reply correction complete');
+    await until(() => f.traces.filter(t => t.event === 'native_turn_completed').length >= 2, 'DM delivery and visible reply correction complete');
     await flush();
-    assert.equal(f.calls.length, 4, 'pagination cannot drain the public suffix with more model turns');
-    assert.deepEqual(f.calls.flatMap(c => c.conversation.entries).map(e => e.sequence), Array.from({ length: 128 }, (_, i) => i + 1));
+    const read = () => f.calls.flatMap(c => c.conversation.entries).map(e => e.sequence);
+    const first = Array.from({ length: 32 }, (_, i) => i + 35);
+    assert.deepEqual(f.calls[0].conversation.entries.map(e => e.sequence), first, 'the DM goes first, with the lines just before it');
+    assert.equal(f.calls.length, 2, 'pagination cannot drain the public suffix with more model turns');
+    assert.deepEqual(read(), [...first, ...Array.from({ length: 32 }, (_, i) => i + 1)]);
     await f.bridge.deliver('conversation_event', event(217, false));
     await until(() => f.calls.some(c => c.conversation.entries.some(e => e.sequence === 217)), 'next legitimate wake delivers retained context');
-    assert.deepEqual(f.calls.flatMap(c => c.conversation.entries).map(e => e.sequence), Array.from({ length: 217 }, (_, i) => i + 1));
+    assert.deepEqual(read().slice(64, 96), Array.from({ length: 32 }, (_, i) => i + 186));
+    for (let sequence = 218; new Set(read()).size < sequence - 1; sequence++) {
+      await f.bridge.deliver('conversation_event', event(sequence, false));
+      await until(() => read().includes(sequence), 'each later wake brings older lines along');
+      await flush();
+    }
+    assert.equal(new Set(read()).size, read().length, 'no line comes twice');
     assert.deepEqual(f.errors, []);
   } finally { await f.coordinator.stop(); }
 });

@@ -3847,7 +3847,7 @@ export class DynamicCoordinator extends EventEmitter {
 			}
 			if (reservation) {
 				const delivered = builtPayload.conversation;
-				inbox.trim(reservation.token, delivered.entries.length);
+				inbox.keep(reservation.token, delivered.entries.map((entry) => entry.sequence));
 				// takeTask may only credit a player whose message this turn actually delivered.
 				request.deliveredPlayerRequests = delivered.entries
 					.filter((entry) => ((entry.kind === 'player_message' && entry.scope === 'direct')

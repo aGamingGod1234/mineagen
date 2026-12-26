@@ -71,11 +71,16 @@ function storageFailure(error) {
  * onUnread(count) hears of messages to the bot that it will never read: those a new session leaves behind in the old one, and
  * those whose text is damaged. A message counts as read once the turn that carried it was accepted, or acts (`acted`), not only looks around. An order
  * is never left behind: the game keeps it until it is taken, and then the goal it became.
+ * A turn is handed the oldest unread messages, PREFIX_ENTRIES at most. A message that wakes the bot never waits behind more overheard
+ * chat than that: it goes first, with the lines just before it. The older lines stay unread and are read by later turns, so read
+ * pages can lie behind unread ones. The page alone says whether it was read; what is remembered of the pages only saves looking.
  * A null directory uses isolated temporary disk pages, deleted on close and written without sync.
  */
 export class PendingConversationInbox {
 	#directory; #temporary; #disk; #records; #index; #onDamaged; #onHeld; #onUnread; #lane = Promise.resolve();
 	#epoch = 0; #reservations = new Map(); #scan = 0; #closed = false; #closing = false; #together; #gathering = null;
+	// Of the pages from head to #looked: which unread ones were said to the bot (and whether they wake it), and which are read.
+	#looked = 0; #told = new Map(); #heard = new Set();
 	constructor({ directory = null, agentId, onDamaged = null, onHeld = null, onUnread = null, together = getSwitch('messages.savedTogether').value, storeFactory = (options) => new AtomicAgentStore(options) }) {
 		this.#directory = directory === null ? null : join(directory, `pending-${hash(agentId)}`);
 		this.#temporary = directory === null;
@@ -115,8 +120,20 @@ export class PendingConversationInbox {
 			saved = await this.#rebuild(scope);
 		}
 		this.#index = saved;
-		this.#scan = saved?.head ?? 0;
+		this.#forget();
 	}
+	#forget() { this.#scan = this.#looked = this.#index?.head ?? 0; this.#told.clear(); this.#heard.clear(); }
+	#note(at, { entry, delivered }) {
+		this.#told.delete(at);
+		if (delivered) this.#heard.add(at);
+		else {
+			this.#heard.delete(at);
+			if (saidToBot(entry)) this.#told.set(at, conversationWakes(entry));
+		}
+	}
+	/** A new page. While older ones were not looked at yet, its turn comes behind them. */
+	#noteNew(at, entry) { if (this.#looked === at) { this.#note(at, { entry, delivered: false }); this.#looked++; } }
+	async #look() { this.#note(this.#looked, await this.#page(this.#looked)); this.#looked++; }
 	/** Whether head and tail are where the kept pages start and end. */
 	async #pagesFit({ head, tail, generation, staged, garbage }) {
 		const exists = (at) => stat(this.#path(this.#key(at, generation))).then(() => true, (error) => { if (error.code !== 'ENOENT') throw error; return false; });
@@ -174,7 +191,7 @@ export class PendingConversationInbox {
 	}
 	#key(position, generation = this.#index.generation) { return `${generation}:${position}`; }
 	async #save(next) {
-		try { await this.#records.write('index', summed(next)); this.#index = next; }
+		try { await this.#records.write('index', summed(next)); this.#index = next; this.#looked = Math.max(this.#looked, next.head); }
 		catch (error) { this.#index = null; throw error; }
 	}
 	#path(key) { return join(this.#directory, key.startsWith(FILE) ? key.slice(FILE.length) : `pending-${hash(key)}.json`); }
@@ -223,7 +240,7 @@ export class PendingConversationInbox {
 		const old = this.#index, left = this.#onUnread !== null && scope !== null && old !== null && old.scope !== null ? await this.#countUnread() : 0;
 		await this.#save({ version: 1, scope, generation: randomUUID(), head: 0, tail: 0, last: null,
 			garbage: old ? { generation: old.generation, head: old.head, tail: old.tail } : null });
-		this.#scan = 0;
+		this.#forget();
 		if (left > 0) this.#onUnread(left);
 		await this.#garbage();
 	}
@@ -313,6 +330,7 @@ export class PendingConversationInbox {
 			[`${generation}:sequence:${entry.sequence}`, { position: tail + at, digest }, { sync: false }],
 		]));
 		await this.#save({ ...this.#index, tail: tail + messages.length, staged: null, last: { sequence: newest.entry.sequence, digest: newest.digest } });
+		for (const [at, { entry }] of messages.entries()) this.#noteNew(tail + at, entry);
 	}
 	async #append({ scope, entry, digest, wake, wakeReceipt }) {
 		await this.#scope(scope);
@@ -350,6 +368,7 @@ export class PendingConversationInbox {
 		const doubted = doubt?.wake === true && wakeReceipt === null && known != null;
 		await this.#save({ ...this.#index, tail: this.#index.tail + 1, staged: null, last: newest, ...(known === undefined ? {} : { wake: known }),
 			...(doubt == null ? {} : { doubt: doubted ? { last: false, wake: true } : null }) });
+		this.#noteNew(this.#index.tail - 1, entry);
 		return true;
 	}
 	needsDelivery(sequence) {
@@ -383,6 +402,7 @@ export class PendingConversationInbox {
 	async #restoreLost(at, entry, order) {
 		if (at < this.#index.head || at >= this.#index.tail || (await this.#page(at, true)).lost !== true) return false;
 		await this.#records.write(this.#key(at), { entry, delivered: false, scope: this.#index.scope, ...order });
+		if (at < this.#looked) this.#note(at, { entry, delivered: false });
 		this.#scan = Math.min(this.#scan, at);
 		return true;
 	}
@@ -390,13 +410,42 @@ export class PendingConversationInbox {
 	hasUnreadWake() {
 		return this.#run(async () => {
 			await this.#load();
-			for (let at = this.#index.head; at < this.#index.tail; at++) {
-				if ([...this.#reservations.values()].some((token) => token.positions.includes(at))) continue;
-				const page = await this.#page(at);
-				if (!page.delivered && conversationWakes(page.entry)) return true;
-			}
-			return false;
+			return await this.#oldestWake() !== null;
 		});
+	}
+	/** Unread messages to the bot that no turn holds, oldest first: those that wake it, or those over their sender's limit. */
+	#toldOf(wakes) {
+		const held = this.#heldPages();
+		return [...this.#told].filter(([at, wake]) => wake === wakes && !held.has(at)).map(([at]) => at).sort((a, b) => a - b);
+	}
+	#heldPages() { return new Set([...this.#reservations.values()].flatMap(({ positions }) => positions)); }
+	/** Each page is looked at once, however many turns ask. */
+	async #oldestWake() {
+		if (this.#index === null) return null;
+		for (;;) {
+			let [at = null] = this.#toldOf(true);
+			for (const held = this.#heldPages(); at === null && this.#looked < this.#index.tail;) {
+				await this.#look();
+				if (this.#told.get(this.#looked - 1) === true && !held.has(this.#looked - 1)) at = this.#looked - 1;
+			}
+			if (at === null) return null;
+			// Its text can have been damaged since it was looked at.
+			const page = await this.#page(at);
+			if (!page.delivered) return at;
+			this.#note(at, page);
+		}
+	}
+	/**
+	 * The page of a wake behind more than a page of older ones, in the order they were said: that wake and those close behind it, older
+	 * messages to the bot over their sender's limit, and with the room that is left the unread lines just before the last wake.
+	 */
+	async #pagesWith(wake, start) {
+		while (this.#looked < Math.min(this.#index.tail, wake + PREFIX_ENTRIES)) await this.#look();
+		const wakes = this.#toldOf(true).filter((at) => at >= wake && at < wake + PREFIX_ENTRIES), end = wakes.at(-1), held = this.#heldPages();
+		const chosen = new Set([...wakes, ...this.#toldOf(false).filter((at) => at < wake).slice(0, PREFIX_ENTRIES - wakes.length)]);
+		let at = end;
+		for (; at >= start && chosen.size < PREFIX_ENTRIES; at--) if (!held.has(at) && !this.#heard.has(at)) chosen.add(at);
+		return { positions: [...chosen].sort((a, b) => a - b), more: at >= start || end + 1 < this.#index.tail };
 	}
 	reserve() {
 		const epoch = this.#epoch;
@@ -408,18 +457,27 @@ export class PendingConversationInbox {
 			const token = { id: randomUUID(), epoch, positions: [], entries: [], next: Math.max(this.#scan, this.#index.head), returned: Infinity, generation: this.#index.generation };
 			this.#reservations.set(token.id, token);
 			try {
-				let inspected = 0;
-				for (let at = Math.max(this.#scan, this.#index.head); at < this.#index.tail && inspected < PREFIX_ENTRIES; at++, inspected++) {
+				let start = token.next, inspected = 0;
+				const wake = this.#index.tail - start > PREFIX_ENTRIES ? await this.#oldestWake() : null;
+				// Pages with nothing left to read cost no turn.
+				while (this.#index.tail - start > PREFIX_ENTRIES && Array.from({ length: PREFIX_ENTRIES }, (_, n) => start + n).every((at) => this.#heard.has(at))) start += PREFIX_ENTRIES;
+				const first = wake !== null && wake >= start + PREFIX_ENTRIES ? await this.#pagesWith(wake, start) : null;
+				if (first !== null) for (const at of first.positions) {
+					const page = await this.#page(at);
+					if (!page.delivered) { token.positions.push(at); token.entries.push(page.entry); }
+				}
+				else for (let at = start; at < this.#index.tail && inspected < PREFIX_ENTRIES; at++, inspected++) {
 					token.next = at + 1;
 					if ([...this.#reservations.values()].some((other) => other !== token && other.positions.includes(at))) continue;
 					const page = await this.#page(at);
 					if (!page.delivered) { token.positions.push(at); token.entries.push(page.entry); }
 				}
 				if (epoch !== this.#epoch) throw failure('STALE_PLAN');
-				this.#scan = Math.min(token.next, token.returned);
+				// Behind a wake that went first the search goes on where it was.
+				if (first === null) this.#scan = Math.min(token.next, token.returned);
 				return { token, conversation: { mode: 'unread', baseSequence: null,
-					nextSequence: token.entries.at(-1)?.sequence ?? -1, entries: structuredClone(token.entries) },
-					more: token.next < this.#index.tail };
+					nextSequence: token.entries.at(-1)?.sequence ?? -1, entries: structuredClone(token.entries), ...(first !== null && { wakeFirst: true }) },
+					more: first?.more ?? token.next < this.#index.tail };
 			} catch (error) { this.rollback(token); throw error; }
 		});
 	}
@@ -427,8 +485,16 @@ export class PendingConversationInbox {
 	trim(token, count) {
 		if (this.#reservations.get(token?.id) !== token) return;
 		if (!Number.isInteger(count) || count < 0 || count > token.positions.length) throw failure('INVALID_INBOX_PREFIX');
-		if (count < token.positions.length) this.#offerAgain(token.positions[count]);
-		token.positions.length = count; token.entries.length = count;
+		this.keep(token, token.entries.slice(0, count).map(({ sequence }) => sequence));
+	}
+	/** Release whatever else the serializer removed: of a wake that went first, the overheard lines before it. */
+	keep(token, sequences) {
+		if (this.#reservations.get(token?.id) !== token) return;
+		const kept = token.entries.map(({ sequence }) => sequences.includes(sequence)), dropped = kept.indexOf(false);
+		if (dropped === -1) return;
+		this.#offerAgain(token.positions[dropped]);
+		token.positions = token.positions.filter((_, n) => kept[n]);
+		token.entries = token.entries.filter((_, n) => kept[n]);
 	}
 	rollback(token) {
 		if (this.#reservations.get(token?.id) !== token) return;
@@ -450,9 +516,14 @@ export class PendingConversationInbox {
 			await this.#load();
 			try {
 				if (this.#together && await this.#passAll(token)) return true;
-				for (let i = 0; i < token.positions.length; i++) {
+				const marks = token.positions.map((at, i) => [this.#key(at), { entry: token.entries[i], delivered: true, scope: this.#index.scope }]);
+				if (this.#together) {
+					await this.#records.writeAll(marks);
+					for (const at of token.positions) this.#note(at, { delivered: true });
+				} else for (const [i, mark] of marks.entries()) {
 					if (!asked && token.epoch !== this.#epoch) return this.#acceptedLate(token);
-					await this.#records.write(this.#key(token.positions[i]), { entry: token.entries[i], delivered: true, scope: this.#index.scope });
+					await this.#records.write(...mark);
+					this.#note(token.positions[i], { delivered: true });
 				}
 				this.#reservations.delete(token.id);
 				await this.#reclaim();
@@ -473,7 +544,8 @@ export class PendingConversationInbox {
 		// From the last tidying on the folder may be another program's: a late mark would write over its index.
 		if (this.#closing || this.#onUnread === null || token === undefined || token.generation !== this.#index?.generation) return;
 		const { head, acted = [] } = this.#index, fresh = token.positions.filter((at) => at >= head && !acted.includes(at));
-		if (fresh.length > 0) await this.#save({ ...this.#index, acted: [...acted.filter((at) => at >= head), ...fresh] });
+		// A page marked as read needs no second mark.
+		if (fresh.length > 0) await this.#save({ ...this.#index, acted: [...acted.filter((at) => at >= head && !this.#heard.has(at)), ...fresh] });
 	}
 	/** Heard messages at the front leave with one save: the index moves past them all, then their files go. */
 	async #passAll(token) {
@@ -482,6 +554,7 @@ export class PendingConversationInbox {
 		await this.#garbage();
 		await this.#save({ ...this.#index, head: head + count, garbage: { generation, head, tail: head + count } });
 		this.#reservations.delete(token.id);
+		for (const at of token.positions) this.#told.delete(at);
 		// The turn knows what its pages held: a disk that will not read them again stops nothing.
 		for (const [at, { sequence }] of token.entries.entries()) {
 			await this.#delete(`${generation}:sequence:${sequence}`);
@@ -494,13 +567,24 @@ export class PendingConversationInbox {
 	}
 	async #reclaim() {
 		await this.#garbage();
-		// Work per successful prefix is bounded even when a long-held start left a large gap.
+		// Work per successful prefix is bounded even when a long-held start or a wake that went first left a large gap.
+		if (this.#together) {
+			const { head, tail, generation } = this.#index;
+			let to = head;
+			while (to < tail && to < head + PREFIX_ENTRIES && (await this.#page(to)).delivered) to++;
+			if (to === head) return;
+			await this.#save({ ...this.#index, head: to, garbage: { generation, head, tail: to } });
+			for (let at = head; at < to; at++) { this.#heard.delete(at); this.#told.delete(at); }
+			await this.#garbage();
+			return;
+		}
 		for (let n = 0; n < PREFIX_ENTRIES && this.#index.head < this.#index.tail; n++) {
 			const at = this.#index.head;
 			if (!(await this.#page(at)).delivered) break;
 			// Retain a cleanup receipt in the index across a failed unlink or interruption.
 			await this.#save({ ...this.#index, head: at + 1,
 				garbage: { generation: this.#index.generation, head: at, tail: at + 1 } });
+			this.#heard.delete(at); this.#told.delete(at);
 			await this.#garbage();
 		}
 	}
