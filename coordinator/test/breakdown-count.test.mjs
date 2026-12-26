@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import test from 'node:test';
 import { MOVE_CODES, classifyMove, classifyOrder, jobVerdict, laterFinished, movePlaces, stuckStretches } from '../../scripts/quality/lib/breakdowns.mjs';
 import { countGame, lostRows, summarize } from '../../scripts/quality/breakdown-count.mjs';
@@ -144,8 +144,13 @@ test('a stopped leg is excused by its order\'s item only when it ran before the 
 test('every code the walking and digging controllers end with is listed', async () => {
 	const root = new URL('../../src/main/java/dev/agaminggod/mineagen/server/runtime/controller/', import.meta.url);
 	const missing = new Set();
-	for (const name of ['ServerTravelController', 'ServerDigController', 'ServerRetraceController']) {
-		const source = await readFile(new URL(`${name}.java`, root), 'utf8');
+	const names = ['ServerTravelController', 'ServerDigController', 'ServerRetraceController'];
+	const sources = await Promise.all((await readdir(root)).filter((file) => file.endsWith('.java')).map(async (file) => [file.slice(0, -5), await readFile(new URL(file, root), 'utf8')]));
+	// A part of a controller that has a file of its own keeps the controller in a field: private final ServerDigController dig;
+	const partOf = new RegExp(`^\\tprivate final (${names.join('|')}) \\w+;$`, 'm');
+	const read = sources.filter(([name, source]) => names.includes(name) || partOf.test(source));
+	assert.ok(names.every((name) => read.some(([file]) => file === name)));
+	for (const [, source] of read) {
 		for (const [, code] of source.matchAll(/\b(?:fail|failed|stop|timedOut|succeeded|finish|retreat|startPlace)\([^;]*?"([A-Z][A-Z_]{4,})"/g)) if (!Object.hasOwn(MOVE_CODES, code)) missing.add(code);
 	}
 	assert.deepEqual([...missing], []);

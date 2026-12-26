@@ -1,0 +1,27 @@
+FILE src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerDigController.java dig
+IMPORT dev.agaminggod.mineagen.server.runtime.controller.ServerController.TickResult dev.agaminggod.mineagen.server.runtime.controller.ServerController.State
+KEEP Pattern Environment toolSlot sealFluidsOption supportColumn DEFAULT_MAX_SHAFT_Y heading cells pattern cell fmt progress stop summary
+STATIC DigShape "The shape of a dig: the cells of each step, which way it heads, and what counts as ground, open or solid."
+ stairsAffordable pickaxeUses evaporates stepCells stepTarget turnsAtColumn stairHeading towardTarget stairPlug groundRisesAhead restsOnlyOn supportsFootprint solidColumnAlong standingCell heldBelow Ground dropDamage holds poolUnder filler passable open standable sturdy isBody standsOnOwnBlock isOre bucketSlot toolHint
+ FILLERS WATER_BUCKET LAVA_SEARCH_RESERVE STAIR_USES_PER_DEPTH GROUND_AHEAD_STEPS
+PIECE DigShaft shafts "Digging straight down: the column, the fall, the water bucket and the landing."
+ planShaft moveToSolidColumn shaftFall shaftLanded clutchUsed lavaInWall clutch scoop
+ MOVE_TICKS_PER_BLOCK SHAFT_MOVE_REACH SHAFT_CLUTCH_FALL SAFE_FALL clutchWater clutchHand clutchSlot deepestDrop shaftMoved
+PIECE DigWater waters "Water and lava a dig opens: plugging it, going round it, and getting out of it."
+ closeFloodedStep fluidShown fluidStop sealLava sealWater roundWater sealAndTurn trickleAtBody seenFluidBeside digsOnAfterPlug plugsAndGoesOn opensPastHeard leaveWater wetStep restartHere finishesSeal
+ MAX_SEALS_PER_STEP MAX_SEALS floodedAt SEAL_AIR
+PIECE DigTurns turning "Turning a dig: round water or ore, across a cave's top, and dropping onto seen ground."
+ stepBack walkBack roundOre left turnFromWater turnFrom blocked dropOnto goalOverOpen crossFloor safeLanding openBeyond
+ SMALL_MAX_DROP DROP_HEALTH_LEFT MAX_TURNS MAX_CROSS BAD_LANDINGS triedHere backAt blockedAt crossHeading turns
+PIECE DigLoose looseBlocks "Gravel and sand: roofs that would fall, waiting for them to land, and stepping back."
+ looseAhead looseRoofOverBody looseOverBody inBodyColumn looseRoof settleFall retreat
+ SETTLE_FALL_TICKS LOOSE_SETTLE_TICKS looseRetreats landingTicks MAX_LOOSE_RETREATS LANDING_TICKS
+PIECE DigPlace placing "Placing one block from inside a dig: the face, the lean over the edge, the click."
+ startPlace eyePastFace place supportFace seenOrAnySupportFace
+ LEAN_TICKS LEAN_EDGE PLACE_ATTEMPTS SWIMMER_TICKS EYE_LEAN_TICKS STEP_OUT_TICKS placeAt placeFace placeItem placeAttempts leanTicks stepOutTicks placeRefusal replans swims afterPlaceCode
+PIECE DigLook sights "What a dig sees and hears: ores, lava, a cave's floor, and steering toward lava it heard."
+ heardLavaEnabled heardLavaOpenEnabled steerTowardHeard pickHeard dropHeard heardLeft horizontal heardShape startCaveLook caveLook passLook visibleNear noteOresInView scanCave noteLava caveRoute signed sight seen lavaOptions besidePlug lavaTip noteOre revealed
+ CAVE_LOOK_TICKS CAVE_SIGHT LAVA_NEAR PASS_LOOK_TICKS PASS_LOOK_ORE_SIGHT lookCode lookWhy caveFloor caveLava heardBest heardStale heardSteers heardDropped HEARD_STEER_RADIUS HEARD_STEER_THERE HEARD_STEER_STALE HEARD_STEER_MAX
+PIECE DigRoom bagRoom "Room in the bag during a dig: what is thrown away, for what, and when."
+ inventoryRoom throwFor throwForDropInReach roomFor ownRoomFor setAsidePromised SlotPick slotFor inventoryIds inventoryCounts junkOptions takePromised promisedNear promised leanToPromised leanTarget cutShort calmEnd heldDanger
+ roomStacks roomMadeFor roomAgain heldTicks CALM_STOPS HOLD_TICKS LEAN ROOM_AGAIN LEAVE_DROP STOP_FULL PLAIN_GROUND JUNK_HINTS

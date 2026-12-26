@@ -1,0 +1,32 @@
+FILE src/client/java/dev/agaminggod/mineagen/client/gui/AgentControlScreen.java screen
+INHERIT font=getFont() width=width height=height minecraft=client() title=getTitle() children=children getFocused=getFocused addRenderableWidget=addRenderableWidget addWidget=addWidget setInitialFocus=setInitialFocus setFocused=setFocused
+ADD /** What the pages below need of the screen itself; the game keeps these for its own package and for screens. */
+ADD net.minecraft.client.Minecraft client() { return minecraft; }
+ADD @Override protected <T extends net.minecraft.client.gui.components.events.GuiEventListener & net.minecraft.client.gui.components.Renderable & net.minecraft.client.gui.narration.NarratableEntry> T addRenderableWidget(T widget) { return super.addRenderableWidget(widget); }
+ADD @Override protected <T extends net.minecraft.client.gui.components.events.GuiEventListener & net.minecraft.client.gui.narration.NarratableEntry> T addWidget(T widget) { return super.addWidget(widget); }
+ADD @Override protected void setInitialFocus(net.minecraft.client.gui.components.events.GuiEventListener widget) { super.setInitialFocus(widget); }
+KEEP snapshot page prompt TEXT MUTED bodyTop show send layout
+PIECE BoardPage boardPage "The control center's front page: agents across the top, the live view, the task row, the menu and the machine drawer."
+ Board Rail readBoat pollBoard newError boatShapeChanged shownRunsOnBoat initBoard tabsWidth addTabs agentMark addDrawer overlaps pillLook frame addMainButtons viewButton menuLines menuTask menuBounds addMenu renderMenu addIdeas emptyStateTop addTaskRow updateTaskButtons sendOperation buildRail perHour addRailWidgets RunsOnStep runsOnStep sendSwitchToBoat changeRunsOn acceptBoatConsent boatRailAction boatAction submitBoardPrompt submitBoardOperation boardScrolled renderBoard renderBoardMessage renderDrawer renderRail providerNameLeft boatToneColor enterView
+ boatStatusSource boatSettingsSource boatActionSink BOAT_POLL_TICKS RUNS_ON_PENDING_MS MACHINE_LINE MACHINE_TITLE_GAP boatStatus boatSettings boatRead boatPollCountdown runsOnPending runsOnPendingAt body liveView news DRAWER_HEADER DRAWER_PAD viewsInMenu MENU_LINE MENU_PAD MENU_TASK menuRows menuTaskOf NO_KEY
+ consentPending road railScroll computeOpen computeOpenPending computePill drawerWidgets menuOpen menuKey menuButton menuWidgets panelTakesFocus taskInput laterButton sendButton sentPrompt board
+PIECE RosterPage rosterPage "The page of all agents: filters, the grid of tiles, and the picked agent's card."
+ initOverview addRosterFilters addRosterGrid focusRosterWidget addOverviewActions addCompactOverviewActions overviewRosterBounds overviewNowBounds grid addOverviewFooter renderOverview filtersVisible providerOptions stateOptions applyRosterFilter setRosterFilterWithoutRebuild normalizeRosterFilterOptions rosterEntries rosterVisuals
+ overviewNow rosterGrid rosterFilter rosterState READABLE_TILE_HEIGHT
+PIECE CreatePage createPage "The New agent form: name, provider, model, thinking and speed."
+ initCreate createBody finishCreateBody addChoice safeDisplayName chooseProvider addCreateFooter renderCreate submitSummon CreateSelection dispatchSummonOnce SingleSubmissionGate normalizeCreateSelection rememberPreferences tabThroughScrolledForm scrollToReveal createNarration
+ animateProviderPick createBodyWidgets gameMode summonSubmission emptyCreateTop createScroll createScrollMaximum modelDropdown provider model reasoning serviceTier name nameInput
+PIECE KeysPage keysPage "How the agents' AI signs in: one row a provider, and the box for a key."
+ initKeys clearKeyDraft submitProviderKey keyStatusLine renderKeys providerSignIn providerDetail providerStatus providerStatusColor providerMark renderProviderMark providerTitle addRescanButton
+ editingKeyProvider keyDraft keyInput PROVIDER_KEY_ROW_HEIGHT KEY_BILLING_NOTE KEYS_NOTE NO_AI
+PIECE AgentPages agentPages "The pages about one agent: give a task, manage, remove."
+ initTask initRemoveConfirm initManage renderTask renderManage renderRemoveConfirm submitPrompt submitAgentOperation confirmRemove submitConfirmedRemove manageNowBounds manageRowsBottom progressLabel
+ shownPlanWindowEnabled shownTerminalEnabled promptInput
+PIECE NowCard nowCard "What an agent is doing now, in a few lines."
+ renderNowCard nowText renderNowRows twoLines stateMs nowRowCapacity
+ NOW_ROW NOW_PAD NOW_GAP NOW_MAX_ROWS STATE_CLOCK
+PIECE StatusBanner banner "The line that says what just happened or what is wrong, and the room it takes."
+ Status status automationStatus feedbackTone toneColor headerStatusLeft headerStatusRight bannerLines shownInset maxBannerLines capBannerLines bannerTextWidth bannerInset bannerBounds renderBanner bannerHolds renderStatus quiet cannotThink
+ BANNER_LINE BANNER_PAD
+PIECE ConsoleWidgets widgets "The control center's buttons, boxes and one-line texts."
+ multiLineInput consoleEditBox consoleButton primaryButton ghostButton dangerButton fit fitLabel fitStrong wrap capitalize ago inside tr
