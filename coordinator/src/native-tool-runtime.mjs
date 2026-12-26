@@ -259,6 +259,8 @@ export class NativeToolRuntime {
 		planNeeds = null,
 		// The surface stock still asked for at a lit portal (live-task-view.mjs portalStock): {item, count, line, portals, worldId, deaths}.
 		portalStock = null,
+		// Whether the body died after its last stand in the Nether or at the portal stage (live-task-view.mjs diedSincePortal).
+		diedSincePortal = null,
 		// The surface food stock still asked for before going down (live-task-view.mjs descentStock): {item, count, line, y, worldId, deaths}.
 		descentStock = null,
 		memoryObservation = null,
@@ -322,7 +324,7 @@ export class NativeToolRuntime {
 		this.#knownStations = knownStations;
 		if (planNeeds !== null && typeof planNeeds !== 'function') throw new TypeError('planNeeds must be a function');
 		this.#planNeeds = planNeeds;
-		this.#habits = new Habits({ environment, portalStock, descentStock, body: {
+		this.#habits = new Habits({ environment, portalStock, descentStock, diedSincePortal, body: {
 			latest: (agentId) => this.#observations.get(agentId),
 			acting: (agentId) => this.#actions.has(agentId),
 			blocking: (agentId) => this.#blockingToolRuns.has(agentId),

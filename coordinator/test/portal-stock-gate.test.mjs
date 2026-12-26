@@ -217,8 +217,10 @@ test('the re-kit after a death holds the walk back for food, not for the rest of
 	const kit = [it('iron_pickaxe'), it('shield'), it('bucket', 2), it('flint_and_steel'), it('oak_log', 15), it('iron_sword')];
 	const views = new LiveTaskViews();
 	await views.observe(r, at(1000, [...kit, it('cooked_beef', 20)]));
+	assert.equal(views.diedSincePortal(r), false);
 	await views.observe(r, { ...at(2000, []), player: { dead: true, health: 0 } });
 	await views.observe(r, at(3000, [...kit, it('cooked_beef', 2)], [{ type: 'minecraft:cow', distance: 8, alive: true }]));
+	assert.equal(views.diedSincePortal(r), true);
 	assert.match(views.continuity(r).route, /^usual next step: obtain cooked_beef count 9 .*before going back/);
 	assert.deepEqual([views.portalStock(r)?.item, views.portalStock(r)?.count], ['cooked_beef', 9]);
 	await views.observe(r, at(4000, [...kit, it('cooked_beef', 2)]));

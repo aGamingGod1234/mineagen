@@ -11,6 +11,9 @@ export function crossingEnabled(environment = process.env) {
 		&& !getSwitch('portal.door', environment).value;
 }
 
+/** portal.goIn: at a lit portal the bot goes in as it is, until a death takes the kit. It puts on what it carries and heals first, and fetches nothing. */
+export const goInEnabled = (environment = process.env) => crossingEnabled(environment) && getSwitch('portal.goIn', environment).value;
+
 const TOOL = /^minecraft:(stone|copper|iron|diamond|netherite)_(sword|axe|pickaxe)$/;
 const COVER = /^minecraft:(cobblestone|cobbled_deepslate|stone|deepslate|andesite|granite|diorite|tuff|blackstone|basalt|netherrack)$/;
 /** What portalReadiness sends the player to obtain: a failed obtain of one of these gives it up for this life. */
@@ -41,7 +44,9 @@ function targetsOpening(frames, at, { x, y, z, dimension } = {}) {
 // foodNeed: the cooked food still short, null once enough is held or its hunt failed; foodHeld: anything to eat now.
 // stored: the step that puts food within the body's reach when all of it lies in the main inventory.
 // givenUp: pieces an obtain already failed to get this life. Null leaves the choice to the ordinary route.
-export function portalReadiness(o, { foodNeed = null, foodHeld = true, stored = null, givenUp = new Set() } = {}) {
+// goIn (portal.goIn): only danger, healing that can happen and carried armour come before the crossing. With nothing to eat it
+// goes in from health 10 up; below that food is still the step, until its hunt failed.
+export function portalReadiness(o, { foodNeed = null, foodHeld = true, stored = null, givenUp = new Set(), goIn = false } = {}) {
 	const stale = key => o.continuity?.rememberedSections?.includes(key);
 	if (o.ready !== true || !liveSample(o) || o.world?.dimension !== 'minecraft:overworld'
 		|| ['player', 'world', 'inventory', 'position'].some(stale)) return null;
@@ -58,17 +63,21 @@ export function portalReadiness(o, { foodNeed = null, foodHeld = true, stored = 
 		|| nativeSteerInterruption({ observation: o }) === 'danger' || p.threats?.some(t => t.targeting || t.signals?.includes('ranged_aiming'));
 	const food = () => wait(`obtain ${foodNeed.item} count ${foodNeed.count} before crossing`, 'cook held meat first, protect the route back');
 	// Hunger under 18 heals nothing and does not pass by waiting: with nothing to eat, food is the step, or the wait never ends.
-	if (!danger && p.foodLevel < 18 && !foodHeld) return foodNeed ? food() : null;
+	const cannotHeal = p?.foodLevel < 18 && !foodHeld;
+	const goesHungry = goIn && cannotHeal && (p.health >= 10 || foodNeed === null);
+	if (!danger && cannotHeal && !goesHungry) return foodNeed ? food() : null;
 	if (!danger && p.foodLevel < 18 && stored) return wait(...stored);
-	if (danger || !(p.health >= 18 && p.foodLevel >= 18))
+	if (danger || !(p.health >= 18 && p.foodLevel >= 18) && !goesHungry)
 		return wait('take cover, recover and check the portal approach', 'wait for safe footing and health and hunger at least 18');
 	const items = o.inventory.items.filter(i => i.count > 0 && usable(i));
 	// obtain still counts a worn tool until it is about to break, so its replacement is one more than it counts now.
 	const held = heldCounts(o);
 	const get = (name, reason) => givenUp.has(`minecraft:${name}`) ? null : wait(`obtain ${name}${held.get(name) > 0 ? ` count ${held.get(name) + 1}` : ''}`, reason);
 	const missing = missingNetherEquipment({ ...o.inventory, items });
-	const piece = missing.find(i => i.carried || !['feet', 'head'].includes(i.slot));
+	const piece = missing.find(i => i.carried || !goIn && !['feet', 'head'].includes(i.slot));
 	if (piece?.carried) return wait(`equip_item ${piece.carried.itemId.slice(10)} to ${piece.slot}`, 'protection for the portal');
+	const ready = reason => ({ ready: true, frame, reason, targets: target => targetsOpening(frames, at, target) });
+	if (goIn) return ready('as it is');
 	if (piece) return get(piece.itemId.slice(10), 'protection for the portal');
 	const tools = items.filter(i => TOOL.test(i.itemId));
 	if (!tools.some(i => i.itemId.endsWith('_pickaxe'))) return get('stone_pickaxe', 'keep a way to dig out');
@@ -78,10 +87,7 @@ export function portalReadiness(o, { foodNeed = null, foodHeld = true, stored = 
 	// Four cooked steaks or porkchops give 63 points. Without a helmet or boots keep the full food target.
 	if (foodNeed && (missing.length || foodNeed.points < 60))
 		return food();
-	return {
-		ready: true, frame, reason: missing.length ? 'protected' : 'full armour',
-		targets: target => targetsOpening(frames, at, target),
-	};
+	return ready(missing.length ? 'protected' : 'full armour');
 }
 
 // A player standing inside the frame can step clear without first going on a supply trip.

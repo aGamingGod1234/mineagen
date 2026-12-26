@@ -805,9 +805,11 @@ export class LiveTaskViews {
    && (food.dimension ?? null) === (state.observation?.world?.dimension ?? null) && Math.hypot(here.x - food.x, here.z - food.z) <= FOOD_RELEASE_RANGE;
   const foodHandedBack = released(food, false) && near, woodHandedBack = released(current.woodHandback);
   const kitHandedBack = new Set((current.kitHandbacks ?? []).filter(row => row.worldId === current.worldId && row.deaths === state.deaths).map(row => row.item));
-  const diedSincePortal = Number.isSafeInteger(state.portalDeaths) && state.deaths > state.portalDeaths;
+  const diedSincePortal = diedAfterPortal(state);
   return routeLine({ environment: this.#environment, observation: state.observation, approach: approachingFortress(state), fortress: state.fortress, known: state.known, memory: this.#memory(record, state, ROUTE_SOURCE_BLOCKS), foodHandedBack, woodHandedBack, kitHandedBack, diedSincePortal, evaluate: evaluatePlanCheck, instincts: this.#instincts });
  }
+ /** The body died since it last stood in the Nether, or since the portal stage: the kit comes back first. */
+ diedSincePortal(record) { return diedAfterPortal(this.#state(record)); }
  /**
   * The surface stock the route still asks for at a lit Overworld portal (stock.portalGate), with the lit portals the
   * walk is checked against; null when the route names anything else. The runtime turns a walk into the portal into
@@ -1550,6 +1552,7 @@ function placedClock(p) { return { observedAtEpochMs: p.placedAt, ...(Number.isS
 function withdrawnClock(p) { return { observedAtEpochMs: p.withdrawnAt ?? p.placedAt, ...(Number.isSafeInteger(p.withdrawnTick) ? { lastSeenTick: p.withdrawnTick } : Number.isSafeInteger(p.placedTick) && p.withdrawnAt === undefined ? { lastSeenTick: p.placedTick } : {}) }; }
 function identifier(v) { return typeof v === 'string' && v.length <= 128 && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(v); }
 function samePlacedCell(p, e) { return p.dimension === e.dimension && p.x === e.x && p.y === e.y && p.z === e.z; }
+function diedAfterPortal(state) { return Number.isSafeInteger(state.portalDeaths) && state.deaths > state.portalDeaths; }
 function placementText(p, o, now) {
  const position = o?.position ?? o?.player?.position ?? o?.player;
  const sameDimension = o?.world?.dimension === p.dimension;
