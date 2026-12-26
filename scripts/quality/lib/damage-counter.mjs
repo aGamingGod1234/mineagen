@@ -45,6 +45,13 @@ export async function deathCounter(command, agent, { objective = 'qo_death', uns
 	return scoreboardCounter(command, agent, objective, { unsetIsZero });
 }
 
+/** A live safety check must stop with invalid evidence if it cannot tell whether the body respawned. */
+export async function requiredDeathCount(command, agent, { baseline = 0, ...options } = {}) {
+	const count = await deathCounter(command, agent, options);
+	if (!deathEvidence(baseline, count).valid) throw new Error('Missing or decreasing vanilla death counter');
+	return count;
+}
+
 /** Read a nonnegative count from an existing objective. */
 export async function scoreboardCounter(command, agent, objective, { unsetIsZero = false } = {}) {
 	const reply = String(await command(`scoreboard players get ${agent} ${objective}`)).trim();

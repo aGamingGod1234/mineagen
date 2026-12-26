@@ -80,6 +80,7 @@ Write a test card before a test runs, run the zero-call checks first, start at t
 
 - Play practice rooms in batches with `scripts/quality/room-batch.mjs` on boat machines (`--pool boat`) or the Windows PCs (`--pool windows`).
 - On boat, starts are scarce and idle machines bill in full. Reuse the warm pool, keep it to its warm set by draining idle extras, and delete any extra machine you created when your work is done.
+- Before you delete or loosen a test, look for it in [docs/good-tests.md](docs/good-tests.md). Tests on that list have caught real mistakes: keep them.
 - Judge an A/B by the card's verdict, counting only valid runs. INVALID, lost and unknown are never a pass.
 
 ## Debugging gameplay

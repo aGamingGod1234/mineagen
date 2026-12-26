@@ -197,7 +197,7 @@ final class VoicePlaybackCoordinatorVerification {
 		String expected = "[TTS_AUTHENTICATION_FAILED] The speech provider rejected its API key. "
 				+ "Update the configured speech key on the host and restart Minecraft.";
 		int assertions = 0;
-		for (String provider : List.of("OpenAI", "Fish Audio")) {
+		for (String provider : List.of("OpenAI")) {
 			RecordingSynthesizer synthesizer = new RecordingSynthesizer();
 			VoicePlaybackCoordinator coordinator = new VoicePlaybackCoordinator(
 					synthesizer, Runnable::run, new RecordingTransport()

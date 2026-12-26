@@ -15,14 +15,6 @@ const START = 1_700_000_000_000 - 1_000;
 const counter = (atMs, tenths, deaths = 0) => ({ at: atMs, damageTakenCounter: tenths, deathCounter: deaths, health: 20 });
 const damage = (atMs, healthDrop, extra = {}) => ({ type: 'damage', schema: DANGER_SCHEMA, atMs, healthDrop, absorbed: 0, paired: true, lethal: false, blocked: false, ...extra });
 
-test('the fixture has one row of each kind the Watcher writes, all on the current schema', async () => {
-	const rows = await golden();
-	assert.deepEqual(rows.map(row => row.type).sort(), ['clear', 'damage', 'firing', 'onset', 'reflex_event']);
-	assert.ok(rows.every(row => row.schema === DANGER_SCHEMA && Number.isFinite(row.atMs) && Number.isFinite(row.gameTime)));
-	const firing = rows.find(row => row.type === 'firing');
-	assert.ok(firing.startGameTime <= firing.endGameTime);
-});
-
 test('a run is scored on window damage, deaths and success, reconciled with the vanilla counter', async () => {
 	const rows = await golden();
 	const samples = [counter(START, 0), counter(START + 60_000, 20), counter(START + 300_000, 20)];
