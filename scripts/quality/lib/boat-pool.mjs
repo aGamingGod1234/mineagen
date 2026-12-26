@@ -292,7 +292,7 @@ export function boatPool({ snapshot, type = 'default', ttlSeconds = 7200, namePr
 			return 'done';
 		},
 		async alive(vm) { return LIVE.has(await machineState(vm.id)); },
-		async fetch(vm, room, roomsDir) {
+		async fetch(vm, room, roomsDir, { signal } = {}) {
 			await mkdir(roomsDir, { recursive: true });
 			const stashed = vm.fetched?.room === room ? vm.fetched.data : null;
 			vm.fetched = null;
@@ -301,21 +301,24 @@ export function boatPool({ snapshot, type = 'default', ttlSeconds = 7200, namePr
 			const staging = await mkdtemp(path.join(roomsDir, `.staging-${room}-`));
 			try {
 				// The folder normally came back with the poll that saw the end; a cut stream is fetched again on its own.
-				try { if (!stashed) throw new Error('nothing stashed'); await untar(stashed, staging); }
+				try { if (!stashed) throw new Error('nothing stashed'); await untar(stashed, staging, signal); }
 				catch (error) {
+					signal?.throwIfAborted();
 					// Kept for the next try: with no space here, bringing it over again would end the same way.
 					if (diskFull(error)) { vm.fetched = { room, data: stashed }; throw error; }
 					await rm(staging, { recursive: true, force: true }); await mkdir(staging, { recursive: true });
-					await untar(await remoteBytes(vm.id, packScript({ outDir: vm.outDir, room }), { timeoutMs: 15 * 60_000 }), staging);
+					await untar(await remoteBytes(vm.id, packScript({ outDir: vm.outDir, room }), { timeoutMs: 15 * 60_000, signal }), staging, signal);
 				}
 				const done = JSON.parse(await readFile(path.join(staging, room, 'done.json'), 'utf8'));
 				if (done.room !== room || typeof done.arms !== 'object') throw new Error(`done.json of ${room} does not describe it`);
+				signal?.throwIfAborted();
 				await rm(path.join(roomsDir, room), { recursive: true, force: true });
+				signal?.throwIfAborted();
 				await rename(path.join(staging, room), path.join(roomsDir, room));
 				return done;
 			} finally { await rm(staging, { recursive: true, force: true }); }
 		},
-		async keepAlive(vm) { await extendMachine(vm.id, ttlSeconds); log(`machine ${vm.id} deadline pushed back ${Math.round(ttlSeconds / 60)} min`); },
+		async keepAlive(vm, { signal } = {}) { await extendMachine(vm.id, ttlSeconds, { signal }); log(`machine ${vm.id} deadline pushed back ${Math.round(ttlSeconds / 60)} min`); },
 		usage: vm => machineUsage(vm.id),
 		destroy: vm => throughOutage(() => destroyMachine(vm.id)),
 	};
