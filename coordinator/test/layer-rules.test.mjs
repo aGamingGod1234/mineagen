@@ -312,7 +312,8 @@ const SLACK = 50;
 const LINE_CAPS = {
 	// 5_298: the step wake routing (until-seen, ore lead, stall) moved out to step-wake-routing.mjs.
 	// 4_590: the AI's own programs are gone.
-	'coordinator/src/dynamic-main.mjs': 4_590,
+	// 4_610: each AI program's bots start as soon as it has answered, part of the reconnect flow itself.
+	'coordinator/src/dynamic-main.mjs': 4_610,
 	// 3_530: the AI's own programs are gone.
 	'coordinator/src/native-tool-runtime.mjs': 3_530,
 };
