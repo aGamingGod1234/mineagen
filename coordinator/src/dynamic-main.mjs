@@ -309,7 +309,7 @@ export class DynamicCoordinator extends EventEmitter {
 		// One observed memory serves the native tools and the plan's need options (remembered sightings and blocks).
 		const occupancy = new ExplorationOccupancy({ memoryStore: new ObservedMemoryStore({ directory: memoryDirectory, onDamaged: this.#onDamagedSave }) });
 		this.#observedMemory = occupancy;
-		this.#taskViews = new LiveTaskViews({ environment, directory: memoryDirectory ? path.join(memoryDirectory, 'plans') : null,
+		this.#taskViews = new LiveTaskViews({ environment, directory: memoryDirectory ? path.join(memoryDirectory, 'plans') : null, known: (agentId) => this.#registry.has(agentId),
 			sources: (record, observation, blockPattern) => occupancy.knownSources(record.agentId, observation, blockPattern), instincts: reflexInstincts });
 		// The player's action bar shows what the step is doing (planning_state.stepStatus); display only.
 		this.#stepStatus = new StepStatusPublisher({ send: (epoch, agentId, payload) => this.#sendForEpoch(epoch, 'planning_state', agentId, payload), line: (record) => this.#taskViews.doingLine(record),
@@ -752,6 +752,8 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#pendingAttention.delete(message.agentId);
 			this.#dropDeferredWake(message.agentId);
 			await this.#planner.remove(message.agentId);
+			// Before the link is asked about again: once it dropped, nothing names this bot any more.
+			this.#forgetLooks(message.agentId);
 			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
 			this.#lifecycleGenerations.delete(message.agentId);
 			this.#providerTrouble.drop(message.agentId);
@@ -765,7 +767,6 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#nativeObservationSignatures.delete(message.agentId);
 			this.#hazardContacts.delete(message.agentId);
 			this.#survivalQuietSince.delete(message.agentId);
-			this.#nativeWorldSignals.delete(message.agentId);
 			this.#eventContexts.delete(message.agentId);
 			this.#situationChanges.delete(message.agentId);
 			this.#contextEntries.delete(message.agentId);
@@ -1366,12 +1367,24 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#writeTrace(paused ? 'bridge_server_paused' : 'bridge_server_resumed', { tickAgeMs });
 	}
 
+	/** What a removed bot last saw, about a third of a megabyte. Its plan and notes on disk stay. */
+	#forgetLooks(agentId) {
+		this.#taskViews.forgetAgent(agentId);
+		this.#deathRecorder.forget(agentId);
+		this.#nativeWorldSignals.delete(agentId);
+	}
+
 	#beginReconciliation(registry, connectionEpoch, { providerOnly = false } = {}) {
 		let startedReconciliation;
 		try {
 			startedReconciliation = this.#planner.beginReconcile(registry, providerOnly ? { recovery: true, providerOnly: true } : { recovery: true });
 		} catch (error) {
 			startedReconciliation = { complete: Promise.reject(error) };
+		}
+		// Bots removed while the link was down.
+		for (const agentId of startedReconciliation.registry?.removed ?? []) {
+			this.#forgetLooks(agentId);
+			void this.#nativeRuntime.dispose(agentId, 'agent_removed').catch((error) => this.#emitRuntimeError(error));
 		}
 		const reconciliation = Promise.resolve().then(async () => {
 			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
