@@ -1,8 +1,8 @@
 /**
  * Preloaded into every test process by scripts/run-public-suite.mjs: forcing a file to the physical disk does nothing.
- * Only a power cut could show the difference, and no test can cut the power, but a flush takes 5 to 40 ms on a CI disk and
- * the saved-memory tests make thousands. Every write, rename and failure stays real, and a test that checks that a flush
- * is asked for, holds one or fails one puts its own over this one, on the file or on the class.
+ * Only a real power cut could show the difference, but a flush takes 5 to 40 ms on a CI disk and the saved-memory tests make
+ * thousands. Every write, rename and failure stays real. A test that checks that a flush is asked for, holds one, fails one
+ * or acts out a power cut puts its own over this one, on the file or on the class.
  */
 import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
