@@ -149,6 +149,9 @@ function planksOf(log, index) {
 	return planks !== short(log) && (index.tags['#planks'] ?? []).includes(planks) ? planks : null;
 }
 
+/** Items looked at in one plan before the ones no way leads to are worked out: a usual plan needs far fewer. */
+const LOOK_LIMIT = 5_000;
+
 /**
  * Rough body-time cost of one of each item and the way that achieves it, under what is held and seen. Memoized per
  * planner; a value reached through a cycle is not memoized.
@@ -157,6 +160,7 @@ class Costs {
 	constructor(index, held, seen, dimension, loot = [], gear = NO_GEAR, yields = null, places = null) {
 		this.index = index; this.held = held; this.seen = seen; this.dimension = short(dimension); this.memo = new Map();
 		this.loot = loot; this.gear = gear; this.yields = yields; this.places = places;
+		this.looks = 0; this.dead = null;
 	}
 
 	seenCost(id, base) {
@@ -175,7 +179,33 @@ class Costs {
 	of(id, path = []) {
 		if (this.memo.has(id)) return this.memo.get(id);
 		if (path.includes(id)) return { cost: Infinity, cycle: true };
+		if (++this.looks === LOOK_LIMIT) this.dead = this.withoutWay();
+		if (this.dead?.has(id)) return { cost: Infinity };
 		const next = [...path, id];
+		const { best, cycle } = this.ways(id, (spec, count) => this.spec(spec, next, count), (block) => this.tool(block, next));
+		if (!(cycle && best.cost === Infinity)) this.memo.set(id, best);
+		return cycle && best.cost === Infinity ? { cost: Infinity, cycle: true } : best;
+	}
+
+	/**
+	 * The ids no way leads to, whatever is made first. Items made from each other in a ring (dyed blocks, a block and its
+	 * ingots) with no way in are looked through along every path, which never ends for some items; these are then skipped.
+	 */
+	withoutWay() {
+		const { recipes, blockDrops, mobDrops } = this.index;
+		const left = new Set([...Object.keys(recipes), ...Object.keys(blockDrops), ...Object.keys(mobDrops)]);
+		const look = (id) => ({ cost: left.has(id) ? Infinity : 1 });
+		for (let before = Infinity; left.size < before;) {
+			before = left.size;
+			for (const id of left) {
+				if (this.ways(id, (spec, count) => this.spec(spec, [], count, look), (block) => this.tool(block, [], look)).best.cost < Infinity) left.delete(id);
+			}
+		}
+		return left;
+	}
+
+	/** The cheapest way to one of `id`, with the cost of a recipe's input and of a block's tool as given. */
+	ways(id, specOf, toolOf) {
 		let best = { cost: Infinity }, cycle = false;
 		const consider = (way, cost) => { if (cost < best.cost) best = { cost, way }; };
 		for (const [station, yieldCount, inputs, recipeName] of this.index.recipes[id] ?? []) {
@@ -184,7 +214,7 @@ class Costs {
 			let cost = station === 'inventory' ? 0.1 : 0.2;
 			if (station === 'furnace') cost += 0.4;
 			for (const [spec, count] of inputs) {
-				const input = this.spec(spec, next, count);
+				const input = specOf(spec, count);
 				if (input.cycle) cycle = true;
 				cost += input.cost * count;
 			}
@@ -203,7 +233,7 @@ class Costs {
 			if (flags.includes('r')) cost *= CHANCE_BREAKS[id] ?? 3;
 			if (flags.includes('p')) cost *= 2;
 			cost = this.seenCost(block, cost);
-			const tool = this.tool(block, next);
+			const tool = toolOf(block);
 			if (tool.cycle) cycle = true;
 			if (tool.cost < Infinity) mined.push({ block, cost: cost + tool.cost, tool: tool.id });
 		}
@@ -234,11 +264,10 @@ class Costs {
 		}
 		looted.sort((a, b) => a.cost - b.cost);
 		if (looted.length > 0) consider({ kind: 'loot', sources: looted.map((row) => row.source) }, looted[0].cost);
-		if (!(cycle && best.cost === Infinity)) this.memo.set(id, best);
-		return cycle && best.cost === Infinity ? { cost: Infinity, cycle: true } : best;
+		return { best, cycle };
 	}
 
-	spec(spec, path, count = 1) {
+	spec(spec, path, count = 1, of = (id) => this.of(id, path)) {
 		// A member already on the path is a cycle (raw iron from a block of raw iron), even when one is held.
 		const members = this.members(spec).filter((member) => !path.includes(member));
 		if (members.length === 0) return { cost: Infinity, cycle: true };
@@ -246,7 +275,7 @@ class Costs {
 		if (held >= count) return { cost: 0.05 };
 		let best = Infinity, cycle = false;
 		for (const member of members) {
-			const result = this.of(member, path);
+			const result = of(member);
 			if (result.cycle) cycle = true;
 			best = Math.min(best, result.cost);
 		}
@@ -255,13 +284,13 @@ class Costs {
 	}
 
 	/** The harvest tool a block needs: nothing, one already held, or the cheapest tool of its minimum tier. */
-	tool(block, path) {
+	tool(block, path, of = (id) => this.of(id, path)) {
 		const set = this.index.toolSets[this.index.harvest[block]];
 		if (set === undefined || set.all.length === 0) return { id: null, cost: 0 };
 		if (set.all.some((tool) => (this.held.get(tool) ?? 0) > 0)) return { id: null, cost: 0, held: true };
 		let best = { id: null, cost: Infinity }, cycle = false;
 		for (const tool of set.min) {
-			const result = this.of(tool, path);
+			const result = of(tool);
 			if (result.cycle) cycle = true;
 			if (result.cost < best.cost) best = { id: tool, cost: result.cost };
 		}
