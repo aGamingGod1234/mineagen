@@ -298,12 +298,13 @@ public final class ServerTravelController implements ServerController {
 
 	/**
 	 * What the trip learnt holds for the whole order: its staircase's plugs and wet sides, the ground seen, what its ways
-	 * round have used up and the one it was on, and how long the order may go on past its limit.
+	 * round have used up and the one it was on, how long the order has waited and how long it may go on past its limit.
 	 */
 	@Override
 	public void goesOnFrom(ServerController before) {
 		if (!(before instanceof ServerTravelController trip)) return;
 		extraLeftMs = Math.max(0L, trip.startedAt + trip.timeoutMs + trip.extraMs() - startedAt - timeoutMs);
+		waitedMs = trip.waitedMs;
 		digBefore = trip.stoppedDig != null ? trip.stoppedDig : trip.digBefore;
 		if (!wayOnEnabled()) return;
 		tripGround = trip.tripGround;
@@ -464,7 +465,7 @@ public final class ServerTravelController implements ServerController {
 		// read as stalled forward travel: building on toward the target would send the body back at the hazard.
 		boolean standsOnPurpose = retreatCode != null || phase == Phase.FIGHT || phase == Phase.WATCH || phase == Phase.DIG || portalLeg;
 		if (standsOnPurpose) stallWatch.reset();
-		else if (phase == Phase.PLAN && spotsPending || leg != null && leg.heldForKnockback() || phase == Phase.WAY && way != null && (way.heldForKnockback() || way.thinking())) stallWatch.excuse(1);
+		else if (leg != null && leg.heldForKnockback() || phase == Phase.WAY && way != null && (way.heldForKnockback() || way.thinking())) stallWatch.excuse(1);
 		TravelStallWatch.Verdict still = standsOnPurpose ? null : stallWatch.observe(ticks, position.x, position.y, position.z, work);
 		if (phase == Phase.FIGHT) return fightTick(player, nowEpochMs);
 		double left = left(position);
@@ -640,6 +641,7 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	private boolean timeIsUp(ServerPlayer player, long nowEpochMs) {
+		nowEpochMs -= waitedMs;
 		boolean over = nowEpochMs - startedAt >= timeoutMs;
 		if (routeLeg || !overtimeEnabled()) return over;
 		if (overtime == null) overtime = new TravelOvertime(startedAt, timeoutMs, extraMs());
@@ -763,6 +765,21 @@ public final class ServerTravelController implements ServerController {
 	 */
 	private int groundWait;
 	static final int GROUND_WAIT_TICKS = 200, GROUND_LOOK_TICKS = 5;
+
+	/** Game time the whole order has waited, which its limit does not count: at most 10 s, or the coordinator gives up first. */
+	private long waitedMs;
+	static final long MAX_WAITED_MS = GROUND_WAIT_TICKS * 50L;
+
+	/**
+	 * A tick that plans nothing because the ground is not there to plan on. The order's limit, the time without getting
+	 * closer and the stall watch do not count it: a server that stood still for that ground cost the order no game time.
+	 */
+	private TickResult waits(ServerPlayer player, long nowEpochMs) {
+		stallWatch.excuse(1);
+		bestAt = Math.min(nowEpochMs, bestAt + 50L);
+		waitedMs = Math.min(MAX_WAITED_MS, waitedMs + 50L);
+		return TickResult.running(progress(player));
+	}
 
 	static final float SPOT_YAW_SPAN = 66.0F, SPOT_YAW_STEP = 6.0F, SPOT_PITCH_STEP = 5.0F;
 
@@ -1153,7 +1170,7 @@ public final class ServerTravelController implements ServerController {
 				List<GridPosition> spots = groundWait % GROUND_LOOK_TICKS == 0 ? sightedSpots(player) : List.of();
 				if (spotsPending && groundWait < GROUND_WAIT_TICKS) {
 					groundWait++;
-					return TickResult.running(progress(player));
+					return waits(player, nowEpochMs);
 				}
 				if (!spotsPending) groundWait = 0;
 				checkpointSearch = TravelCheckpoints.beginWalkingPick(legs, player.getX(), player.getY(), player.getZ(),
@@ -1310,7 +1327,7 @@ public final class ServerTravelController implements ServerController {
 	private TickResult startDig(ServerPlayer player, long nowEpochMs) {
 		releaseInput(player);
 		try {
-			dig = descent.dig((int) Math.floor(targetY), (int) Math.floor(targetX), (int) Math.floor(targetZ), Math.max(1L, timeoutMs + (overtimeEnabled() ? extraMs() : 0L) - (nowEpochMs - startedAt)));
+			dig = descent.dig((int) Math.floor(targetY), (int) Math.floor(targetX), (int) Math.floor(targetZ), Math.max(1L, timeoutMs + (overtimeEnabled() ? extraMs() : 0L) - (nowEpochMs - waitedMs - startedAt)));
 		} catch (dev.agaminggod.mineagen.agent.AgentDomainException refused) {
 			return fail(player, refused.code(), "No seen way " + (targetY > player.getY() ? "up" : "down") + " gets closer; digging there was refused: " + refused.getMessage());
 		}
@@ -2551,7 +2568,7 @@ public final class ServerTravelController implements ServerController {
 		leg = null;
 		move = null;
 		releaseInput(player);
-		long remaining = timeoutMs + (inOvertime ? extraMs() : 0L) - (nowEpochMs - startedAt);
+		long remaining = timeoutMs + (inOvertime ? extraMs() : 0L) - (nowEpochMs - waitedMs - startedAt);
 		fight = new ServerFightController(mob, null, minHealth,
 				CombatPlanning.followThrough(null, CombatPlanning.TargetPolicy.NAMED), CombatPlanning.TargetPolicy.NAMED,
 				false, true, false, false, Math.max(1_000L, Math.min(FIGHT_TIMEOUT_MS, remaining)), nowEpochMs);

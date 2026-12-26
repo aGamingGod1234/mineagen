@@ -5,6 +5,7 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityEquipment;
 import net.minecraft.world.entity.player.Inventory;
@@ -74,6 +75,7 @@ public final class TravelStallTickVerification {
 		}
 		verifyCutBamboo();
 		verifyWaitsForGround();
+		verifyWaitedTimeIsGivenBack();
 		return assertions;
 	}
 
@@ -97,8 +99,16 @@ public final class TravelStallTickVerification {
 			}
 			check((boolean) get(trip, "spotsPending"), "it knows why it waits");
 
+			check((long) get(trip, "waitedMs") == 600L && (long) get(trip, "bestAt") == 600L, "twelve waiting ticks count neither for the order's limit nor as time without getting closer: "
+					+ get(trip, "waitedMs") + ", " + get(trip, "bestAt"));
+			check(((TravelStallWatch) get(trip, "stallWatch")).stillTicks(12) == 0L, "nor as standing still");
+
 			set(trip, "groundWait", ServerTravelController.GROUND_WAIT_TICKS);
 			check(planned(trip, player), "past the limit it plans with the ground it sees");
+			long stillBefore = ((TravelStallWatch) get(trip, "stallWatch")).stillTicks(0);
+			set(trip, "checkpointSearch", null);
+			planned(trip, player);
+			check(((TravelStallWatch) get(trip, "stallWatch")).stillTicks(0) == stillBefore && (long) get(trip, "waitedMs") == 600L, "and from then on time counts again, though the ground is still unfinished");
 			check((int) get(trip, "groundWait") == ServerTravelController.GROUND_WAIT_TICKS, "and does not start waiting again while that ground is unfinished");
 
 			StallLevel.unfinishedFrom = Integer.MAX_VALUE;
@@ -116,6 +126,46 @@ public final class TravelStallTickVerification {
 			StallLevel.chunks = null;
 			StallLevel.unfinishedFrom = Integer.MAX_VALUE;
 		}
+	}
+
+	/**
+	 * A trip with a limit of 60 s stops at it, or, having waited for ground, that much later: a server that stood still for the
+	 * ground cost the order no game time. The rest of the order after a fight keeps what was waited; no order gets over 10 s.
+	 */
+	private static void verifyWaitedTimeIsGivenBack() throws Exception {
+		check(endsAt(0L) == 60_000L, "a trip that never waited stops at its limit: " + endsAt(0L));
+		check(endsAt(3_000L) == 63_000L, "one that waited 3 s has them back: " + endsAt(3_000L));
+
+		ServerTravelController waited = limited();
+		set(waited, "waitedMs", 3_000L);
+		ServerTravelController rest = limited();
+		rest.goesOnFrom(waited);
+		check((long) get(rest, "waitedMs") == 3_000L, "the rest of the order keeps it");
+
+		StallPlayer player = player();
+		java.lang.reflect.Method waits = ServerTravelController.class.getDeclaredMethod("waits", ServerPlayer.class, long.class);
+		waits.setAccessible(true);
+		for (int i = 0; i < 3 * ServerTravelController.GROUND_WAIT_TICKS; i++) waits.invoke(rest, player, 50L * i);
+		check((long) get(rest, "waitedMs") == ServerTravelController.MAX_WAITED_MS, "waiting again and again adds no more than the most: " + get(rest, "waitedMs"));
+		for (long limit : new long[] {5_000L, 60_000L, 100_000L, 120_000L, 600_000L}) {
+			check(limit + TravelOvertime.extraMs(limit) + ServerTravelController.MAX_WAITED_MS < TravelOvertime.coordinatorWaitMs(limit),
+					"with everything added an order of " + limit + " ms still ends before the coordinator gives it up");
+		}
+	}
+
+	private static ServerTravelController limited() throws Exception {
+		return new ServerTravelController(40.5D, Double.NaN, 0.5D, 3.0D, 60_000L, false, null, null, (body, at) -> true, 0L);
+	}
+
+	/** The first whole second at which a trip that gets nowhere is out of time. */
+	private static long endsAt(long waitedMs) throws Exception {
+		ServerTravelController trip = limited();
+		set(trip, "waitedMs", waitedMs);
+		java.lang.reflect.Method timeIsUp = ServerTravelController.class.getDeclaredMethod("timeIsUp", ServerPlayer.class, long.class);
+		timeIsUp.setAccessible(true);
+		StallPlayer player = player();
+		for (long now = 0L; now < 200_000L; now += 1_000L) if ((boolean) timeIsUp.invoke(trip, player, now)) return now;
+		return -1L;
 	}
 
 	/** Whether this tick went past the waiting into the plan itself, which the stub level may not carry to its end. */
