@@ -19,7 +19,7 @@ export const HEAVY_TEST_WEIGHTS = Object.freeze({
 	'test/quality-fixture-exit.test.mjs': 12,
 	'test/checkpoint-batch-outages.test.mjs': 11,
 	'test/checkpoint-batch-signal-budget.test.mjs': 10,
-	'test/long-harness.test.mjs': 10,
+	'test/long-harness.test.mjs': 3,
 	'test/checkpoint-batch-claude.test.mjs': 9,
 	'test/fixture-stage-secret.test.mjs': 9,
 	'test/g04-finding-regressions.test.mjs': 8,
