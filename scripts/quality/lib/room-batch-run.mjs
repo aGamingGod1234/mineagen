@@ -2,11 +2,11 @@
 //   create() -> vm (vm.id)        prepare(vm) -> layout { code, out, jobs, helper, javaHome, template, jars: {arm: path}, inputs,
 //                                   and optionally wrapper [cmd...], portBase (default 28000), env {name: value} }
 //   start(vm, job, { closed })    poll(vm, room, { signal }) -> 'done' | 'running' (throws when the machine does not answer)
-//   alive(vm) -> boolean          fetch(vm, room, roomsDir) puts ROOM/ under roomsDir and returns its done.json
+//   alive(vm) -> boolean          fetch(vm, room, roomsDir, { signal }?) puts ROOM/ under roomsDir and returns its done.json
 // The boat pool's poll is a long poll that returns as soon as the room ends (up to a minute), so pollMs, the pause
 // between polls, defaults to 0; retryMs is the pause after a poll that failed, so a machine that does not answer is not
 // asked again in a tight loop.
-//   keepAlive(vm)                 usage(vm) -> object         destroy(vm)
+//   keepAlive(vm, { signal }?)    usage(vm) -> object         destroy(vm)
 //   closesAt(vm) -> epoch ms|null  optional: from then on no room starts on vm, and a room still playing is stopped and
 //                                  re-queued without spending one of its tries
 //   release(vm) -> boolean, optional: gives a machine back to a warm pool (boat-warm.mjs) instead of deleting it;
@@ -15,15 +15,18 @@
 // queue is empty, when it is lost or fails a room, and when the batch ends (also on an error or a signal). A pool with
 // release() then decides: the warm pool keeps a machine that passes its cleaning check and sets aside, still running,
 // one that does not. Without release() every machine is destroyed.
+// When this computer's disk is full, a finished room stays on its machine and is copied again until there is space
+// (diskFullWaitMs at most): the machine did nothing wrong, and playing the room again elsewhere would end the same way.
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import timers from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { BARREN_AFTER, barrenWatch, formatSummary, mergeArms, runQueue, topUp } from './room-batch-core.mjs';
+import { BARREN_AFTER, barrenWatch, diskFull, formatSummary, mergeArms, runQueue, topUp } from './room-batch-core.mjs';
 import { slimRoom } from './room-worlds.mjs';
 import { batchCost, billedShare, costText } from './batch-cost.mjs';
 import { settleText, settleWatch } from './settle.mjs';
 
-const sleep = ms => new Promise(done => setTimeout(done, ms));
+const sleep = (ms, signal) => timers.setTimeout(ms, undefined, { signal: signal ?? undefined });
 
 function raceAbort(promise, signal) {
 	if (!signal) return promise;
@@ -50,7 +53,7 @@ export async function roomMeta(out) {
 }
 
 export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeoutMs = 40 * 60_000, pollMs = 0, retryMs = 15_000, lostAfterMs = 5 * 60_000,
-	keepAliveMs = 15 * 60_000, prepareGraceMs = 120_000, replacements = vms, log = console.log, rewrite = (value) => value, signal = null, valid = null, keepWorlds = false, serverMods = [], card = null, settle = false, barrenAfter = BARREN_AFTER }) {
+	keepAliveMs = 15 * 60_000, prepareGraceMs = 120_000, diskFullWaitMs = 20 * 60_000, replacements = vms, log = console.log, rewrite = (value) => value, signal = null, valid = null, keepWorlds = false, serverMods = [], card = null, settle = false, barrenAfter = BARREN_AFTER }) {
 	// Top-ups under a card would be read in the order they settled (room-batch.mjs refuses --valid with --card).
 	if (card && valid) throw new Error('a batch under a test card makes no top-ups: --valid and --card do not go together');
 	if (settle && (card || valid)) throw new Error('a batch under a test card or topped up to N valid runs does not settle rooms one by one');
@@ -126,6 +129,46 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	try {
 		// Each machine joins the queue as soon as it is ready; a late one no longer holds the others' rooms back.
 		const arrivals = Array.from({ length: vms }, () => bringUp().catch(error => { log(`a machine did not come up: ${error.message}`); return null; }));
+		const fetchRoom = async (vm, name, closesAt) => {
+			const dir = path.join(out, 'rooms'), giveUpAt = Date.now() + diskFullWaitMs;
+			const remaining = () => Math.min(giveUpAt, closesAt() ?? Infinity) - Date.now();
+			// A first copy can still come home during a stop. Only retries share the disk wait deadline.
+			let failure;
+			try { return await pool.fetch(vm, name, dir); }
+			catch (error) { failure = error; }
+			while (diskFull(failure) && !signal?.aborted && remaining() > 0) {
+				log(`the disk here is full: room ${name} waits on ${vm.id} and is copied again (free some space)`);
+				const wait = Math.min(retryMs, remaining());
+				await sleep(wait, signal);
+				const left = remaining();
+				if (signal?.aborted || left <= 0 || wait < retryMs) break;
+
+				// Interrupt slow renewals and transfers too. Await the copy's staging cleanup before retiring the machine.
+				const deadline = new AbortController();
+				const retry = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+				let timer = setTimeout(() => deadline.abort(), left);
+				try {
+					if (Date.now() - vm.keptAliveAt > keepAliveMs) {
+						try {
+							await raceAbort(Promise.resolve(pool.keepAlive(vm, { signal: retry })), retry);
+							vm.keptAliveAt = Date.now();
+						} catch { /* A failed renewal alone does not lose the room. */ }
+						// A pool can move its cutoff while it renews the machine.
+						clearTimeout(timer);
+						const timeForCopy = remaining();
+						if (retry.aborted || timeForCopy <= 0) break;
+						timer = setTimeout(() => deadline.abort(), timeForCopy);
+					}
+					if (retry.aborted || remaining() <= 0) break;
+					// The pool checks before publishing. Once it succeeds, a stop during cleanup cannot lose the room.
+					return await pool.fetch(vm, name, dir, { signal: retry });
+				} catch (error) {
+					if (retry.aborted) break;
+					failure = error;
+				} finally { clearTimeout(timer); }
+			}
+			throw failure;
+		};
 		const attempt = async (vm, room, tries) => {
 			if (signal?.aborted) return { lost: true, reason: 'batch stopped' };
 			// Read each time: a pool may move a machine's cutoff while a room plays.
@@ -171,7 +214,7 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 				if (Date.now() > deadline) { await retire(vm, 'room never finished'); return { lost: true, reason: 'room never wrote done.json' }; }
 			}
 			try {
-				const done = await pool.fetch(vm, room.room, path.join(out, 'rooms'));
+				const done = await fetchRoom(vm, room.room, closesAt);
 				// The machine could not set up the room's server template (lib/room-batch-remote.mjs): nothing played, and the
 				// next room would fail the same way there, so the machine leaves and the room is tried on another one.
 				if (done?.error) { log(`room ${room.room} could not start on ${vm.id}: ${done.error}`); await retire(vm, 'server template'); return { lost: true, reason: done.error }; }

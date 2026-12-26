@@ -1,10 +1,11 @@
 import test, { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { getEventListeners, once } from 'node:events';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { armTotals, formatSummary, mergeArms, parseCommands, plannedOf, repeatGroup, runQueue, splitWords, stageRoom, topUp } from '../../scripts/quality/lib/room-batch-core.mjs';
+import { armTotals, diskFull, formatSummary, mergeArms, parseCommands, plannedOf, repeatGroup, runQueue, splitWords, stageRoom, tarError, topUp } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { interleaveCopies } from '../../scripts/quality/lib/room-card.mjs';
 import { runBatch, serverModsLine } from '../../scripts/quality/lib/room-batch-run.mjs';
 import { regionFiles, slimRoom } from '../../scripts/quality/lib/room-worlds.mjs';
@@ -955,6 +956,46 @@ test('a poll that fails on a live machine is retried after a pause, and a stop c
 	} finally { await rm(out, { recursive: true, force: true }); }
 });
 
+test('a full disk is told from a broken copy by what tar says', () => {
+	for (const [said, full] of [['tar: server/world: Cannot mkdir: No space left on device', true], ['tar: big: Wrote only 8704 of 10240 bytes', true], ['gzip: stdin: unexpected end of file', false]]) assert.equal(diskFull(tarError(2, said)), full, said);
+	assert.ok(diskFull(Object.assign(new Error('write failed'), { code: 'ENOSPC' })));
+});
+
+test('a full disk here holds the finished room on its machine until there is space, and costs neither', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-full-'));
+	try {
+		const play = async (full, options = {}) => {
+			const starts = [], destroyed = [], lines = [];
+			let copies = 0, made = 0;
+			const dir = path.join(out, `${full}-${options.diskFullWaitMs ?? 'default'}`), pool = {
+				async create() { return { id: `vm${++made}` }; },
+				async prepare() { return { code: '/c', out: '/o', jars: { new: '/j/new.jar', old: '/j/old.jar' }, inputs: {}, javaHome: '/jdk', template: '/t' }; },
+				async start(vm, job) { starts.push(`${job.room} on ${vm.id}`); },
+				async poll() { return 'done'; },
+				async alive() { return true; },
+				async fetch(vm, roomName) {
+					if (++copies <= full) throw copies % 2 ? new Error('tar exited 2: No space left on device') : Object.assign(new Error('write failed'), { code: 'ENOSPC' });
+					for (const arm of ['new', 'old']) await writeRoom(dir, roomName, arm, [row(`spot-${roomName}`)]);
+					return { seconds: 5, arms: { new: { exit: 0 }, old: { exit: 0 } }, machine: {} };
+				},
+				async keepAlive() {},
+				async usage() { return { seconds: 1 }; },
+				async destroy(vm) { destroyed.push(vm.id); },
+			};
+			const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms: parseCommands(`@a ${LINE}\n@b ${LINE}`, ['new', 'old']), arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, out: dir, retryMs: 5, log: line => lines.push(line), ...options });
+			return { result, starts, copies, made, lines };
+		};
+		const waited = await play(3);
+		assert.deepEqual(waited.starts, ['a on vm1', 'b on vm1'], 'no room is played twice, and the machine stays in the batch');
+		assert.deepEqual([waited.copies, waited.made, waited.result.outcomes.filter(room => room.lost).length], [5, 1, 0]);
+		assert.equal(waited.lines.filter(line => /disk here is full: room a waits on vm1/.test(line)).length, 3);
+		// Never for ever: after the wait the room is lost as before, and says why.
+		const gaveUp = await play(Infinity, { diskFullWaitMs: 20, replacements: 0 });
+		assert.ok(gaveUp.result.outcomes.every(room => room.lost));
+		assert.match(gaveUp.result.outcomes[0].reason, /copy failed: .*(No space left|write failed)|no other machine left/);
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
 test('the merge ignores rows a lost room left behind, calls a killed arm invalid and counts planned rows per arm', async () => {
 	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-guard-'));
 	try {
@@ -1276,6 +1317,123 @@ test('windowsPool deletes a batch folder whose claim made it but never answered'
 	assert.deepEqual(scripts, ['claim', 'other', 'clean'], 'the folder the claim may have made is deleted');
 });
 
+});
+
+// Mock time outside the concurrent suite. Only advance it once the runner reaches the step under test.
+async function diskRetry(t, overrides, options = {}) {
+	t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100 });
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-retry-disk-'));
+	t.after(() => rm(out, { recursive: true, force: true }));
+	const waiting = Promise.withResolvers(), stop = new AbortController();
+	const pool = {
+		async create() { return { id: 'vm1' }; },
+		async prepare() { return { out: '/o', jars: { new: '/j.jar' } }; },
+		async start() {}, async poll() { return 'done'; }, async usage() { return {}; }, async destroy() {},
+		...overrides,
+	};
+	const result = runBatch({ batch: { name: 't', code: 'abc12345' }, rooms: parseCommands(`@a ${LINE}`, ['new']), arms: [{ name: 'new' }],
+		pool, vms: 1, replacements: 0, out, retryMs: 10, keepAliveMs: 5, diskFullWaitMs: 50, signal: stop.signal,
+		log: line => { if (line.includes('disk here is full')) waiting.resolve(); }, ...options });
+	return { waiting: waiting.promise, result, stop, out };
+}
+
+for (const phase of ['wait', 'renewal']) for (const cause of ['stop', 'cutoff', 'timeout']) {
+	test(`a full disk: ${cause} during the ${phase} prevents a new copy`, async t => {
+		const calls = [], renewing = Promise.withResolvers(), finish = Promise.withResolvers();
+		let cutoff = cause === 'cutoff' && phase === 'wait' ? 120 : null;
+		const { waiting, result, stop } = await diskRetry(t, {
+			closesAt: () => cutoff,
+			async fetch() { calls.push('copy'); throw new Error('No space left on device'); },
+			async keepAlive(vm, { signal }) { calls.push('renew'); renewing.resolve(signal); await finish.promise; },
+		}, { retryMs: phase === 'wait' ? 500 : 10 });
+		await waiting;
+		if (phase === 'renewal') {
+			t.mock.timers.tick(10);
+			await renewing.promise;
+		}
+		if (cause === 'stop') stop.abort();
+		else if (cause === 'cutoff' && phase === 'renewal') cutoff = Date.now(); // Moved while renewing.
+		else t.mock.timers.tick((cutoff ?? 150) - Date.now());
+		if (phase === 'renewal' && cause === 'cutoff') finish.resolve();
+		const { outcomes } = await result;
+		if (phase === 'renewal' && cause !== 'cutoff') {
+			assert.ok((await renewing.promise).aborted);
+			finish.reject(new Error('late renewal failure'));
+		}
+		assert.equal(outcomes[0].lost, true);
+		if (cause === 'stop') assert.equal(outcomes[0].reason, 'batch stopped');
+		assert.deepEqual(calls, phase === 'wait' ? ['copy'] : ['copy', 'renew']);
+		assert.equal(getEventListeners(stop.signal, 'abort').length, 0);
+	});
+}
+
+test('a full disk: the Windows retry stops a slow download at the cutoff and removes staging', async t => {
+	const copying = Promise.withResolvers(), packs = [];
+	let downloads = 0;
+	const windows = windowsPool({
+		hosts: [{ host: 'pc-a', slots: 1, slotBase: 0 }], batchName: 'retry', bundle: { jars: {} },
+		runPs: async (host, script, { signal }) => { packs.push(signal); },
+		runDownload: async (host, remote, local, { signal }) => {
+			if (++downloads === 1) throw new Error('No space left on device');
+			copying.resolve(signal);
+			await once(signal, 'abort');
+			throw new Error('download interrupted');
+		},
+	});
+	const { waiting, result, out } = await diskRetry(t, { fetch: windows.fetch, keepAlive: windows.keepAlive, closesAt: () => 130 });
+	await waiting;
+	t.mock.timers.tick(10);
+	const signal = await copying.promise;
+	assert.equal(packs[0], undefined, 'the first copy has its ordinary timeout');
+	assert.equal(packs[1], signal);
+	assert.equal(signal.aborted, false);
+	t.mock.timers.tick(20);
+	assert.equal(signal.aborted, true);
+	assert.equal((await result).outcomes[0].lost, true);
+	assert.equal(downloads, 2);
+	assert.deepEqual(await readdir(path.join(out, 'rooms')), []);
+});
+
+for (const cause of ['stop', 'timeout']) test(`a full disk: a ${cause} during retry cleanup still counts the published room`, async t => {
+	let copies = 0;
+	const cleaning = Promise.withResolvers(), finish = Promise.withResolvers();
+	const { waiting, result, stop, out } = await diskRetry(t, {
+		async fetch(vm, name, dir, { signal } = {}) {
+			if (++copies === 1) throw new Error('No space left on device');
+			await writeRoom(out, name, 'new', [row('spot-a')]);
+			try { return { seconds: 5, arms: { new: { exit: 0 } } }; }
+			finally { cleaning.resolve(signal); await finish.promise; }
+		},
+	}, { keepAliveMs: 100 });
+	await waiting;
+	t.mock.timers.tick(10);
+	const signal = await cleaning.promise;
+	if (cause === 'stop') stop.abort();
+	else t.mock.timers.tick(40);
+	finish.resolve();
+	const { outcomes, merged } = await result;
+	assert.ok(signal.aborted);
+	assert.equal(outcomes[0].lost, false);
+	assert.equal(armTotals(merged.new).pass, 1);
+	assert.equal(copies, 2);
+});
+
+test('a full disk: an unrelated error on the next copy ends the wait and clears its timer', async t => {
+	const copies = [];
+	const { waiting, result, stop } = await diskRetry(t, {
+		async fetch(vm, name, dir, { signal } = {}) {
+			copies.push(signal);
+			throw new Error(copies.length === 1 ? 'No space left on device' : 'corrupt archive');
+		},
+		async keepAlive() { throw new Error('temporary failure'); },
+	});
+	await waiting;
+	t.mock.timers.tick(10);
+	assert.equal((await result).outcomes[0].lost, true);
+	t.mock.timers.tick(100);
+	assert.equal(copies.length, 2);
+	assert.equal(copies[1].aborted, false, 'the old deadline cannot fire');
+	assert.equal(getEventListeners(stop.signal, 'abort').length, 0);
 });
 
 // The warm pool against a fake boat: sandboxes are files, exec runs the script here with HOME at the sandbox's own folder.
