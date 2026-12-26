@@ -1,0 +1,8 @@
+side: server
+default: off
+status: experimental
+env: MINEAGEN_LAND_HOP
+why: A body in the air whose own keys would bring it down over lava, the void, a fall that leaves 4 health or less (a small one only when it kills) or, in the Nether, an unseen bottom is steered onto floor it can still reach, whoever gave the move. It waits while floor stays in reach two ticks later, so planned jumps and walkers that turn in the air keep their keys. A jump beside a wall that no keys could bring down on floor is not begun. Once down, the edge guard watches the lip at once instead of half a second after the jump. In 36 full games (108 hours) both deadly falls by own steps were hops: one slid along a wall past the end of the floor, one lost its keys halfway.
+reader: LandHop.java ON (class load)
+retire by: 2027-01-31
+retire test: Random Nether places nobody picked, on against off on one build: fewer deadly falls, orders finished no more than 2 points fewer and minutes at most 5% more; then default on and drop the switch.

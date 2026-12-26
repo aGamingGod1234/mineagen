@@ -57,7 +57,7 @@ abstract class EntityPlayerActionPackMixin {
 			if (keys.lowerShield() && player.isUsingItem()) player.releaseUsingItem();
 			VanillaMoveInput.apply(player, keys.forward(), keys.strafe());
 			// Runs before this tick's move, so the collision and movement are last tick's, as on a client.
-			boolean keep = VanillaSprint.keeps(sprinting && !keys.sneak(), keys.forward(), player.horizontalCollision,
+			boolean keep = VanillaSprint.keeps((sprinting || keys.sprint()) && !keys.sneak(), keys.forward(), player.horizontalCollision,
 					VanillaSprint.minorCollision(player.getYRot(), keys.strafe(), keys.forward(), player.getX() - player.xo, player.getZ() - player.zo),
 					player.isSwimming(), VanillaSprint.enoughFood(player.isPassenger(), player.getFoodData().getFoodLevel(),
 							player.getAbilities().mayfly));

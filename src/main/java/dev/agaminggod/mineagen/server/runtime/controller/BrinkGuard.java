@@ -34,8 +34,12 @@ public final class BrinkGuard {
 
 	private BrinkGuard() { }
 
-	public record Keys(float forward, float strafe, boolean sneak, boolean braced, boolean jumpRefused, boolean lowerShield) {
+	public record Keys(float forward, float strafe, boolean sneak, boolean braced, boolean jumpRefused, boolean lowerShield, boolean sprint) {
 		public Keys(float forward, float strafe, boolean sneak, boolean braced) { this(forward, strafe, sneak, braced, false, false); }
+
+		public Keys(float forward, float strafe, boolean sneak, boolean braced, boolean jumpRefused, boolean lowerShield) {
+			this(forward, strafe, sneak, braced, jumpRefused, lowerShield, false);
+		}
 	}
 
 	/** Absence of a winner differs from an authored frame, including an interaction. */
@@ -91,6 +95,8 @@ public final class BrinkGuard {
 		private int lastHurtTime;
 		/** An airborne body that left the ground without its own jump and with upward motion: a hit's knockback hop. */
 		private boolean shoved;
+		/** The rule body.landHop holds the keys of this flight (see steeredHop). */
+		private boolean steering;
 		/** The last thing the guard did for the model's view (player.brink.saved): what, where (feet) and when (game time). */
 		private String savedWhat;
 		private Vec3 savedAt;
@@ -332,6 +338,15 @@ public final class BrinkGuard {
 			else if (refusedForEverySource(landing, player.level().dimension() == net.minecraft.world.level.Level.NETHER,
 					HazardExits.fireResistant(player))) refusedFall = landing;
 		}
+		if (LandHop.ON && refusedFall == null && jump && !brace && player.onGround()) {
+			double[] heading = worldHeading(player.getYRot(), forward, strafe);
+			Vec3 now = player.getDeltaMovement();
+			refusedFall = LandHop.doomed(LandHop.scene(player, position, unseenDropAllowed(player, memory)), player.getBoundingBox(),
+					jumpLaunch(now.x, now.z, heading, jumpSprints(player, memory, forward)), heading, LandHop.air(player, sneak),
+					LandHop.headings(player.getYRot()), LandHop.STEER_AIR);
+			if (refusedFall != null && (!"jump refused".equals(memory.savedWhat) || player.level().getGameTime() - memory.savedTime > SAVED_FACT_TICKS))
+				LandHop.log(player, "refused", refusedFall);
+		}
 		boolean refuseJump = refusedFall != null;
 		// A jump that would come down in lava at take-off height is refused like one over a lethal drop.
 		boolean takeOffChecked = false;
@@ -373,15 +388,22 @@ public final class BrinkGuard {
 			if (dx * dx + dz * dz > 1.0E-4D) {
 				world = ObservedTerrain.of(player);
 				Fall landing = shoveLanding(player, world, to.y);
+				boolean shield = shieldRaised(player);
+				ShoveBack.Back back = ShoveBack.ON ? ShoveBack.back(player, to, unseenDropAllowed(player, memory), landing, forward, strafe, sneak, shield) : null;
+				if (back != null) landing = back.from();
 				if (landing != null) {
-					float[] keys = keysToward(player.getYRot(), dx, dz);
+					float[] keys = back != null ? new float[] {back.forward(), back.strafe()} : keysToward(player.getYRot(), dx, dz);
+					boolean sprint = back != null && back.sprint();
+					if (back != null && onGround) ShoveBack.log(player, back);
 					if (!"walked back after a hit".equals(memory.savedWhat) || player.level().getGameTime() - memory.savedTime > SAVED_FACT_TICKS)
 						saved(player, memory, "walked back after a hit", landing);
 					memory.sneakSet = false;
-					return new Keys(keys[0], keys[1], false, true, false, shieldRaised(player));
+					return new Keys(keys[0], keys[1], false, true, false, shield, sprint);
 				}
 			}
 		}
+		Keys steered = LandHop.ON ? steeredHop(player, memory, forward, strafe, sneak) : null;
+		if (steered != null) return steered;
 		boolean idle = forward == 0.0F && strafe == 0.0F && !jump;
 		if (!idle && !keepLevel) memory.anchor = null;
 		else if (memory.anchor != null && horizontal(player.position(), memory.anchor) > LOST_ANCHOR && player.onGround()) memory.anchor = null;
@@ -434,6 +456,10 @@ public final class BrinkGuard {
 					// Settled: crouched, so a slide over the lip is clipped. A click on a block while crouched is vanilla's
 					// secondary use (no chest opens): that tick stays upright.
 					hold = (!keepLevel || idle) && !clickUse;
+					if (ShoveBack.ON && hold && idle && !refuseJump && ShoveBack.standsUpright(player, settled)) {
+						memory.sneakSet = false;
+						return new Keys(forward, strafe, sneak, true);
+					}
 				}
 			} else if (keepLevel && player.onGround()) {
 				// The last supported interior point survives an incoming hit even while movement keys are held.
@@ -444,7 +470,7 @@ public final class BrinkGuard {
 		boolean moving = keysForward != 0.0F || keysStrafe != 0.0F || !settled;
 		// The guard's own walk-back stops at any drop that hurts, not only one that kills.
 		boolean guardKeys = keysForward != forward || keysStrafe != strafe;
-		if (!hold && moving && memory.ownJump == 0 && player.onGround()) {
+		if (!hold && moving && (memory.ownJump == 0 || LandHop.ON && !jump) && player.onGround()) {
 			double[] heading = worldHeading(player.getYRot(), keysForward, keysStrafe);
 			double dx = (motion.x + heading[0] * INPUT_ACCELERATION) * 2.0D, dz = (motion.z + heading[1] * INPUT_ACCELERATION) * 2.0D;
 			if (unsupported(player, dx, dz)) {
@@ -502,6 +528,32 @@ public final class BrinkGuard {
 	/** Ticks the guard's last save stays in the model's view (player.brink.saved). */
 	static final int SAVED_FACT_TICKS = 100;
 
+	/** Keys that bring an airborne body down on floor when its own would not, from the last tick on which waiting is safe; else null. */
+	private static Keys steeredHop(ServerPlayer player, Memory memory, float forward, float strafe, boolean sneak) {
+		LandHop.Flight flight = player.onGround() ? null : LandHop.flight(player);
+		boolean steering = memory.steering;
+		memory.steering = false;
+		if (steering && player.onGround()) LandHop.log(player, "landed", null);
+		if (flight == null) return null;
+		LandHop.Scene scene = LandHop.scene(player, memory.footing, unseenDropAllowed(player, memory));
+		double[] own = worldHeading(player.getYRot(), forward, strafe);
+		double ownAir = LandHop.air(player, sneak);
+		Fall end = LandHop.end(scene, flight, own, ownAir);
+		if (end == null) return null;
+		double[][] headings = LandHop.headings(player.getYRot());
+		if (!steering && LandHop.canWait(scene, flight, own, ownAir, headings, LandHop.STEER_AIR)) return null;
+		double[] to = LandHop.landing(scene, flight, headings, LandHop.STEER_AIR);
+		if (to == null) return null;
+		if (!steering) {
+			saved(player, memory, "steered a hop back onto floor", end);
+			LandHop.log(player, "steered", end);
+		}
+		memory.steering = true;
+		memory.sneakSet = false;
+		float[] keys = to[0] == 0.0D && to[1] == 0.0D ? new float[] {0.0F, 0.0F} : keysToward(player.getYRot(), to[0], to[1]);
+		return new Keys(keys[0], keys[1], false, true, false, shieldRaised(player));
+	}
+
 	private static boolean shieldRaised(ServerPlayer player) {
 		return player.isUsingItem() && player.getUseItem().is(net.minecraft.world.item.Items.SHIELD);
 	}
@@ -522,7 +574,9 @@ public final class BrinkGuard {
 		double[] shift = shoveDisplacement(v.x, v.y, v.z, player.getY() - floorY);
 		AABB landing = player.getBoundingBox().move(shift[0], floorY - player.getY(), shift[1]);
 		if (!unsupportedAt(player, landing)) return null;
-		return fall(player, world, landing);
+		Fall deadly = fall(player, world, landing);
+		return deadly != null || !ShoveBack.ON ? deadly : ShoveBack.costly(hurtingFall(player, world, landing), player.fallDistance,
+				player.getHealth() + player.getAbsorptionAmount());
 	}
 
 	/** Horizontal (x, z) a keyless hop still covers from motion (vx, vy, vz) at {@code above} blocks over its floor. */

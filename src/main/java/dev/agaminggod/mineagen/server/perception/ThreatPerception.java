@@ -111,6 +111,10 @@ public final class ThreatPerception {
 	public static final double ORDER_CRAFT_CLOSE = 5.0D;
 	/** Bows reach 15 blocks and tridents 20. */
 	public static final double ORDER_SHOT_RANGE = 20.0D;
+	/** At an edge the body waits upright for a hit from this far: a ghast shoots from 64 blocks, a mob that hits by hand is there within a second from 6. */
+	public static final double SHOVE_SHOT_RANGE = 64.0D, SHOVE_MELEE_RANGE = 6.0D;
+	/** A body in the air treats a fall that leaves this health or less as deadly and looks for other floor (LandHop). */
+	public static final float HOP_FALL_HEALTH = 4.0F;
 	/** Mobs counted as in the same fight are within this many blocks. */
 	public static final double ORDER_PACK_RANGE = 12.0D;
 	/** As far as a walk itself looks for mobs after the body. */
