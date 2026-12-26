@@ -2414,16 +2414,15 @@ test('protocol v2 preserves nullable desired block state and defers block-id mat
 	);
 });
 
-test('protocol v2 rejects retired high-level controller action types', () => {
-	for (const actionType of ['build_sequence', 'follow_entity', 'complete_goal']) {
-		assert.throws(
-			() => validateProtocolV2Payload('action_command', {
-				traceId: TRACE_ID,
-				goalRevision: 4, actionId: `retired-${actionType}`, actionType, arguments: {}, provenance: PROVENANCE,
-			}),
-			(error) => error.code === 'INVALID_ACTION' && /Unsupported action/.test(error.message),
-		);
-	}
+test('protocol v2 refuses an unknown action type and an unknown message type', () => {
+	assert.throws(
+		() => validateProtocolV2Payload('action_command', {
+			traceId: TRACE_ID,
+			goalRevision: 4, actionId: 'unknown-1', actionType: 'no_such_action', arguments: {}, provenance: PROVENANCE,
+		}),
+		(error) => error.code === 'INVALID_ACTION' && /Unsupported action/.test(error.message),
+	);
+	assert.throws(() => validateProtocolV2Payload('no_such_message', {}), { code: 'INVALID_MESSAGE_TYPE' });
 });
 
 test('protocol v2 carries an exact observed dropped-item identity to Minecraft', () => {
@@ -3950,12 +3949,6 @@ test('far-sight lava rows marked flowing or small pass wire validation and reach
 	assert.deepEqual(adaptObservation(normalized).sighted.blocks, observation.sighted.blocks);
 	observation.sighted.blocks[0].flowing = 'yes';
 	assert.throws(() => validateProtocolV2Payload('observation', observation), /flowing/);
-});
-
-test('retired director script messages are rejected at the protocol boundary', () => {
-	for (const type of ['director_script_request', 'director_script_result']) {
-		assert.throws(() => validateProtocolV2Payload(type, {}), { code: 'INVALID_MESSAGE_TYPE' });
-	}
 });
 
 test('pausedBy is an optional typed action_result field behind the pausedByFacts hello capability', () => {

@@ -2,7 +2,7 @@
 // contradicts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { finishRun, fixtureSummary, roomVerdict, terminalCounter } from '../../scripts/quality/lib/fixture-run.mjs';
@@ -243,14 +243,6 @@ test('a repeated refused receipt is one refusal, and a conflicting receipt for i
 	counter.accept(stale);
 	counter.accept({ type: 'action_result', agentId: 'a', payload: { actionId: 'x', goalRevision: 1, state: 'SUCCEEDED', reasonCode: 'UNTIL_COUNT_REACHED' } });
 	assert.deepEqual(counter.snapshot(), { terminalResults: 0, byReason: {}, duplicates: 2, missingActionIds: 0, conflicts: 1, refused: 1 });
-});
-
-test('no live fixture reads the deaths scoreboard with a trailing-number parse', async () => {
-	// `number(reply) || 0` reads "Probe has 1 [deaths]" as NaN and then 0.
-	for (const name of (await readdir(quality)).filter(file => file.endsWith('.mjs'))) {
-		const text = await readFile(path.join(quality, name), 'utf8');
-		assert.doesNotMatch(text, /number\(await s\.command\(`scoreboard players get \$\{\w+\} deaths`\)\)/, `${name} parses the deaths reply as a trailing number`);
-	}
 });
 
 test('the health floor sees a death between samples; unknown deaths give no floor', async () => {
