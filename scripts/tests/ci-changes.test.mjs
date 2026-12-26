@@ -416,28 +416,71 @@ test('the required check fails unless every job the gate asked for ran', { skip:
 	const step = readRepo('.github/workflows/coordinator.yml').split('- name: Require every expected Linux job to pass')[1];
 	const script = step.split('run: |\n')[1].split('\n').map(line => line.slice(10)).join('\n');
 	const all = { ran_26_1: 'true', ran_26_2: 'true', ran_26_3: 'true' };
-	const ready = { GATE: 'success', RUN_NODE: 'true', NODE_TESTS: 'success', RUN_CORE: 'false', JAVA_CORE: 'skipped',
-		RUN_TARGETS: 'true', TARGETS_START: 'true', JAVA_TARGETS: 'success', WANT_VERSIONS: '["26.1","26.2","26.3"]', RAN: JSON.stringify(all) };
+	const shards = { ran_1: 'true', ran_2: 'true' };
+	const ready = { GATE: 'success', RUN_NODE: 'true', NODE_TESTS: 'success', NODE_RAN: JSON.stringify(shards),
+		RUN_CORE: 'false', JAVA_CORE: 'success', CORE_RAN: '{"ran_core":""}',
+		RUN_TARGETS: 'true', TARGETS_START: 'true', JAVA_TARGETS: 'success', WANT_VERSIONS: '["26.1","26.2","26.3"]', TARGETS_RAN: JSON.stringify(all) };
 	const passes = changes => spawnSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH, ...ready, ...changes } }).status === 0;
-	const none = { RUN_TARGETS: 'false', RAN: '{"ran_26_1":"","ran_26_2":"","ran_26_3":""}' };
-	const only263 = { WANT_VERSIONS: '["26.3"]', RAN: '{"ran_26_3":"true"}' };
-	const draft = { ...none, RUN_CORE: 'true', JAVA_CORE: 'success', TARGETS_START: 'false', JAVA_TARGETS: 'skipped', RAN: '{}' };
+	const none = { RUN_TARGETS: 'false', TARGETS_RAN: '{"ran_26_1":"","ran_26_2":"","ran_26_3":""}' };
+	const only263 = { WANT_VERSIONS: '["26.3"]', TARGETS_RAN: '{"ran_26_3":"true"}' };
+	const draft = { ...none, RUN_CORE: 'true', CORE_RAN: '{"ran_core":"true"}', TARGETS_START: 'false', JAVA_TARGETS: 'skipped', TARGETS_RAN: '{}' };
+	const docsOnly = { ...none, RUN_NODE: 'false', NODE_RAN: '{"ran_1":"","ran_2":""}' };
 
 	assert.ok(passes({}), 'all three versions');
 	assert.ok(passes(only263), 'only 26.3');
 	assert.ok(passes(none), 'no Java in the diff: the mod jobs start and skip their steps');
 	assert.ok(passes(draft), 'a draft');
+	assert.ok(passes(docsOnly) && passes({ ...docsOnly, NODE_RAN: '{}' }), 'only documents: every job starts and skips its steps');
 
-	assert.ok(!passes({ GATE: 'failure' }), 'the gate failed');
-	assert.ok(!passes({ NODE_TESTS: 'failure' }), 'a Node shard failed');
-	for (const result of ['failure', 'cancelled', 'skipped', '']) assert.ok(!passes({ JAVA_TARGETS: result }), `mod jobs: ${result}`);
-	assert.ok(!passes({ RAN: JSON.stringify({ ...all, ran_26_2: '' }) }), 'one version skipped its steps');
-	assert.ok(!passes({ RAN: none.RAN }), 'every version skipped its steps');
-	assert.ok(!passes({ RAN: '{}' }), 'no version said that it ran');
-	assert.ok(!passes({ RAN: '' }) && !passes({ WANT_VERSIONS: '' }), 'missing outputs');
-	assert.ok(!passes({ ...none, RUN_TARGETS: '' }), 'the gate did not say');
-	for (const lost of ['', '[]', '{']) assert.ok(!passes({ WANT_VERSIONS: lost, RAN: none.RAN }), `both sides lost their versions: ${lost}`);
+	for (const result of ['failure', 'cancelled', 'skipped', '']) assert.ok(!passes({ GATE: result }), `gate: ${result}`);
+	for (const job of ['NODE_TESTS', 'JAVA_CORE', 'JAVA_TARGETS']) {
+		for (const result of ['failure', 'cancelled', 'skipped', '']) assert.ok(!passes({ [job]: result }), `${job}: ${result}`);
+	}
+	assert.ok(!passes({ NODE_RAN: '{"ran_1":"true","ran_2":""}' }), 'one Node shard skipped its steps');
+	assert.ok(!passes({ NODE_RAN: '{}' }) && !passes({ NODE_RAN: '' }), 'no Node shard said that it ran');
+	assert.ok(!passes({ ...draft, CORE_RAN: '{"ran_core":""}' }) && !passes({ ...draft, CORE_RAN: '' }), 'the Java core skipped its steps');
+	assert.ok(!passes({ TARGETS_RAN: JSON.stringify({ ...all, ran_26_2: '' }) }), 'one version skipped its steps');
+	assert.ok(!passes({ TARGETS_RAN: none.TARGETS_RAN }), 'every version skipped its steps');
+	assert.ok(!passes({ TARGETS_RAN: '{}' }), 'no version said that it ran');
+	assert.ok(!passes({ TARGETS_RAN: '' }) && !passes({ WANT_VERSIONS: '' }), 'missing outputs');
+	for (const want of ['RUN_NODE', 'RUN_CORE', 'RUN_TARGETS']) assert.ok(!passes({ ...docsOnly, [want]: '' }), `the gate did not say: ${want}`);
+	for (const lost of ['', '[]', '{']) assert.ok(!passes({ WANT_VERSIONS: lost, TARGETS_RAN: none.TARGETS_RAN }), `both sides lost their versions: ${lost}`);
 	assert.ok(!passes({ ...draft, JAVA_CORE: 'failure' }), 'a draft whose Java core failed');
+});
+
+test('only one job may publish gameplay results, after privacy passes on a same-repository PR that needs Node tests', () => {
+	const workflow = readRepo('.github/workflows/coordinator.yml');
+	const jobs = workflow.split(/^  (?=[a-z-]+:$)/m);
+	const publish = jobs.find(part => part.startsWith('gameplay-stake:\n'));
+	assert.ok(publish, 'publication needs its own job so both test shards can start with read-only access');
+	assert.match(publish, /^    needs: gate$/m);
+	assert.deepEqual(publish.match(/^    if: (.+)$/m)[1].split(' && '), [
+		"needs.gate.result == 'success'",
+		"needs.gate.outputs.run_node_tests == 'true'",
+		"github.event_name == 'pull_request'",
+		'github.event.pull_request.head.repo.full_name == github.repository',
+	]);
+	assert.doesNotMatch(publish, /matrix:/);
+	assert.match(publish, /^    concurrency: gameplay-stake-\$\{\{ github\.event\.pull_request\.number \}\}$/m);
+	assert.match(publish, /^      pull-requests: write$/m);
+	assert.match(publish, /^      statuses: write$/m);
+	assert.match(publish, /fetch-depth: 2/);
+	assert.match(publish, /continue-on-error: true[\s\S]*GH_TOKEN: \$\{\{ github\.token \}\}[\s\S]*run: node scripts\/quality\/stake-ci\.mjs --post-status/);
+	assert.equal(workflow.match(/--post-status/g)?.length, 1);
+	assert.doesNotMatch(workflow.replace(publish, ''), /: write\b|GH_TOKEN:/);
+});
+
+test('a job that starts beside the gate asks before every step and says that it ran last', () => {
+	const jobs = readRepo('.github/workflows/coordinator.yml').split(/^  (?=[a-z-]+:$)/m);
+	for (const [job, output] of [['node-tests', 'run_node_tests'], ['java-core', 'run_java_core'], ['java-targets', 'run_target']]) {
+		const text = jobs.find(part => part.startsWith(`${job}:\n`));
+		assert.doesNotMatch(text, /^    needs:/m, `${job} waits for another job`);
+		const steps = text.split('    steps:\n')[1].split(/^      - /m).slice(1);
+		assert.match(steps[0], /^uses: actions\/checkout@/);
+		assert.match(steps[1], /scripts\/ci-changes\.mjs/);
+		for (const step of steps.slice(2)) assert.match(step, new RegExp(`^        if: steps\\.changes\\.outputs\\.${output} == 'true'`, 'm'), `${job}: ${step.split('\n')[0]}`);
+		assert.match(steps.at(-1), /^        id: done$/m);
+	}
 });
 
 test('a mod job asks only about its own Minecraft version', () => {

@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { STAKE_ROOT } from '../src/decision-eval/decision-stake.mjs';
 import { collectComparison, selectShas } from '../../scripts/quality/lib/stake-comparison.mjs';
-import { publishStake } from '../../scripts/quality/stake-ci.mjs';
+import { runGate } from '../../scripts/check-public-tree.mjs';
+import { publishStake, reportStakeFailure } from '../../scripts/quality/stake-ci.mjs';
 
 const report = () => ({ pass: true, results: [{ id: 'lava', invariant: true, matches: true, baseSame: true,
 	metrics: { holds: 1, steers: 1, handBacks: 1 }, baseMetrics: { holds: 1, steers: 1, handBacks: 1 } }],
@@ -24,6 +25,56 @@ test('phone headlines show actual base deltas, invariant failure, and no invente
 	assert.match(formatStake(intended), /✅ \*\*Stake/);
 	assert.match(formatStake(intended), /\| lava Δ \| 1 → 1 \| 1 → 1 \| 1 → 1 \| pass \|/);
 	assert.equal(stakeHeadline(intended).diffs, 1);
+});
+
+test('the rendered report must pass the text scan before any PR or status request', async () => {
+	const calls = [];
+	const api = async (...args) => calls.push(args);
+	const marker = '<!-- ' + 'private -->';
+	for (const extra of [
+		{ product: { gate: { gate: 1, cohort: { label: marker } } } },
+		{ coverageGaps: [{ id: marker }] },
+	]) {
+		await assert.rejects(publishStake({ repo: 'o/r', pr: 1, head: 'head1234' }, { ...report(), ...extra }, { api }), /privacy scan/);
+		assert.deepEqual(calls, []);
+	}
+});
+
+const diagnostic = 'unrecognized report diagnostic 7q4';
+
+test('publication omits even unrecognized errors from the comment and summary while preserving local diagnostics', async () => {
+	assert.equal((await runGate(['--text', '-'], { input: diagnostic })).status, 0);
+	const side = { error: diagnostic };
+	for (const replays of [{ error: diagnostic }, { corpus: 1, searchDanger: { base: side, head: side }, portalRoute: { base: side, head: side } }]) {
+		const row = { ...report(), pass: false, comparisonError: diagnostic, replays };
+		row.results[0].error = diagnostic;
+		const calls = [];
+		let summary, comment;
+		const api = async (...args) => {
+			calls.push(args);
+			if (args[1] === 'repos/o/r/pulls/1') return JSON.stringify({ head: { sha: row.head } });
+			if (args.includes('--slurp')) return '[[]]';
+			if (args.includes('--input')) comment = JSON.parse(args.at(-1).input).body;
+			return '{}';
+		};
+		await publishStake({ repo: 'o/r', pr: 1, head: row.head }, row, { api, print: copy => { summary = formatStake(copy); } });
+		assert.equal(summary, comment);
+		assert.match(comment, /head fails .*base not comparable/);
+		assert.match(comment, /episode replay failed/);
+		assert.match(comment, /replay unavailable/);
+		assert.ok(!JSON.stringify(calls).includes(diagnostic));
+		assert.ok(formatStake(row).includes(diagnostic));
+	}
+});
+
+test('a publishing crash and failure to post the error status never log command text', async () => {
+	const messages = [], calls = [];
+	const api = async (...args) => { calls.push(args); throw new Error(diagnostic); };
+	await reportStakeFailure({ repo: 'o/r', head: 'head1234' }, new Error(diagnostic), { api, log: line => messages.push(line) });
+	assert.equal(messages.length, 2);
+	assert.equal(calls.length, 1);
+	assert.ok(calls[0].includes('state=error'));
+	assert.ok(!JSON.stringify({ messages, calls }).includes(diagnostic));
 });
 
 test('successive green/red/green publications PATCH one marker comment and post a head status', async () => {

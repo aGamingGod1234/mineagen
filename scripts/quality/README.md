@@ -112,7 +112,7 @@ A fixture that relies on the runtime's 60 s repeated-failure window, or on the a
 
 ## Edit loop
 
-Run `node scripts/quality/check.mjs --incident ID` for the offline decision stake; its headline block matches the sticky PR comment and `gameplay-stake` status in the existing Linux Node job. Add `--base REF` to select a base explicitly. See [the stake corpus](../../coordinator/test/fixtures/stake/README.md) for supported coverage and expectation updates.
+Run `node scripts/quality/check.mjs --incident ID` for the offline decision stake; its headline block matches the sticky PR comment and `gameplay-stake` status that CI publishes after the privacy gate passes. Add `--base REF` to select a base explicitly. See [the stake corpus](../../coordinator/test/fixtures/stake/README.md) for supported coverage and expectation updates.
 
 Investigate one recorded failure before rerunning a matrix. Use the selected case through its existing fixture and machine slot; `BUILD_ONLY=NAME` and `FIND_ONLY=NAME` select cases. The full matrix is the product gate after the candidate is ready.
 
