@@ -140,8 +140,8 @@ public final class AgentChatReporter {
 
 	/** What a player who cannot control agents reads when an agent cannot think: the reason names the server's tools and folders. */
 	private static final String NOTICE_FOR_OTHERS = "The AI tool this agent uses needs an operator's attention.";
-	/** The coordinator's count of messages the bot will never read, with nothing of the server in it: whoever said them reads it. */
-	private static final String MESSAGES_NOT_TAKEN = "MESSAGES_NOT_TAKEN";
+	/** Notices with nothing of the server in them, for whoever spoke: messages the bot will never read, and a new task that could not be read. */
+	private static final java.util.Set<String> FOR_EVERYONE = java.util.Set.of("MESSAGES_NOT_TAKEN", "TASK_NOT_READ");
 
 	/**
 	 * Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. Only
@@ -153,7 +153,7 @@ public final class AgentChatReporter {
 	}
 
 	static String noticeForOthers(String code, String message) {
-		return MESSAGES_NOT_TAKEN.equals(code) ? message : NOTICE_FOR_OTHERS;
+		return FOR_EVERYONE.contains(code) ? message : NOTICE_FOR_OTHERS;
 	}
 
 	private static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message, String forOthers, ForPeople people) {
@@ -201,7 +201,7 @@ public final class AgentChatReporter {
 
 	/** The AI program behind an agent can't be used, or what people said to it was lost: that count is for everyone. */
 	private static ForPeople programTrouble(String displayName, String provider, String severity, String code, String message) {
-		if (MESSAGES_NOT_TAKEN.equals(code)) {
+		if (FOR_EVERYONE.contains(code)) {
 			Component line = voiceLine(displayName, readableNotice(message), AgentVoice.LANTERN);
 			return new ForPeople(line, line);
 		}

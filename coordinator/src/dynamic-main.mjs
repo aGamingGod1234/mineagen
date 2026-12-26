@@ -45,6 +45,7 @@ import { classifyRecoveryFailure } from './recovery-policy.mjs';
 import { ReportingTransitionDeduper } from './reporting-transition-deduper.mjs';
 import { NativeToolRuntime } from './native-tool-runtime.mjs';
 import { classifyNativeGoalError } from './native-goal-error-policy.mjs';
+import { TERMINAL_GOAL_SPEC_REJECTIONS, reportUnreadTask, unreadTask } from './unread-task.mjs';
 import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpecContext, localGoalSpecFeedback } from './goal-spec-translator.mjs';
 import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
@@ -102,7 +103,6 @@ const REPEATED_EMPTY_OBSERVATION_RETRY_MS = 15_000;
 const GOAL_SPEC_RETRY_BASE_MS = 1_000;
 const GOAL_SPEC_RETRY_MAX_MS = 30_000;
 const GOAL_SPEC_PROPOSAL_RETRY_MS = 5_000;
-const TERMINAL_GOAL_SPEC_REJECTIONS = new Set(['UNKNOWN_GOAL_DRAFT', 'GOAL_DRAFT_AGENT_MISMATCH', 'STALE_GOAL_DRAFT']);
 const QUIET_LIFECYCLE_ERRORS = new Set(['PLAN_CANCELLED', 'STALE_PLAN', 'STALE_GOAL_REVISION', 'GOAL_REVISION_COLLISION']);
 const MAX_CONVERSATION_WAKE_TRANSACTIONS = 4_096;
 const PARKED_NATIVE_STATES = [DynamicAgentState.IDLE, DynamicAgentState.COMPLETED, DynamicAgentState.PAUSED, DynamicAgentState.ERROR];
@@ -842,10 +842,7 @@ export class DynamicCoordinator extends EventEmitter {
 				return;
 			}
 			this.#forgetGoalSpecRequest(key, existing);
-			void this.#reportAgentError(message.agentId, codedRuntimeError(
-				'GOAL_SPEC_TRANSLATION_REJECTED',
-				`Minecraft rejected ${MAX_GOAL_SPEC_CORRECTION_ATTEMPTS + 1} goal translation proposals; the pending draft requires operator correction or cancellation`,
-			), connectionEpoch);
+			void this.#reportUnreadTask(message.agentId, unreadTask(`Minecraft rejected ${MAX_GOAL_SPEC_CORRECTION_ATTEMPTS + 1} goal translation proposals`), connectionEpoch);
 		});
 		this.#listen('task_view_request', async (message, connectionEpoch) => {
 			// Right after a restart the saved plan may still be on its way from disk.
@@ -3247,6 +3244,10 @@ export class DynamicCoordinator extends EventEmitter {
 		return this.#sendForEpoch(connectionEpoch, type, agentId, payload);
 	}
 
+	#reportUnreadTask(agentId, error, epoch) {
+		return reportUnreadTask(this.#registry.get(agentId), error, { warn: (problem) => this.#emitRuntimeError(problem), fail: (problem) => this.#reportAgentError(agentId, problem, epoch), tell: (notice) => this.#sendForEpoch(epoch, 'agent_notice', agentId, notice) });
+	}
+
 	async #reportAgentError(agentId, error, connectionEpoch = this.#connectionEpoch) {
 		if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
 		try {
@@ -3633,7 +3634,7 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#providerTrouble.blocked(entry, error);
 			if (error?.code === 'STRICT_SPEND_AUXILIARY_DISABLED') {
 				this.#forgetGoalSpecRequest(key, entry);
-				await this.#reportAgentError(entry.agentId, error, entry.connectionEpoch);
+				await this.#reportUnreadTask(entry.agentId, error, entry.connectionEpoch);
 				return;
 			}
 			const localFeedback = localGoalSpecFeedback(error, entry.rejectionAttempts + 1);
@@ -3643,8 +3644,7 @@ export class DynamicCoordinator extends EventEmitter {
 				entry.proposal = null;
 				if (entry.rejectionAttempts > MAX_GOAL_SPEC_CORRECTION_ATTEMPTS && (entry.serverRejected || fallbackCompiledDragonGoal(entry.request) === null)) {
 					this.#forgetGoalSpecRequest(key, entry);
-					await this.#reportAgentError(entry.agentId, codedRuntimeError('GOAL_SPEC_TRANSLATION_REJECTED',
-						`Goal translation failed validation after ${entry.rejectionAttempts} proposals (${localFeedback.reasonCode}); the pending draft requires operator correction or cancellation`), entry.connectionEpoch);
+					await this.#reportUnreadTask(entry.agentId, unreadTask(`Goal translation failed validation after ${entry.rejectionAttempts} proposals (${localFeedback.reasonCode})`), entry.connectionEpoch);
 					return;
 				}
 				if (entry.rejectionAttempts <= MAX_GOAL_SPEC_CORRECTION_ATTEMPTS) {
