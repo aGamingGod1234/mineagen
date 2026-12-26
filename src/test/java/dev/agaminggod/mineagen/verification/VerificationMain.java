@@ -355,6 +355,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.control.PlanItemIconsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.control.LiveTaskUsageVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.control.UsageCardsRenderVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.client.control.LiveWindowReadVerification.verify();
 		passedAssertions += AgentClientPresentationVerification.verify();
 		passedAssertions += AgentControlSelectionStateVerification.verify();
 		passedAssertions += AgentRosterViewStateVerification.verify();
