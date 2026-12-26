@@ -16,17 +16,19 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
 
-/** Memories belong to the player's UUID across bodies and dimensions, saved with the world one file per player. */
+/** The ways bots walked. A memory belongs to the bot's UUID across bodies and dimensions, saved with the world one file per bot. Nothing reads a person's way, so none is kept. */
 public final class RouteMemory {
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(RouteMemory.class);
 	private static final String[] RESOURCE_KINDS = { "wood", "planks", "crafting table", "chest" };
-	private static final Map<UUID, RouteMemory> PLAYERS = WorldMemory.perWorld(new HashMap<>());
+	static final Map<UUID, RouteMemory> PLAYERS = WorldMemory.perWorld(new HashMap<>());
 	/** Players with a route file since before this server start: the only ones there is anything to read for. */
 	private static final Set<UUID> SAVED = WorldMemory.perWorld(new HashSet<>());
-	/** Files of people being read on the writer's thread. */
+	/** Files being read on the writer's thread. */
 	private static final Map<UUID, java.util.concurrent.CompletableFuture<RouteMemory>> ARRIVING = WorldMemory.perWorld(new HashMap<>());
 	/** Where they lie. */
 	private static Path saved;
+	/** Bots whose changed route the last ordinary autosave left for the next ticks, one each, oldest first. */
+	private static final LinkedHashSet<UUID> WAITING = WorldMemory.perWorld(new LinkedHashSet<>());
 	static final int FILE_FORMAT = 1;
 	/** Saved footsteps: the newest this many, about twice what a long game walks. */
 	static final int MAX_SAVED_FOOTSTEPS = 32_768;
@@ -84,8 +86,9 @@ public final class RouteMemory {
 		RouteMemory known = PLAYERS.get(id);
 		if (known != null) return known;
 		RouteMemory memory = SAVED.contains(id) ? arrived(id) : new RouteMemory();
-		// Only a person can come here with a file still being read (the bots' are read at the start): until it is there, some
-		// ticks after the join, their steps are not kept, and nothing is written over the file.
+		// The bots' files are read at the start. A bot made since that already has one, or a person named in the setup
+		// command, can come here with it still being read: until it is there, some ticks later, nothing is kept for them and
+		// nothing is written over the file.
 		if (memory == null) return new RouteMemory();
 		PLAYERS.put(id, memory);
 		return memory;
@@ -131,12 +134,26 @@ public final class RouteMemory {
 	public static void register() {
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTING.register(starting -> PLAYERS.clear());
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(ticking -> {
-			for (ServerPlayer p : ticking.getPlayerList().getPlayers()) of(p).observe(p);
+			for (ServerPlayer p : ticking.getPlayerList().getPlayers()) if (p instanceof carpet.patches.EntityPlayerMPFake) of(p).observe(p);
 		});
-		// With every world save, so a crash loses at most the footsteps since the last one; a flushing save waits for the
-		// files on disk, as fixtures copy the world next.
-		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.AFTER_SAVE.register((saved, flush, force) -> { saveAll(saved); if (flush) awaitWrites(); });
-		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(stopping -> { saveAll(stopping); finishWrites(); PLAYERS.clear(); });
+		// With every world save, so a crash loses at most the footsteps since the last one and, after an ordinary autosave, the
+		// one tick per changed route it takes to write them; a flushing save waits for the files on disk, as fixtures copy the world next.
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.AFTER_SAVE.register(RouteMemory::worldSaved);
+		// The start of a tick: the tick that saved the world is long enough, and a paused server does not come here.
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_SERVER_TICK.register(ticking -> { if (!WAITING.isEmpty()) saveNext(folder(ticking)); });
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(stopping -> { saveAll(folder(stopping)); finishWrites(); PLAYERS.clear(); });
+	}
+
+	/**
+	 * An ordinary autosave leaves the routes to the ticks that follow. All at once goes a save somebody asked for (forced or
+	 * flushing), and the one Minecraft makes as its ticks stop: a single-player world behind its menu, a server with
+	 * nobody on. A bot counts as on: with only bots the ticks go on, and so does the queue.
+	 */
+	static void worldSaved(MinecraftServer server, boolean flush, boolean force) {
+		// No player list yet when the server failed to start.
+		if (flush || force || server.isPaused() || server.getPlayerList() == null || server.getPlayerList().getPlayers().isEmpty()) saveAll(folder(server));
+		else saveSoon();
+		if (flush) awaitWrites();
 	}
 
 	/** Save-point setup only: a regenerated world carries the walked way home this way. Returns the remembered footstep count. */
@@ -170,29 +187,49 @@ public final class RouteMemory {
 		return m;
 	}
 
-	/** Takes each changed memory's file text on the server thread, then writes it on one background thread, in order, so no tick waits on the disk. */
-	private static void saveAll(MinecraftServer s) {
-		for (Map.Entry<UUID, RouteMemory> e : PLAYERS.entrySet()) {
-			RouteMemory m = e.getValue();
-			String stamp = m.stamp();
-			if (stamp.equals(m.savedStamp)) continue;
-			Path dir = folder(s), file = dir.resolve(e.getKey() + ".json"), staged = dir.resolve(e.getKey() + ".json.tmp");
-			String text;
-			try { text = m.text(); }
-			catch (RuntimeException exception) { LOGGER.warn("Could not save route memory {}", file.getFileName(), exception); continue; }
-			m.savedStamp = stamp;
-			writer().execute(() -> {
-				try {
-					Files.createDirectories(dir);
-					Files.writeString(staged, text);
-					try { Files.move(staged, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
-					catch (AtomicMoveNotSupportedException ignored) { Files.move(staged, file, StandardCopyOption.REPLACE_EXISTING); }
-				} catch (IOException | RuntimeException exception) {
-					LOGGER.warn("Could not save route memory {}", file.getFileName(), exception);
-					m.savedStamp = null; // the next world save tries again
-				}
-			});
+	/** Writes every changed memory now, also those still waiting for their tick. */
+	static void saveAll(Path dir) {
+		WAITING.clear();
+		PLAYERS.forEach((id, m) -> { if (m.changed()) save(dir, id, m); });
+	}
+
+	/** Leaves every changed memory to {@link #saveNext}; one still waiting from the save before keeps its place. */
+	static void saveSoon() {
+		PLAYERS.forEach((id, m) -> { if (m.changed()) WAITING.add(id); });
+	}
+
+	/** Writes the first waiting memory that is still there and still changed: a long route's text takes milliseconds, so one a tick. */
+	static void saveNext(Path dir) {
+		while (!WAITING.isEmpty()) {
+			UUID id = WAITING.removeFirst();
+			RouteMemory m = PLAYERS.get(id);
+			if (m == null || !m.changed()) continue;
+			save(dir, id, m);
+			return;
 		}
+	}
+
+	private boolean changed() { return !stamp().equals(savedStamp); }
+
+	/** Takes the memory's file text on the server thread, then writes it on one background thread, in order, so no tick waits on the disk. */
+	private static void save(Path dir, UUID id, RouteMemory m) {
+		String stamp = m.stamp();
+		Path file = dir.resolve(id + ".json"), staged = dir.resolve(id + ".json.tmp");
+		String text;
+		try { text = m.text(); }
+		catch (RuntimeException exception) { LOGGER.warn("Could not save route memory {}", file.getFileName(), exception); return; }
+		m.savedStamp = stamp;
+		writer().execute(() -> {
+			try {
+				Files.createDirectories(dir);
+				Files.writeString(staged, text);
+				try { Files.move(staged, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+				catch (AtomicMoveNotSupportedException ignored) { Files.move(staged, file, StandardCopyOption.REPLACE_EXISTING); }
+			} catch (IOException | RuntimeException exception) {
+				LOGGER.warn("Could not save route memory {}", file.getFileName(), exception);
+				m.savedStamp = null; // the next world save tries again
+			}
+		});
 	}
 
 	private static synchronized java.util.concurrent.ExecutorService writer() {
@@ -218,7 +255,7 @@ public final class RouteMemory {
 	}
 
 	/** Waits for every queued route file: the server is stopping, and a restart in this JVM reads them back. */
-	private static void finishWrites() {
+	static void finishWrites() {
 		java.util.concurrent.ExecutorService pending;
 		synchronized (RouteMemory.class) { pending = writer; writer = null; }
 		if (pending == null) return;

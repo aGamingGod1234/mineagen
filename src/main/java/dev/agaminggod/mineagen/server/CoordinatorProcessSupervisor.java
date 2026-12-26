@@ -40,6 +40,8 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	private static final String FISH_API_KEY_FILE = "runtime/fish-api-key.txt";
 	private static final long DEPENDENCY_RECHECK_MS = 5_000L;
 	private static final long DEPENDENCY_MONITOR_INTERVAL_MS = 1_000L;
+	/** One for the files our own install wrote, one for an edit that lands meanwhile; the next check takes anything later. */
+	private static final int MAX_RESOLVES_AFTER_OWN_INSTALL = 2;
 	private static final long AUTHENTICATION_TIMEOUT_MS = 15_000L;
 	/** On boat the first bridge connection waits for a machine to start and the coordinator to be installed on it. */
 	private static final long BOAT_AUTHENTICATION_TIMEOUT_MS = 300_000L;
@@ -1009,6 +1011,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 		boolean cleanupComplete = orphanCleanupComplete;
 		maintenancePending = true;
 		String previousFingerprint = dependencyFingerprint;
+		boolean wasReady = configured();
 		long scheduledCheck = nextDependencyCheckEpochMs;
 		long submittedWakeGeneration = dependencyWakeGeneration.get();
 		submitMaintenance(() -> {
@@ -1016,7 +1019,8 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			boolean reapRequired = !cleanupComplete
 					|| cleanupRoots.stream().anyMatch(root -> !rootsAlreadyReaped.contains(root));
 			String currentFingerprint = safeFingerprint();
-			dependencyChangeMonitor.observeSubmittedFingerprint(safeMonitorFingerprint(currentFingerprint));
+			String watchedFiles = safeMonitorFingerprint(currentFingerprint);
+			dependencyChangeMonitor.observeSubmittedFingerprint(watchedFiles);
 			boolean changed = !Objects.equals(previousFingerprint, currentFingerprint);
 			long checkedAt = now();
 			if (!force && !reapRequired && !changed && checkedAt < scheduledCheck) {
@@ -1056,6 +1060,20 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 				}
 			}
 			DependencyResolution resolution = resolveDependencies(currentFingerprint);
+			// Installing changes the watched files. Taken for somebody's edit, that would stop the coordinator just started and
+			// start it again. So resolve once more against the files as they are now: an edit made during the install is read too.
+			// The cheap watch is taken before the full fingerprint, so an edit after either still wakes the next check.
+			boolean mayHaveInstalled = changed || !wasReady;
+			for (int again = 0; mayHaveInstalled && again < MAX_RESOLVES_AFTER_OWN_INSTALL && resolution.ready() && !stopped; again++) {
+				String watchedNow = safeMonitorFingerprint();
+				if (watchedNow.equals(watchedFiles)) break;
+				watchedFiles = watchedNow;
+				dependencyChangeMonitor.acceptOwnedFingerprint(watchedNow);
+				String settled = safeFingerprint();
+				changed |= !settled.equals(currentFingerprint);
+				currentFingerprint = settled;
+				resolution = resolveDependencies(settled);
+			}
 			// Asked again: getting the settings ready can have installed the AI side in a new place.
 			publishMaintenanceResult(new DependencyMaintenanceResult(
 				currentFingerprint, resolution, changed, initial, reaped,
