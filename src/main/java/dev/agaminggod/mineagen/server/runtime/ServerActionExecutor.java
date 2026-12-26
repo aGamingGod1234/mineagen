@@ -2955,7 +2955,11 @@ public final class ServerActionExecutor {
 
 	private static HitResult breakRayTarget(ServerPlayer player) {
 		double reach = player.blockInteractionRange();
-		return Tracer.rayTrace(player, 1.0F, reach, false);
+		Vec3 eye = player.getEyePosition(1.0F);
+		// Ground the game is still making is not reached: reading it would hold the whole server until it is made.
+		ObservationVisibility.ReadyLine line = ObservationVisibility.readyLine(player.level(), eye, player.getViewVector(1.0F), reach);
+		if (line.end() == null) return BlockHitResult.miss(eye, Direction.UP, BlockPos.containing(eye));
+		return Tracer.rayTrace(player, 1.0F, line.whole() ? reach : eye.distanceTo(line.end()), false);
 	}
 
 	private static ServerActionObservation rejectedBreakObservation(
