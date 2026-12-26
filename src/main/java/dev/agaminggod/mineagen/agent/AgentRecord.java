@@ -97,8 +97,9 @@ public record AgentRecord(
 		return copy(revisedState, resumeAfterRespawn, revisedGoal, revisedRevision, revisedQueue, revisedEntityUuid, revisedEntityLocation, revisedSummary, revisedInventorySnapshot, revisedAutomaticProgress, revisedRespawnPolicy, revisedDeathSnapshot, nowEpochMs, revisedError);
 	}
 
+	/** A computer's clock can be set back to before this bot was made. That must not refuse the change: it would stop the server's tick. */
 	private AgentRecord copy(AgentLifecycleState revisedState, boolean revisedResumeAfterRespawn, Optional<AgentGoal> revisedGoal, long revisedRevision, List<AgentGoal> revisedQueue, Optional<UUID> revisedEntityUuid, Optional<AgentEntityLocation> revisedEntityLocation, String revisedSummary, String revisedInventorySnapshot, boolean revisedAutomaticProgress, RespawnPolicy revisedRespawnPolicy, Optional<AgentDeathSnapshot> revisedDeathSnapshot, long nowEpochMs, String revisedError) {
-		return new AgentRecord(schemaVersion, agentId, revisedEntityUuid, revisedEntityLocation, profile, revisedState, revisedResumeAfterRespawn, revisedGoal, revisedRevision, revisedQueue, revisedSummary, revisedInventorySnapshot, revisedAutomaticProgress, revisedRespawnPolicy, revisedDeathSnapshot, createdAtEpochMs, nowEpochMs, revisedError);
+		return new AgentRecord(schemaVersion, agentId, revisedEntityUuid, revisedEntityLocation, profile, revisedState, revisedResumeAfterRespawn, revisedGoal, revisedRevision, revisedQueue, revisedSummary, revisedInventorySnapshot, revisedAutomaticProgress, revisedRespawnPolicy, revisedDeathSnapshot, createdAtEpochMs, Math.max(nowEpochMs, createdAtEpochMs), revisedError);
 	}
 
 	private static void validateStateGoalInvariant(AgentLifecycleState state, Optional<AgentGoal> currentGoal) {

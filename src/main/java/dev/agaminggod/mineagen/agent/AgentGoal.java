@@ -82,15 +82,12 @@ public record AgentGoal(
 		if (status == GoalStatus.SATISFIED || status == GoalStatus.CANCELLED) {
 			throw new AgentDomainException("TERMINAL_GOAL", "A terminal goal cannot be steered back into active work");
 		}
-		if (nowEpochMs < updatedAtEpochMs) {
-			throw new AgentDomainException("INVALID_GOAL_TIME", "Steering timestamp precedes the goal update");
-		}
 		ArrayList<String> revised = new ArrayList<>(steeringInstructions);
 		if (revised.size() >= AgentConstants.MAX_STEERING_INSTRUCTIONS) {
 			throw new AgentDomainException("STEERING_LIMIT_REACHED", "Steering instruction limit reached");
 		}
 		revised.add(AgentValidators.normalizePrompt(instruction));
-		return new AgentGoal(goalId, prompt, revised, spec, status, evidence, createdAtEpochMs, nowEpochMs);
+		return new AgentGoal(goalId, prompt, revised, spec, status, evidence, createdAtEpochMs, notBeforeLastChange(nowEpochMs));
 	}
 
 	/** Guidance for a fresh coordinator context, independent of provider history. */
@@ -105,9 +102,6 @@ public record AgentGoal(
 	}
 
 	public AgentGoal withStatus(GoalStatus revisedStatus, Optional<GoalEvidence> revisedEvidence, long nowEpochMs) {
-		if (nowEpochMs < updatedAtEpochMs) {
-			throw new AgentDomainException("INVALID_GOAL_TIME", "Status timestamp precedes the goal update");
-		}
 		Objects.requireNonNull(revisedStatus, "revisedStatus must not be null");
 		Objects.requireNonNull(revisedEvidence, "revisedEvidence must not be null");
 		if ((status == GoalStatus.SATISFIED || status == GoalStatus.CANCELLED) && revisedStatus != status) {
@@ -116,14 +110,17 @@ public record AgentGoal(
 		if (revisedStatus == GoalStatus.SATISFIED && revisedEvidence.isEmpty()) {
 			throw new AgentDomainException("INVALID_GOAL_EVIDENCE", "Newly satisfied goals require factual evidence");
 		}
-		return new AgentGoal(goalId, prompt, steeringInstructions, spec, revisedStatus, revisedEvidence, createdAtEpochMs, nowEpochMs);
+		return new AgentGoal(goalId, prompt, steeringInstructions, spec, revisedStatus, revisedEvidence, createdAtEpochMs, notBeforeLastChange(nowEpochMs));
 	}
 
 	public AgentGoal activatedAt(long nowEpochMs) {
-		if (nowEpochMs <= 0L || nowEpochMs < updatedAtEpochMs) {
-			throw new AgentDomainException("INVALID_GOAL_TIME", "Activation timestamp is invalid");
-		}
-		return new AgentGoal(goalId, prompt, steeringInstructions, spec, status, evidence, nowEpochMs, nowEpochMs);
+		long activatedAt = notBeforeLastChange(nowEpochMs);
+		return new AgentGoal(goalId, prompt, steeringInstructions, spec, status, evidence, activatedAt, activatedAt);
+	}
+
+	/** A computer's clock can be set back. The change still counts, and the goal's times stay in order. */
+	private long notBeforeLastChange(long nowEpochMs) {
+		return Math.max(nowEpochMs, updatedAtEpochMs);
 	}
 
 	private static GoalSpec legacySpec(String prompt) {
