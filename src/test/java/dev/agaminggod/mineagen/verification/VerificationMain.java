@@ -244,6 +244,9 @@ public final class VerificationMain {
 			// Both are slow on their own and share nothing with the checks below: the first waits out the real handshake limit.
 			pendingChecks.add(parallelChecks.submit(MultiplexedServerBridgeVerification::verifyHandshakeDeadline));
 			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.runtime.ExplicitFrameResumeVerification::verify));
+			// 6 s and 2 s on the main thread, on made-up ground and in a folder of its own.
+			pendingChecks.add(parallelChecks.submit(() -> runSuite(GroundSightVerification.class, GroundSightVerification::verify)));
+			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.bridge.JournalPowerCutVerification::verify));
 			String strategyJar = System.getProperty("mineagen.verify.strategyKnowledgeJar");
 			String strategyGuide = System.getProperty("mineagen.verify.strategyKnowledgeGuide");
 			if (strategyJar != null && strategyGuide != null) {
@@ -358,7 +361,6 @@ public final class VerificationMain {
 		passedAssertions += AgentControlSelectionStateVerification.verify();
 		passedAssertions += AgentRosterViewStateVerification.verify();
 		passedAssertions += runSuite(AgentControlLayoutVerification.class, AgentControlLayoutVerification::verify);
-		passedAssertions += runSuite(GroundSightVerification.class, GroundSightVerification::verify);
 		passedAssertions += AgentNowCardLayoutVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.control.AgentNowCardVerification.verify();
 		passedAssertions += AgentControlSubmissionVerification.verify();
@@ -525,7 +527,6 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ActionAcknowledgementRetryVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.BridgeAcknowledgementTickVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.BridgeJournalGroupVerification.verify();
-		passedAssertions += dev.agaminggod.mineagen.server.bridge.JournalPowerCutVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ServerTaskPhaseVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.TerminalReplayFairnessVerification.verify();
 		passedAssertions += TerminalResultLedgerVerification.verify();
