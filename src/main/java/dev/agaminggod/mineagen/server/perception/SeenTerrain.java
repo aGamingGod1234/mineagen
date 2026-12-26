@@ -398,6 +398,16 @@ public final class SeenTerrain {
 			return tick;
 		}
 
+		/** The cell as it is now, seen or not: only to tell whether what is known of it is still so. */
+		public V live(int x, int y, int z) {
+			return source.live(x, y, z);
+		}
+
+		/** Whether an unchanged remembered cell may be looked at again this tick, which lets it be remembered for longer. */
+		public boolean rechecks() {
+			return Math.floorMod(tick, RECHECK_TICKS) == memory.recheckPhase;
+		}
+
 		/** Acquires the cells along an inspection ray; each still passes the sight/contact gate. Action time only. */
 		public void acquireSightline(Vec3 eye, Vec3 target) {
 			net.minecraft.world.level.BlockGetter.traverseBlocks(eye, target, this, (reader, cell) -> {
@@ -461,7 +471,7 @@ public final class SeenTerrain {
 			if (live == null) return rememberedValue;
 			if (rememberedValue != null && rememberedValue.equals(live)) {
 				// Seen or hidden, the answer is the same value: no ray, except a once-a-second check of the last-seen tick.
-				if (tick - rememberedTick >= RECHECK_TICKS && Math.floorMod(tick, RECHECK_TICKS) == memory.recheckPhase) {
+				if (tick - rememberedTick >= RECHECK_TICKS && rechecks()) {
 					perceive(key, x, y, z, live);
 				}
 				return live;

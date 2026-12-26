@@ -1,7 +1,7 @@
 // The small checks every message between Minecraft and the coordinator goes through.
 
 import { types as nodeTypes } from 'node:util';
-import { markTrustedFrozenData } from './diagnostic-sanitizer.mjs';
+import { freezeTrustedData } from './diagnostic-sanitizer.mjs';
 import { MAX_IDENTIFIER_LENGTH } from './constants.mjs';
 
 // Only these errors supply a repair that removes schema drift from a private validation copy.
@@ -49,7 +49,7 @@ export function deepFreeze(value) {
 		const keys = Object.keys(value);
 		for (let i = 0; i < keys.length; i += 1) deepFreeze(value[keys[i]]);
 	}
-	return markTrustedFrozenData(Object.freeze(value));
+	return freezeTrustedData(value);
 }
 
 export function schemaDriftError(code, message, discard) {

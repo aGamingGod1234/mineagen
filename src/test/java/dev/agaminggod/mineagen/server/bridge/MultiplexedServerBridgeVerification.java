@@ -177,6 +177,7 @@ public final class MultiplexedServerBridgeVerification {
 		verifyInventoryMarker(registered.getFirst().agentId());
 		verifyConversationAttention(registered.getFirst().agentId());
 		verifyObservationCadence(candidates);
+		verifyRestingCadence(candidates);
 		verifyObservationPublicationLifecycle(registered.getFirst().agentId());
 		int dropSampleAssertions = verifyDropAheadSamplePublication(registered.getFirst().agentId());
 		verifyFullThreatSetAttention(registered.getFirst().agentId());
@@ -1968,6 +1969,7 @@ public final class MultiplexedServerBridgeVerification {
 						assertTrue("heartbeat".equals(paused.type()) && paused.payload().get("paused").getAsBoolean(), "the pause is announced at once");
 						BridgeEnvelope resumed = codec.decode(reader.readLine());
 						assertTrue("heartbeat".equals(resumed.type()) && !resumed.payload().get("paused").getAsBoolean(), "one announcement per change, then the resume");
+						verifyEmptyServerPause(bridge, lastTick, socket, reader, codec, hello.serverInstanceId());
 					}
 				}
 			} catch (Exception exception) {
@@ -1977,6 +1979,43 @@ public final class MultiplexedServerBridgeVerification {
 				deleteIfExists(secretFile);
 			}
 		}
+	}
+
+	/**
+	 * Vanilla's pause of a server with nobody on it runs its own tick instead of a world tick and leaves isPaused() false.
+	 * It is told as a pause while those ticks keep coming, and as a server that stopped ticking once they stop.
+	 */
+	private static void verifyEmptyServerPause(MultiplexedServerBridge bridge, java.lang.reflect.Field lastTick, Socket socket,
+			BufferedReader reader, BridgeEnvelopeCodec codec, String serverInstanceId) throws Exception {
+		java.lang.reflect.Field emptyPauseTick = MultiplexedServerBridge.class.getDeclaredField("lastEmptyPauseTickNanos");
+		emptyPauseTick.setAccessible(true);
+		long minuteAgo = System.nanoTime() - 60_000_000_000L;
+		lastTick.setLong(bridge, minuteAgo);
+		assertTrue(!bridge.heartbeatPayload().get("paused").getAsBoolean(), "a server with no tick and no pause tick is not paused");
+		bridge.emptyPauseTick();
+		JsonObject paused = nextHeartbeat(reader, codec);
+		assertTrue(paused.get("paused").getAsBoolean(), "the empty server's pause is announced unprompted");
+		writeEnvelope(socket, codec, new BridgeEnvelope(2, serverInstanceId, "server", "heartbeat", "empty-pause", new JsonObject()));
+		JsonObject answered = nextHeartbeat(reader, codec);
+		assertTrue(answered.get("paused").getAsBoolean() && answered.get("tickAgeMs").getAsLong() < 5_000L,
+				"a heartbeat during the pause says paused, with the age of the last pause tick");
+		// The server thread hangs during the pause: its pause ticks stop, and the age counts from the last of them.
+		emptyPauseTick.setLong(bridge, System.nanoTime() - 16_000_000_000L);
+		JsonObject hung = nextHeartbeat(reader, codec);
+		assertTrue(!hung.get("paused").getAsBoolean() && hung.get("tickAgeMs").getAsLong() >= 16_000L,
+				"an empty server that hangs is reported as not ticking, not as paused");
+		// Somebody joins: the first world tick is newer than the last pause tick.
+		bridge.emptyPauseTick();
+		assertTrue(nextHeartbeat(reader, codec).get("paused").getAsBoolean(), "the pause ticks run again");
+		lastTick.setLong(bridge, System.nanoTime());
+		assertTrue(!nextHeartbeat(reader, codec).get("paused").getAsBoolean(), "the first world tick ends the pause");
+	}
+
+	private static JsonObject nextHeartbeat(BufferedReader reader, BridgeEnvelopeCodec codec) throws java.io.IOException {
+		BridgeEnvelope next = codec.decode(reader.readLine());
+		for (int skipped = 0; !"heartbeat".equals(next.type()) && skipped < 8; skipped++) next = codec.decode(reader.readLine());
+		assertEquals("heartbeat", next.type(), "a heartbeat follows");
+		return next.payload();
 	}
 
 	private static void verifyPlanFactsWireCapability() {
@@ -5109,6 +5148,56 @@ public final class MultiplexedServerBridgeVerification {
 			assertTrue(cleanupPublication.takeHeartbeat(agentId), "fresh session starts with a due heartbeat");
 		});
 		assertEquals(List.of(agents.get(0)), freshSession, "session replacement does not delay first observation");
+	}
+
+	/** Counts looks: bots that rest are looked at a quarter as often, and the tick one stops resting its look is due. */
+	private static void verifyRestingCadence(List<AgentId> candidates) {
+		int normal = MultiplexedServerBridge.DEFAULT_HEARTBEAT_MIN_INTERVAL_TICKS, resting = MultiplexedServerBridge.RESTING_HEARTBEAT_INTERVAL_TICKS;
+		List<AgentId> four = candidates.subList(0, 4);
+		assertEquals(4 * (400 / normal), looks(four, 400, tick -> Set.of()).size(), "four busy bots are looked at every " + normal + " ticks each");
+		assertEquals(4 * (400 / resting), looks(four, 400, tick -> Set.copyOf(four)).size(), "four resting bots are looked at every " + resting + " ticks each");
+		AgentId busy = four.get(1);
+		List<AgentId> mixed = looks(four, 400, tick -> Set.of(four.get(0), four.get(2), four.get(3)));
+		assertEquals(400 / normal, java.util.Collections.frequency(mixed, busy), "a busy bot among resting ones keeps its own pace");
+
+		// One bot, looked at on tick 1: whatever wakes it brings a look no later than it would have come without any rest.
+		AgentId one = four.getFirst();
+		for (int wakes = 2; wakes <= resting + 5; wakes++) {
+			int wakeTick = wakes;
+			int always = firstLookFrom(one, wakeTick, tick -> Set.of());
+			int rested = firstLookFrom(one, wakeTick, tick -> tick < wakeTick ? Set.of(one) : Set.of());
+			assertTrue(rested <= wakeTick + normal && (rested <= always || rested - wakeTick <= normal),
+					"woken on tick " + wakeTick + " it was looked at on tick " + rested + ", without rest on tick " + always);
+			if (wakeTick > 1 + normal && wakeTick <= 1 + resting) assertEquals(wakeTick, rested, "a look that is overdue comes on the waking tick itself");
+		}
+	}
+
+	private static int firstLookFrom(AgentId agent, int from, java.util.function.IntFunction<Set<AgentId>> resting) {
+		List<Integer> ticks = new ArrayList<>();
+		looks(List.of(agent), from + 100, tick -> resting.apply(tick), ticks);
+		return ticks.stream().filter(tick -> tick >= from).findFirst().orElseThrow();
+	}
+
+	private static List<AgentId> looks(List<AgentId> agents, int ticks, java.util.function.IntFunction<Set<AgentId>> resting) {
+		return looks(agents, ticks, resting, new ArrayList<>());
+	}
+
+	private static List<AgentId> looks(List<AgentId> agents, int ticks, java.util.function.IntFunction<Set<AgentId>> resting, List<Integer> atTicks) {
+		MultiplexedServerBridge.ObservationPublication publication = new MultiplexedServerBridge.ObservationPublication(16, 1);
+		Object session = new Object();
+		MultiplexedServerBridge.onSessionAccepted(publication, session);
+		List<AgentId> looked = new ArrayList<>();
+		for (int tick = 1; tick <= ticks; tick++) {
+			int now = tick;
+			publication.scheduleIdleHeartbeat(agents, resting.apply(tick));
+			publication.drain(agentId -> {
+				publication.takeHeartbeat(agentId);
+				publication.publish(agentId, session, observation("00000000-0000-0000-0000-000000000002", 1_000L + now), (ignoredAgent, ignoredPayload) -> true, true);
+				looked.add(agentId);
+				atTicks.add(now);
+			});
+		}
+		return looked;
 	}
 
 	private static void verifyInspectionQueryValidation() {
