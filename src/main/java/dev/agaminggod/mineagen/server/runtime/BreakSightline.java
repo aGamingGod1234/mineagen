@@ -20,6 +20,8 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * hidden or not, and may turn to any such point. Rays ignore fluids; moving entities still need the live crosshair check.
  */
 final class BreakSightline {
+	/** A line to a block thousands of blocks away would load every chunk on it and hold the server for seconds. */
+	private static final double LONGEST_LINE = 16.0D;
 	/** Face samples: the face center first, then points 0.15 in from each edge. */
 	private static final double[] FACE_STEPS = {0.5D, 0.15D, 0.85D};
 
@@ -38,6 +40,8 @@ final class BreakSightline {
 
 	static Vec3 visiblePoint(BlockGetter level, CollisionContext context, Vec3 eye, BlockPos target, double reach,
 			Vec3 missed, Direction requiredFace) {
+		// No point of a block this far off is within reach: say so before a line there loads the ground between.
+		if (beyondReach(eye, target, reach)) return null;
 		Vec3 center = Vec3.atCenterOf(target);
 		if (requiredFace == null && usablePoint(level, context, eye, center, target, reach, missed, requiredFace)) return center;
 		VoxelShape shape = level.getBlockState(target).getShape(level, target, context);
@@ -122,9 +126,21 @@ final class BreakSightline {
 		return level.getFluidState(target).isSource() ? ClipContext.Fluid.SOURCE_ONLY : ClipContext.Fluid.ANY;
 	}
 
+	/** Whether no outline of this block can be within reach; an outline may stand out of its cell, by less than a block. */
+	private static boolean beyondReach(Vec3 eye, BlockPos target, double reach) {
+		return new AABB(target).inflate(1.0D).distanceToSqr(eye) > reach * reach;
+	}
+
+	/** Whether the target is so far off that only a jump within this world can lie between: its ground may not be loaded. */
+	static boolean carriedAway(Vec3 eye, BlockPos target) {
+		return eye.distanceToSqr(Vec3.atCenterOf(target)) > LONGEST_LINE * LONGEST_LINE;
+	}
+
+	/** The block first on the line to the target, looked for up to {@link #LONGEST_LINE} from the eye: callers only use one within reach. */
 	static BlockHitResult blocker(BlockGetter level, CollisionContext context, Vec3 eye, BlockPos target) {
-		BlockHitResult hit = level.clip(new ClipContext(
-				eye, Vec3.atCenterOf(target), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, context));
+		Vec3 end = Vec3.atCenterOf(target);
+		if (carriedAway(eye, target)) end = eye.add(end.subtract(eye).normalize().scale(LONGEST_LINE));
+		BlockHitResult hit = level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, context));
 		return hit.getType() == HitResult.Type.BLOCK && !hit.getBlockPos().equals(target) ? hit : null;
 	}
 
