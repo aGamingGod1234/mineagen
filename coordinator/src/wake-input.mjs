@@ -11,6 +11,7 @@ import { withToolWear } from './resource-facts.mjs';
 import { situationFacts } from './situation-facts.mjs';
 import { combatFacts } from './combat-facts.mjs';
 import { leanInputEnabled } from './lean-input.mjs';
+import { saidToBot } from './conversation-memory.mjs';
 import { arrivalFacts, reportsDimensionChange } from './arrival-facts.mjs';
 import { DRAGON_PERCHED_TRIGGER, dragonPerchLine } from './dragon-fight-facts.mjs';
 import { SITUATION_CHANGED_FIELD, STRATEGY_POINTER_FIELD } from './situation-changes.mjs';
@@ -395,8 +396,12 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 	const mergedEventBytes = payload.mergedEvents === undefined ? 0 : Buffer.byteLength(JSON.stringify({ mergedEvents: payload.mergedEvents }), 'utf8');
 	// The oldest unread message has its own allowance, as the goal text does, so a message never makes a wake too big:
 	// a wake that fits without it fits with it. Later messages wait for the next wake.
-	const oldestMessageBytes = unreadConversation.entries.length === 0 ? 0
-		: Math.min(OLDEST_MESSAGE_ALLOWANCE_BYTES, Buffer.byteLength(JSON.stringify(unreadConversation.entries[0]), 'utf8'));
+	// Even when the inbox fits in one page, the byte limit can force overheard lines to wait behind a message to the bot.
+	const firstDirected = unreadConversation.entries.find(saidToBot);
+	const canWait = (entry) => firstDirected !== undefined && !saidToBot(entry);
+	const oldestMessage = firstDirected ?? unreadConversation.entries[0];
+	const oldestMessageBytes = oldestMessage === undefined ? 0
+		: Math.min(OLDEST_MESSAGE_ALLOWANCE_BYTES, Buffer.byteLength(JSON.stringify(oldestMessage), 'utf8'));
 	const eventBudgetBytes = 16_384 + Buffer.byteLength(JSON.stringify(payload.goal), 'utf8') + loopMetadataBytes + mergedEventBytes + oldestMessageBytes;
 	if (factsOnly) return historicalFacts(payload, eventBudgetBytes, observation, actionReceipt);
 	// Appearance is optional visual detail. It must not push an otherwise fitting
@@ -421,7 +426,7 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 		// Player messages outrank optional context. If the compacted event still leaves
 		// no room for the oldest unread message, fall back to core facts instead of
 		// failing every later turn with the same oversized context.
-		if (unreadConversation.entries.length > 0 && !fitsWithOldestMessage(overflowPayload, eventBudgetBytes)) {
+		if (unreadConversation.entries.length > 0 && !fitsWithOldestMessage(overflowPayload, oldestMessage, eventBudgetBytes)) {
 			Object.assign(overflowPayload, minimalEventContext(overflowPayload));
 			json = JSON.stringify(overflowPayload);
 		}
@@ -430,7 +435,8 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 		// The oldest is never held back: a wake still over budget with it goes out over budget, as a wake with no message
 		// does. Holding it back (or failing the goal, as this once did) gives the next wake the same input and the same result.
 		while (Buffer.byteLength(json, 'utf8') > eventBudgetBytes && overflowConversation.entries.length > 1) {
-			overflowConversation.entries.pop();
+			const waits = overflowConversation.entries.findIndex(canWait);
+			overflowConversation.entries.splice(waits === -1 ? overflowConversation.entries.length - 1 : waits, 1);
 			overflowConversation.omittedEntries += 1;
 			overflowConversation.nextSequence = overflowConversation.entries.at(-1)?.sequence ?? unreadConversation.baseSequence ?? -1;
 			json = JSON.stringify(overflowPayload);
@@ -721,8 +727,8 @@ export const DEFAULT_TASK_REQUEST_TIMEOUT_MS = 10_000;
 const MINIMAL_TASK_MEMORY_BYTES = 2_048;
 const MINIMAL_OBSERVATION_FIELDS = new Set(['observedAtEpochMs', 'eventSequence', 'freshness', 'ready', 'status', 'player', 'inventory', 'sighted', 'leftBehind', 'ownStairs', 'descent', 'currentAction', 'lastResult', 'death', 'deathScreen', 'recovery', 'failureClass', 'continuity', 'resultCoverage']);
 
-function fitsWithOldestMessage(payload, budgetBytes) {
-	const probe = { ...payload, conversation: { ...payload.conversation, entries: payload.conversation.entries.slice(0, 1) } };
+function fitsWithOldestMessage(payload, oldest, budgetBytes) {
+	const probe = { ...payload, conversation: { ...payload.conversation, entries: [oldest] } };
 	return Buffer.byteLength(JSON.stringify(probe), 'utf8') <= budgetBytes;
 }
 

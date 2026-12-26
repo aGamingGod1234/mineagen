@@ -14,6 +14,18 @@ export function conversationLine(entry) {
 	return `${JSON.stringify(truncate(String(speaker), 48))}${entry.operator === true ? ' (operator)' : ''}: ${JSON.stringify(truncate(entry.text, 200))}`;
 }
 
+/**
+ * Keeps the `limit` newest delivered messages, oldest first. After a wake that went ahead of a long backlog come lines said before
+ * it: they go before it. A new session counts from one again, so only an earlier time too makes a message older.
+ */
+export function keepRecent(recent, entry, limit) {
+	const older = (kept) => kept.sequence > entry.sequence && kept.at >= entry.observedAtEpochMs;
+	let to = recent.length;
+	while (to > 0 && older(recent[to - 1])) to--;
+	recent.splice(to, 0, { sequence: entry.sequence, at: entry.observedAtEpochMs, line: conversationLine(entry) });
+	if (recent.length > limit) recent.splice(0, recent.length - limit);
+}
+
 /** A running action's ID can be cancelled and the newest finished one replaced, so both keep it; older finished IDs are dropped. */
 export class ToolDigests {
 	#entries = [];
@@ -110,9 +122,8 @@ export class ContextCarryOver {
 		for (const merged of Array.isArray(value?.mergedEvents) ? value.mergedEvents : []) this.#tools.noteDelivered(merged);
 		this.#tools.noteDelivered(value);
 		for (const entry of Array.isArray(value?.conversation?.entries) ? value.conversation.entries : []) {
-			if (typeof entry?.text === 'string') this.#conversation.push(conversationLine(entry));
+			if (typeof entry?.text === 'string') keepRecent(this.#conversation, entry, CARRY_OVER_CONVERSATION);
 		}
-		if (this.#conversation.length > CARRY_OVER_CONVERSATION) this.#conversation.splice(0, this.#conversation.length - CARRY_OVER_CONVERSATION);
 	}
 
 	/** The model's own latest note: what it wrote down is what it chose to keep from earlier observations. */
@@ -128,7 +139,7 @@ export class ContextCarryOver {
 			heading,
 			...(this.#tools.length === 0 ? [] : ['Your most recent tool calls (oldest first):', ...this.#tools.lines().map((entry) => `- ${entry}`)]),
 			...this.#manualLines(),
-			...(this.#conversation.length === 0 ? [] : ['Recent conversation already delivered to you (oldest first):', ...this.#conversation.map((entry) => `- ${entry}`)]),
+			...(this.#conversation.length === 0 ? [] : ['Recent conversation already delivered to you (oldest first):', ...this.#conversation.map(({ line }) => `- ${line}`)]),
 			...(this.#lastNote === null ? [] : [`Your last note: ${JSON.stringify(this.#lastNote)}`]),
 		].join('\n');
 	}
