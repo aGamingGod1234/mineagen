@@ -29,7 +29,7 @@ const SPARE_WAIT_MS = 10_000;
 const WATCHDOG_MS = 120_000;
 // Both ends must name the same format: the machine offers it in "open:<format>" and the PC confirms with "opened:<format>".
 const BRIDGE_FORMAT = 'brotli';
-const CLOSE_WAIT_MS = 1000;
+const READER_WAIT_MS = 1000;
 // The PC's WebSocket has no drain event, so past this many unsent bytes the packer waits and looks again.
 const UNSENT_HIGH_BYTES = 1024 * 1024;
 const UNSENT_CHECK_MS = 20;
@@ -113,7 +113,7 @@ class ServerPeer extends EventEmitter {
 		this.#buffer = decoded.rest;
 		for (const frame of decoded.frames) {
 			if (frame.opcode === 9) { this.#write(encodeFrame(frame.payload, 10)); continue; }
-			if (frame.opcode === 8) { this.close(); continue; }
+			if (frame.opcode === 8) { this.emit('goodbye'); if (this.#closed) this.#socket.end(); else this.close(); continue; }
 			if (frame.opcode !== 1 && frame.opcode !== 2) continue;
 			// A fragmented message (a proxy may split a large one) is delivered whole.
 			this.#parts.push(frame.payload); this.#partBytes += frame.payload.length;
@@ -132,6 +132,19 @@ class ServerPeer extends EventEmitter {
 		if (this.#closed) return;
 		try { this.#socket.end(encodeFrame(Buffer.alloc(0), 8)); } catch {}
 		setTimeout(() => this.#socket.destroy(), 1000).unref();
+		this.#finish();
+	}
+	/**
+	 * Says goodbye and hangs up once the PC has answered. Boat's proxy can drop what it still carries to the PC when this
+	 * end hangs up, and the answer proves that everything before the goodbye arrived. It takes one round trip, or as long
+	 * as a slow line needs. A PC silent for WATCHDOG_MS is gone.
+	 */
+	closeAfterAnswer() {
+		if (this.#closed) return;
+		try { this.#socket.write(encodeFrame(Buffer.alloc(0), 8)); } catch {}
+		this.#socket.resume();
+		const gone = setTimeout(() => this.#socket.destroy(), WATCHDOG_MS).unref();
+		this.#socket.once('close', () => clearTimeout(gone));
 		this.#finish();
 	}
 	#finish() {
@@ -325,20 +338,20 @@ function joinBridge(tcp, { send, closePeer, pausePeer = () => {}, resumePeer = (
 	// finishFlush: a WebSocket that dropped mid-stream still delivers what arrived.
 	const unpack = zlib.createBrotliDecompress({ finishFlush: BROTLI_OPERATION_FLUSH });
 	let giveUp = null;
-	const destroy = () => { clearTimeout(giveUp); tcp.destroy(); pack.destroy(); unpack.destroy(); closePeer(); };
-	const destroySoon = () => { giveUp ??= setTimeout(destroy, CLOSE_WAIT_MS); };
+	const destroy = () => { clearInterval(giveUp); tcp.destroy(); pack.destroy(); unpack.destroy(); closePeer(); };
 	const fail = error => { log('bridge-stream-failed', { message: error.message }); destroy(); };
 	pack.on('error', fail);
 	unpack.on('error', fail);
 	tcp.on('error', () => {});
-	pack.on('data', chunk => { if (!send(chunk)) pack.pause(); });
+	pack.on('data', chunk => { if (!send(chunk) && !tcp.destroyed) pack.pause(); });
 	pack.on('end', closePeer);
 	unpack.on('drain', resumePeer);
-	// The bridge connection ended: what it already said still goes out before the WebSocket closes.
+	// The bridge connection ended: what it already said still goes out before the WebSocket closes. That little is left to
+	// the WebSocket at once, however slow the line.
 	tcp.on('close', () => {
+		clearInterval(giveUp);
 		unpack.destroy();
-		if (pack.destroyed) clearTimeout(giveUp);
-		else { pack.end(); destroySoon(); }
+		if (!pack.destroyed) { pack.end(); pack.resume(); }
 	});
 	tcp.pipe(pack);
 	unpack.pipe(tcp);
@@ -357,7 +370,13 @@ function joinBridge(tcp, { send, closePeer, pausePeer = () => {}, resumePeer = (
 			if (tcp.destroyed) { destroy(); return; }
 			tcp.resume();
 			unpack.end();
-			destroySoon();
+			// Give up only on a bridge that takes nothing more, never on an unpacker that is still busy.
+			let taken = -1;
+			giveUp ??= setInterval(() => {
+				const before = taken;
+				taken = tcp.bytesWritten - tcp.writableLength;
+				if (tcp.writableLength ? taken === before : unpack.readableEnded) destroy();
+			}, READER_WAIT_MS);
 		},
 	};
 }
@@ -441,10 +460,12 @@ export function serveRelay({ key, bridgePort, wsPort, host = '127.0.0.1', now = 
 		log('bridge-open', { live: live.size });
 		let confirmed = false;
 		peer.on('text', text => { if (text === `opened:${BRIDGE_FORMAT}`) confirmed = true; });
+		// A PC that knows the format confirms it before it can answer a goodbye, so only an older one gets here unconfirmed.
+		peer.once('goodbye', () => { if (!confirmed) log('bridge-format-unconfirmed', { offered: BRIDGE_FORMAT }); });
 		peer.sendText(`open:${BRIDGE_FORMAT}`);
 		const joined = joinBridge(tcp, {
 			send: chunk => peer.sendBinary(chunk),
-			closePeer: () => peer.close(),
+			closePeer: () => peer.closeAfterAnswer(),
 			pausePeer: () => peer.socket.pause(),
 			resumePeer: () => peer.socket.resume(),
 		});
@@ -452,7 +473,6 @@ export function serveRelay({ key, bridgePort, wsPort, host = '127.0.0.1', now = 
 		peer.on('binary', joined.receive);
 		peer.on('close', () => {
 			joined.peerClosed();
-			if (!confirmed) log('bridge-format-unconfirmed', { offered: BRIDGE_FORMAT });
 			log('bridge-close', { live: live.size });
 		});
 	});

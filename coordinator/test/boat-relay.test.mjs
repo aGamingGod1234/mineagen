@@ -47,8 +47,12 @@ function relayLog(t) {
 	return events;
 }
 
-/** The game's bridge on "the PC", and the machine's relay. dial() starts the PC's end, through a proxy that counts and can change bytes. */
-async function setup(t, { change = data => data } = {}) {
+/**
+ * The game's bridge on "the PC", and the machine's relay. dial() starts the PC's end, through a proxy that counts and can
+ * change bytes. With hangUp it is like Boat's: bytes are on their way for a while, and when one end hangs up both ends are
+ * cut off and what was still on its way is lost.
+ */
+async function setup(t, { change = data => data, hangUp = false } = {}) {
 	const log = relayLog(t);
 	const root = mkdtempSync(path.join(os.tmpdir(), 'boat-relay-'));
 	const relay = await serveRelay({ key: KEY, bridgePort: 0, wsPort: 0, sessionRoot: path.join(root, 's') });
@@ -59,8 +63,12 @@ async function setup(t, { change = data => data } = {}) {
 		const machine = net.connect(relay.wsPort, '127.0.0.1');
 		for (const [from, to, way] of [[pc, machine, 'up'], [machine, pc, 'down']]) {
 			sockets.add(from);
-			from.on('data', data => { wire[way] += data.length; to.write(change(data, way)); });
-			from.on('end', () => to.end());
+			from.on('data', data => {
+				wire[way] += data.length;
+				if (hangUp) setTimeout(() => { if (!to.destroyed) to.write(data); }, 100);
+				else to.write(change(data, way));
+			});
+			from.on('end', () => { if (hangUp) { from.destroy(); to.destroy(); } else to.end(); });
 			from.on('error', () => to.destroy());
 		}
 	});
@@ -101,6 +109,23 @@ test('the last message before a close arrives, both ways', async t => {
 		await closed;
 		assert.equal(got.text() === message, true, `${way} ${i}: ${got.bytes} of ${message.length} bytes arrived`);
 	}
+});
+
+test('a proxy that drops what it carries when one end hangs up loses nothing', async t => {
+	const { dial, coordinate, games, log } = await setup(t, { hangUp: true });
+	dial();
+	for (let i = 0; i < 4; i++) {
+		// The machine says everything and closes before the PC has even confirmed the format.
+		const coordinator = coordinate();
+		let sent = '';
+		for (let ack = 0; ack < 20; ack++) sent += look(0, ack, 'ok');
+		coordinator.end(sent);
+		const game = await until(() => games[i], 'the game connection'), got = received(game);
+		await once(game, 'close');
+		assert.equal(got.text() === sent, true, `${i}: ${got.bytes} of ${sent.length} bytes arrived`);
+	}
+	await until(() => log.filter(entry => entry.event === 'bridge-close').length === 4, 'every close');
+	assert.equal(log.some(entry => entry.event === 'bridge-format-unconfirmed'), false);
 });
 
 test('a lone small message arrives with nothing after it, both ways', async t => {
@@ -178,15 +203,15 @@ for (const way of ['up', 'down']) test(`a tiny message that unpacks to 40 MB wai
 	const before = held(), wireBefore = wire[way], block = Buffer.alloc(MB, 'a');
 	for (let i = 0; i < 40; i++) if (!from.write(block)) await once(from, 'drain');
 	// Everything was accepted. Look until what is held stops changing.
-	let last = 0, same = 0, most = 0;
+	let last = 0, same = 0;
 	while (same < 10) {
 		await wait(50);
 		const now = held() - before;
 		same = Math.abs(now - last) < MB ? same + 1 : 0;
-		last = now; most = Math.max(most, now);
+		last = now;
 	}
 	assert.ok(wire[way] - wireBefore < MB, `${wire[way] - wireBefore} bytes on the wire`);
-	assert.ok(most < 16 * MB, `${Math.round(most / MB)} MB held for a reader that stopped`);
+	assert.ok(last < 5 * MB, `${Math.round(last / MB)} MB held for a reader that stopped`);
 	let got = 0;
 	to.on('data', chunk => { got += chunk.length; });
 	to.resume();
@@ -238,7 +263,6 @@ test('a PC that never confirms the format is named in the machine log', async t 
 	await until(() => offers.length, 'the offer');
 	assert.equal(offers[0], 'open:brotli');
 	coordinator.destroy();
-	await until(() => log.some(entry => entry.event === 'bridge-close'), 'the close');
-	assert.ok(log.some(entry => entry.event === 'bridge-format-unconfirmed' && entry.offered === 'brotli'));
+	await until(() => log.some(entry => entry.event === 'bridge-format-unconfirmed' && entry.offered === 'brotli'), 'the reason');
 	old.close();
 });
