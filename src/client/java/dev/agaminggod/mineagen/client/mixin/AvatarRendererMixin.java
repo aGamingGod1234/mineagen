@@ -1,10 +1,7 @@
 package dev.agaminggod.mineagen.client.mixin;
 
-import dev.agaminggod.mineagen.client.control.AgentControlClient;
-import dev.agaminggod.mineagen.agent.AgentIdentity;
-import dev.agaminggod.mineagen.control.AgentControlAgent;
+import dev.agaminggod.mineagen.client.control.AgentClientRoster;
 import dev.agaminggod.mineagen.control.AgentWorldNamePolicy;
-import java.util.Optional;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.entity.player.AvatarRenderer;
 import net.minecraft.network.chat.Component;
@@ -25,17 +22,8 @@ abstract class AvatarRendererMixin {
 			cancellable = true
 	)
 	private void mineagen$showAgentName(Avatar avatar, double distance, CallbackInfoReturnable<Boolean> callback) {
-		avatar.getProfile().name().ifPresent(name -> {
-			Optional<AgentControlAgent> snapshotAgent = AgentControlClient.agentForPlayer(name);
-			if (snapshotAgent.isPresent()) {
-				if (hasExpectedOfflineUuid(avatar, snapshotAgent.orElseThrow())) callback.setReturnValue(true);
-				return;
-			}
-			if (AgentIdentity.skinForPlayerName(name).isPresent()
-					&& avatar.getUUID().equals(AgentIdentity.offlinePlayerUuid(name))) {
-				callback.setReturnValue(true);
-			}
-		});
+		String name = avatar.getProfile().name().orElse(null);
+		if (name != null && AgentClientRoster.body(name).is(avatar.getUUID())) callback.setReturnValue(true);
 	}
 
 	@Inject(
@@ -48,26 +36,19 @@ abstract class AvatarRendererMixin {
 			float partialTick,
 			CallbackInfo callback
 	) {
-		AgentControlAgent agent = avatar.getProfile().name()
-				.flatMap(AgentControlClient::agentForPlayer)
-				.filter(candidate -> hasExpectedOfflineUuid(avatar, candidate))
-				.orElse(null);
-		if (agent == null) {
-			avatar.getProfile().name()
-					.filter(name -> AgentIdentity.skinForPlayerName(name).isPresent())
-					.filter(name -> avatar.getUUID().equals(AgentIdentity.offlinePlayerUuid(name)))
-					.ifPresent(name -> {
-						state.nameTag = Component.literal(name);
-						state.nameTagAttachment = avatar.getAttachments().getNullable(
-								EntityAttachment.NAME_TAG, 0, avatar.getYRot());
-					});
+		String name = avatar.getProfile().name().orElse(null);
+		AgentClientRoster.Body body = name == null ? null : AgentClientRoster.body(name);
+		if (body == null || !body.is(avatar.getUUID())) return;
+		if (body.agent() == null) {
+			state.nameTag = Component.literal(name);
+			state.nameTagAttachment = avatar.getAttachments().getNullable(EntityAttachment.NAME_TAG, 0, avatar.getYRot());
 			return;
 		}
 
 		state.nameTag = null;
 		state.nameTagAttachment = null;
 		if (state.distanceToCameraSq > 4096.0D) return;
-		AgentWorldNamePolicy.tag(agent).ifPresent(tag -> {
+		AgentWorldNamePolicy.tag(body.agent()).ifPresent(tag -> {
 			state.nameTag = Component.literal(tag);
 			state.nameTagAttachment = avatar.getAttachments().getNullable(
 					EntityAttachment.NAME_TAG, 0, avatar.getYRot());
@@ -85,9 +66,5 @@ abstract class AvatarRendererMixin {
 		if (state.nameTagAttachment == null) {
 			state.nameTagAttachment = avatar.getAttachments().getNullable(EntityAttachment.NAME_TAG, 0, avatar.getYRot());
 		}
-	}
-
-	private static boolean hasExpectedOfflineUuid(Avatar avatar, AgentControlAgent agent) {
-		return avatar.getUUID().equals(AgentIdentity.offlinePlayerUuid(agent.playerName()));
 	}
 }

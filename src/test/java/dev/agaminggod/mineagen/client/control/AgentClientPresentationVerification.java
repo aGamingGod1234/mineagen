@@ -87,6 +87,31 @@ public final class AgentClientPresentationVerification {
 		assertEquals(agent, AgentPlayerIdentity.find(snapshot, patternHumanName).orElseThrow(),
 				"authoritative snapshot membership enables agent presentation after synchronization");
 
+		// The remembered answers follow the roster: a bot that joins, is renamed or leaves is right at the next look.
+		UUID bodyId = AgentIdentity.offlinePlayerUuid(agent.playerName());
+		AgentClientRoster.snapshots().clear();
+		assertTrue(AgentClientRoster.body("Steve").agent() == null && !AgentClientRoster.body("Steve").is(bodyId),
+				"a person is nobody's body");
+		assertFalse(AgentClientRoster.body("Steve").is(null), "no id is no match");
+		AgentClientRoster.Body early = AgentClientRoster.body(agent.playerName());
+		assertTrue(early.agent() == null && early.is(bodyId) && early.look() != null,
+				"an old-style bot name shows a bot's look before the first roster");
+		assertTrue(AgentClientRoster.body(agent.playerName()) == early, "an answer is kept while the roster stands");
+		AgentClientRoster.snapshots().accept(snapshot);
+		assertEquals(agent, AgentClientRoster.body(agent.playerName()).agent(), "a bot is known once its roster arrives");
+		assertTrue(AgentClientRoster.body(agent.playerName()).is(bodyId), "a bot's body has its id");
+		assertFalse(AgentClientRoster.body(agent.playerName()).is(UUID.randomUUID()), "a person with a bot's name is not the bot");
+		assertEquals(agent, AgentClientRoster.body("solcyan_12345678").agent(), "a name in other letter case finds the bot");
+		AgentControlAgent renamed = new AgentControlAgent(
+				agent.agentId(), "12345678", "Miner", "codex",
+				"gpt-5.6-sol", "high", agent.playerName(), 0, "IDLE", "", 0, "", "", true, true
+		);
+		AgentClientRoster.snapshots().accept(new AgentControlSnapshot(true, 2L, List.of(renamed)));
+		assertEquals("Miner", AgentClientRoster.body(agent.playerName()).agent().displayName(), "a new name shows at once");
+		AgentClientRoster.snapshots().accept(new AgentControlSnapshot(true, 3L, List.of()));
+		assertTrue(AgentClientRoster.body(agent.playerName()).agent() == null, "a bot that left is forgotten");
+		AgentClientRoster.snapshots().clear();
+
 		try {
 			AgentControlCatalog.installRuntimeCatalog(List.of(new AgentControlModelOption(
 					"codex", "gpt-future", "GPT Future", List.of("medium"), List.of("priority")
