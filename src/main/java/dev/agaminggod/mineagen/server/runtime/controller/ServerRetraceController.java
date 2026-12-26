@@ -44,6 +44,15 @@ public final class ServerRetraceController implements ServerController {
  static final double BLOCKED_RADIUS=1.5D;
  public ServerRetraceController resumeWith(String arguments) { resumeArguments=arguments; return this; }
 
+ /** With travel.backOnTrail, else null. */
+ private final BackOnTrail own=BackOnTrail.enabled()?new BackOnTrail():null;
+ private ServerTravelController.Descent digs;
+ private boolean ownWay;
+ private float stairsHealth;
+ private int stairsFood,stairsTicks;
+ /** The staircases a leg may dig with travel.backOnTrail. */
+ public ServerRetraceController digsWith(ServerTravelController.Descent digs) { this.digs=digs; return this; }
+
  public ServerRetraceController(String dimension,double x,double y,double z,double tolerance,long timeoutMs,boolean build,String stop,Float health,BiPredicate<ServerPlayer,BlockPos> modify,java.util.function.IntFunction<ServerController> shaft,long startedAt) {
   this.dimension=dimension;this.x=x;this.y=y;this.z=z;this.tolerance=tolerance;this.timeoutMs=timeoutMs;this.build=build;this.stop=stop;this.health=health;this.modify=modify;this.shaft=shaft;this.startedAt=startedAt;
  }
@@ -63,6 +72,7 @@ public final class ServerRetraceController implements ServerController {
    WalkedRoute.Point next=path.points().get(index);
    if(!next.dimension().equals(RouteMemory.point(p).dimension()) || index+1<path.points().size() && !next.dimension().equals(path.points().get(index+1).dimension())) {
     if (leg!=null) {leg.cancel(p);leg=null;}
+    ownWay=false;
     WalkedRoute.Point source=next.dimension().equals(RouteMemory.point(p).dimension()) ? next : path.points().get(index-1);
     if(portalLeg==null) {
      portalSince=nowEpochMs;
@@ -80,7 +90,13 @@ public final class ServerRetraceController implements ServerController {
    boolean verticalNext=following!=null && next.dimension().equals(following.dimension()) && next.x()==following.x() && next.z()==following.z() && next.y()!=following.y();
    double arrival=verticalNext && !p.onClimbable()?0.3:1.15;
    double d=Math.sqrt(Math.pow(p.getX()-(next.x()+0.5),2)+Math.pow(p.getY()-next.y(),2)+Math.pow(p.getZ()-(next.z()+0.5),2));
-   if(shortcut==null && (leg==null || legEnd==index) && reachedWaypoint(d,arrival,p.getY()-next.y(),p.onGround() || p.isInWater() || p.onClimbable())) { if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_AT {}/{} {} y={} ground={} d={} leg={}",index,path.points().size(),next,String.format(java.util.Locale.ROOT,"%.2f",p.getY()),p.onGround(),String.format(java.util.Locale.ROOT,"%.2f",d),leg!=null); if(leg!=null) leg.cancel(p);leg=null;lookedOut=false;index++;continue; }
+   if(shortcut==null && (leg==null || legEnd==index) && reachedWaypoint(d,arrival,p.getY()-next.y(),p.onGround() || p.isInWater() || p.onClimbable())) { if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_AT {}/{} {} y={} ground={} d={} leg={}",index,path.points().size(),next,String.format(java.util.Locale.ROOT,"%.2f",p.getY()),p.onGround(),String.format(java.util.Locale.ROOT,"%.2f",d),leg!=null); if(leg!=null) leg.cancel(p);leg=null;ownWay=false;lookedOut=false;index++;continue; }
+   if(own!=null && shortcut==null && (leg==null || legEnd==index) && p.isInWater()
+     && BackOnTrail.sameWater(Math.hypot(p.getX()-(next.x()+0.5),p.getZ()-(next.z()+0.5)),p.getY()-next.y(),1.15) && atSurface(p,next)) {
+    LOGGER.info("[back on trail] at {} passes {}: it swam there, now it stands in the same water",RouteMemory.point(p),next);
+    if(leg!=null) leg.cancel(p);
+    leg=null;ownWay=false;lookedOut=false;index++;continue;
+   }
    if(leg==null && shortcut==null && !lookedOut && skipBuriedEnabled() && buried(p,next)) {
     if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_BURIED {}/{} {} is filled in; heading for the next footstep",index,path.points().size(),next);
     index++;continue;
@@ -109,22 +125,41 @@ public final class ServerRetraceController implements ServerController {
     boolean joining=index==0 && path.join()>0;
     boolean navigate=lookedOut || rememberedClimb || p.onClimbable() || alignVertical || joining;
     // First see the remembered ladder from adjacent ground; the navigation goal is its supported landing.
-    if(rememberedClimb && !p.onClimbable() && !lookedOut) {
+    if(own!=null && !own.mayTurn()) {
+     LOGGER.info("[back on trail] at {} sets off without having turned to {}",RouteMemory.point(p),target);
+    } else if(rememberedClimb && !p.onClimbable() && !lookedOut) {
      if(!ServerLookController.turnToward(p,new net.minecraft.world.phys.Vec3(next.x()+0.5,p.getY()+1.0,next.z()+0.5))) return TickResult.running(progress());
     } else if(navigate && horizontal>0.4 && Math.abs(p.getY()-target.y())<=2 && !ServerLookController.turnToward(p,new net.minecraft.world.phys.Vec3(target.x()+0.5,target.y()+1.0,target.z()+0.5))) return TickResult.running(progress());
     boolean down=target.y()<p.getY()-0.6 && horizontal<0.8;
     if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_LEG {}..{}/{} from {} to {} by {}",index,legEnd,path.points().size(),RouteMemory.point(p),target,navigate?"navigation":down && build?"shaft down":"travel");
-    leg=navigate ? new ServerNavigationController(new net.minecraft.world.phys.Vec3(target.x()+0.5,target.y(),target.z()+0.5),verticalNext?0.2:0.3,false,nowEpochMs,timeoutMs-(nowEpochMs-startedAt)) : down && build ? shaft.apply(target.y()) : new ServerTravelController(target.x()+0.5,target.y(),target.z()+0.5,1,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs).routeLeg();
+    double height=height(p,target);
+    leg=navigate ? new ServerNavigationController(new net.minecraft.world.phys.Vec3(target.x()+0.5,height,target.z()+0.5),height<target.y()?1.0:verticalNext?0.2:0.3,false,nowEpochMs,timeoutMs-(nowEpochMs-startedAt)) : down && build ? shaft.apply(target.y()) : new ServerTravelController(target.x()+0.5,height,target.z()+0.5,1,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs).routeLeg();
+    if(own!=null) own.begins();
    }
    TickResult result=leg.tick(p,nowEpochMs);
+   if(own!=null && shortcut==null && result.state()==State.RUNNING && paces(p)) result=TickResult.failed("STALLED_IN_PLACE","No nearer to the footstep for "+BackOnTrail.PACE_TICKS/20+" s",progress());
+   if(ownWay && result.state()==State.RUNNING && leg instanceof ServerDigController) {
+    TickResult ordered=stairsStop(p);
+    if(ordered!=null) result=ordered;
+   }
    // From the old floor the inside of a fill is unseen; walking up onto it shows the footstep is gone.
-   boolean passBuried=shortcut==null && legEnd==index && skipBuriedEnabled();
+   boolean passBuried=shortcut==null && !ownWay && legEnd==index && skipBuriedEnabled();
    if(result.state()==State.RUNNING) {
     // A lava retreat, its watch or a fight report RUNNING; cutting them would drop the escape and its warning.
     if(!passBuried || leg instanceof ServerTravelController travel && travel.inSafetyRecovery() || ++buriedChecks%10!=0 || !buried(p,next)) return TickResult.running(progress());
     result=null;
    }
    leg.cancel(p);leg=null;
+   if(ownWay) {
+    ownWay=false;
+    boolean there=result.state()==State.SUCCEEDED && BackOnTrail.GOT_THERE.contains(result.reasonCode());
+    LOGGER.info("[back on trail] {} at {}: {}",there?"got there":"gave out",RouteMemory.point(p),result.reasonCode());
+    // From where it ended the ordinary leg goes on to the same footstep.
+    if(there) {lookedOut=false;return TickResult.running(progress());}
+    // Its own time ran out, not the order's; a staircase that came out under open sky is not home yet either.
+    if(result.state()==State.SUCCEEDED && !result.reasonCode().equals(BackOnTrail.SEEN)) result=TickResult.failed(result.reasonCode(),result.message(),progress());
+    if(result.state()==State.TIMED_OUT && nowEpochMs-startedAt<timeoutMs) result=TickResult.failed("NO_ROUTE",result.message(),progress());
+   }
    // Only a leg that could not get there is passed on; damage, health, food and hostile stops still go back to the model.
    if(passBuried && (result==null || result.state()!=State.SUCCEEDED && BURIED_LEG_STOPS.contains(result.reasonCode())) && buried(p,next)) {
     if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_BURIED {}/{} {} is filled in; leg {}",index,path.points().size(),next,result==null?"cut short":"stopped "+result.reasonCode());
@@ -146,11 +181,14 @@ public final class ServerRetraceController implements ServerController {
    if(result.reasonCode().equals("REACHED_FRONTIER") && legEnd>index && !lookedOut && Math.abs(p.getY()-completed.y())<=2) {lookedOut=true;return TickResult.running(progress());}
    if(result.reasonCode().equals("TRAVEL_TIMEOUT")) return TickResult.timedOut("TRAVEL_TIMEOUT",timeoutMessage(p, result.message()),progress());
    if(result.state()!=State.SUCCEEDED) {
+    if(startOwnWay(p,result,completed,nowEpochMs)) return TickResult.running(progress());
     TickResult again=replan(p,result,completed);
     if(again!=null) return again;
     return legStopped(result,index,path.points().size(),completed,progress());
    }
-   if(!result.reasonCode().equals("ARRIVED") && !result.reasonCode().equals("DESTINATION_REACHED")) return result;
+   boolean shaftDone=own!=null && BackOnTrail.shaftDone(result.reasonCode());
+   if(shaftDone) LOGGER.info("[back on trail] at {} goes on after the shaft down to {}",RouteMemory.point(p),completed);
+   if(!shaftDone && !result.reasonCode().equals("ARRIVED") && !result.reasonCode().equals("DESTINATION_REACHED")) return result;
    if(legEnd==index && d>1.75 && Math.abs(p.getY()-next.y())>1.2) return TickResult.failed("NO_ROUTE","Remembered vertical step needs rebuilding; waypoint "+next,progress()).withNextWaypoint(cell(next));
    index=legEnd+1;lookedOut=false;
   }
@@ -168,6 +206,21 @@ public final class ServerRetraceController implements ServerController {
  /** Near, level and on its feet: mid-jump up a stair the body is level with the step while still over the one below. */
  static boolean reachedWaypoint(double distance,double arrival,double aboveWaypoint,boolean onFeet) {
   return onFeet && distance<=arrival && Math.abs(aboveWaypoint)<=0.6;
+ }
+ /**
+  * The height a leg makes for: a footstep left by swimming lies in the air over the water, where no leg can end and
+  * toward which it would dig up, so it makes for the surface under it.
+  */
+ private double height(ServerPlayer p,WalkedRoute.Point to) { return own!=null && atSurface(p,to)?to.y()-BackOnTrail.AFLOAT:to.y(); }
+ /**
+  * A footstep left by swimming: a body at the surface floats at y 62.6 and is remembered at 63, over the water, where
+  * nobody can stand.
+  */
+ private static boolean atSurface(ServerPlayer p,WalkedRoute.Point at) {
+  MinecraftNavigationWorld seen=new MinecraftNavigationWorld(p.level(),p);
+  net.minecraft.world.level.block.state.BlockState feet=seen.stateAt(new BlockPos(at.x(),at.y(),at.z())),under=seen.stateAt(new BlockPos(at.x(),at.y()-1,at.z()));
+  return feet!=null && under!=null && feet.getFluidState().isEmpty() && under.getFluidState().is(net.minecraft.tags.FluidTags.WATER)
+   && under.getCollisionShape(p.level(),new BlockPos(at.x(),at.y()-1,at.z())).isEmpty();
  }
  /**
   * A remembered footstep now seen filled by a full block (own stairs, gravel): nobody can stand there, so retrace goes
@@ -241,17 +294,61 @@ public final class ServerRetraceController implements ServerController {
   * round by another known way.
   */
  private TickResult replan(ServerPlayer p,TickResult result,WalkedRoute.Point unreachable) {
-  if(!REPLAN_STOPS.contains(result.reasonCode()) || replans>=MAX_REPLANS) return null;
+  if(!(own!=null?own.goesRound(result.reasonCode()):REPLAN_STOPS.contains(result.reasonCode())) || replans>=MAX_REPLANS) return null;
   java.util.Set<WalkedRoute.Point> without=new java.util.HashSet<>(blocked);
   without.addAll(RouteMemory.of(p).around(unreachable,BLOCKED_RADIUS));
   without.add(unreachable);
   WalkedRoute.Path again=RouteMemory.of(p).path(p,dimension,x,y,z,without);
   if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_REPLAN {} after {} toward {} from {} leaving out {}: {}",replans+1,result.reasonCode(),unreachable,RouteMemory.point(p),without,again==null?"no other remembered way":again.points().size()+" waypoints, join "+again.join()+" at "+again.points().getFirst()+"; route around here "+RouteMemory.of(p).around(RouteMemory.point(p),3));
   if(again==null) return null;
+  if(own!=null) LOGGER.info("[back on trail] at {} takes another part of its trail at {}: {} toward {}",RouteMemory.point(p),again.points().getFirst(),result.reasonCode(),unreachable);
   blocked.clear();blocked.addAll(without);
   replans++;
   path=again;index=0;legEnd=0;lookedOut=false;
   return TickResult.running(progress());
+ }
+ /** With travel.backOnTrail: digs, then builds to the footstep the leg could not walk to. False when that is used up or not allowed. */
+ private boolean startOwnWay(ServerPlayer p,TickResult result,WalkedRoute.Point to,long nowEpochMs) {
+  if(own==null || !build || digs==null) return false;
+  BackOnTrail.Way way=own.next(to,to.y()-p.getY(),result.reasonCode());
+  if(way==null) return false;
+  long left=Math.min(BackOnTrail.WAY_MS,Math.max(1L,timeoutMs-(nowEpochMs-startedAt)));
+  try {
+   leg=way==BackOnTrail.Way.STAIRS?digs.dig(to.y(),to.x(),to.z(),left)
+     :new ServerTravelController(to.x()+0.5,height(p,to),to.z()+0.5,1,left,build,stop,health,modify,nowEpochMs).routeLeg().descend(digs);
+  } catch(dev.agaminggod.mineagen.agent.AgentDomainException refused) {
+   LOGGER.info("[back on trail] at {}: {} toward {} refused: {}",RouteMemory.point(p),way,to,refused.code());
+   return false;
+  }
+  LOGGER.info("[back on trail] at {}: {} toward {} after {}",RouteMemory.point(p),way,to,result.reasonCode());
+  own.begins();
+  ownWay=true;
+  stairsHealth=p.getHealth();stairsFood=p.getFoodData().getFoodLevel();stairsTicks=0;
+  return true;
+ }
+ /** The order's own stops, which a bare staircase does not know: its health, its food and the block it looks for. */
+ private TickResult stairsStop(ServerPlayer p) {
+  // Stopping on the way out of the water would leave the body in it.
+  if(leg instanceof ServerDigController wet && wet.gettingOut()) return null;
+  if(health!=null && p.getHealth()<=health && stairsHealth>health) return TickResult.failed("LOW_HEALTH",String.format(java.util.Locale.ROOT,"Health fell to %.1f (minHealth %.1f)",p.getHealth(),health),progress());
+  int food=p.getFoodData().getFoodLevel();
+  if(food<=ServerTravelController.SPRINT_FOOD && stairsFood>ServerTravelController.SPRINT_FOOD) return TickResult.failed("LOW_FOOD","Food fell to "+food+"; sprinting needs more than "+ServerTravelController.SPRINT_FOOD,progress());
+  if(stop==null || ++stairsTicks%20!=0) return null;
+  BlockPos seen=ServerTravelController.sees(p,stop,ServerTravelController.bucketFluid(stop));
+  return seen==null?null:TickResult.succeeded(BackOnTrail.SEEN,stop+" seen at "+seen.toShortString()+", "+Math.round(Math.sqrt(seen.distToCenterSqr(p.getEyePosition())))+" blocks away");
+ }
+ /** What a reflex did with the body is not the leg's: with travel.backOnTrail a hit already answered does not end the walk. */
+ @Override public void resumed(ServerPlayer p) {
+  if(own==null) return;
+  own.begins();
+  if(leg!=null) leg.resumed(p);
+  if(portalLeg!=null) portalLeg.resumed(p);
+ }
+ /** Whether the leg has long come no nearer to its footstep; never while it gets out of lava, fights, digs its own stairs or builds, or in the air. */
+ private boolean paces(ServerPlayer p) {
+  WalkedRoute.Point to=path.points().get(legEnd);
+  boolean busy=leg instanceof ServerTravelController travel?travel.inSafetyRecovery() || travel.digging() || travel.building():!(leg instanceof ServerNavigationController);
+  return own.paces(to,p.position().distanceTo(new net.minecraft.world.phys.Vec3(to.x()+0.5,to.y(),to.z()+0.5)),busy) && (p.onGround() || p.isInWater());
  }
  /** Leg stops that mean the waypoint could not be reached from here; damage, health, food and hostile stops are not. */
  static final java.util.Set<String> REPLAN_STOPS=java.util.Set.of("NO_ROUTE","STALLED_IN_PLACE","PATH_BLOCKED","NO_SEEN_ROUTE","NO_STANDABLE_PATH");

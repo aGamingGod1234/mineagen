@@ -323,6 +323,12 @@ public final class ServerTravelController implements ServerController {
 		return extraLeftMs >= 0L ? extraLeftMs : TravelOvertime.extraMs(timeoutMs);
 	}
 
+	/** Whether the trip is digging its own staircase, which has its own watch over standing still, water and time. */
+	boolean digging() { return phase == Phase.DIG; }
+
+	/** Whether a building move is under way; it ends by its own limits and {@link #STALL_MS}. */
+	boolean building() { return phase == Phase.BUILD; }
+
 	/** Backing away from lava, watching after that, or fighting: a caller must let this finish rather than cut the leg. */
 	boolean inSafetyRecovery() { return retreatCode != null || phase == Phase.FIGHT || phase == Phase.WATCH; }
 

@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: A walk back along its own footsteps that cannot walk to the next one digs stairs to its height, then builds or tunnels there, then takes another part of the trail (at most six such ways a walk, 90 s each); a leg that comes no nearer for 25 s ends. Before, the leg onto the trail could only walk, the order ended there, and a leg that paced took 60 s.
+reader: BackOnTrail.java enabled (per walk back)
+retire by: 2027-01-31
+retire test: The same walks back with it on against off: more arrive, no more deaths, no more game-minutes per walk back; then default on and drop the switch.

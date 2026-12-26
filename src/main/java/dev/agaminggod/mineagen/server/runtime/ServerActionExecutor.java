@@ -2210,7 +2210,9 @@ public final class ServerActionExecutor {
        toY -> {
         JsonObject shaft=new JsonObject();shaft.addProperty("pattern","shaft");shaft.addProperty("y",toY);shaft.addProperty("maxShaftY",toY);for (String option : java.util.List.of("throughCaves", "discard", "keep", "sealFluids", "stopWhenSeen")) if (arguments.has(option)) shaft.add(option, arguments.get(option).deepCopy());shaft.addProperty("timeoutMs",arguments.has("timeoutMs")?integer(arguments,"timeoutMs"):300_000L);
         return digController(request, shaft);
-       },GameClock.nowMs()).resumeWith(asked);
+       },GameClock.nowMs()).resumeWith(asked)
+       .digsWith((y, x, z, digTimeoutMs) -> digController(request, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(
+        arguments, y, x, z, digTimeoutMs, player.blockPosition().getY())));
 	}
 
 	private dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController travelController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
