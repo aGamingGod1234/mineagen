@@ -739,12 +739,15 @@ test('retained terminal results cross a disconnect revision for application corr
 	assert.equal((await retained)[0].payload.goalRevision, 1);
 	assert.equal(socket.destroyed, false, 'the application receives the retained result for action correlation');
 
-	const failed = once(bridge, 'protocolError');
+	const delivered = [];
+	bridge.on('action_progress', (envelope) => delivered.push(envelope.messageId));
+	const rejected = once(bridge, 'messageRejected');
 	socket.emit('data', `${JSON.stringify(serverEnvelope('action_progress', 'agent-a', 'server-stale-progress', {
 		traceId: TRACE_ID, goalRevision: 1, actionId: 'action-before-disconnect', state: 'RUNNING',
 	}))}\n`);
-	assert.equal((await failed)[0].code, 'STALE_GOAL_REVISION', 'non-terminal stale events remain fenced by the bridge');
-	assert.equal(socket.destroyed, true);
+	assert.equal((await rejected)[0].error.cause.code, 'STALE_GOAL_REVISION');
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual([delivered, socket.destroyed], [[], false], 'non-terminal stale events never reach the application');
 });
 
 test('terminal results for actions not issued by the coordinator fail closed', async (t) => {
@@ -3564,6 +3567,63 @@ test('payload rejection stays contained only for authenticated snapshots; corrup
 	assert.deepEqual(fixture.rejections, []);
 });
 
+// Every type whose goal is checked, and whether Minecraft can honestly still say it about a goal it has moved on from.
+const ABOUT_A_GOAL = {
+	inspection_result: { honest: true, payload: (goalRevision) => ({ goalRevision, requestId: 'req-1', error: { code: 'STALE_REVISION', message: 'Inspection goal revision is stale' } }) },
+	goal_completion_result: { honest: true, payload: (goalRevision) => ({ goalRevision, traceId: TRACE_ID, goalFingerprint: 'a'.repeat(64), verified: true, reasonCode: 'VERIFIED', facts: [] }) },
+	observation: { honest: false, payload: readyServerObservation },
+	action_progress: { honest: true, payload: (goalRevision) => ({ traceId: TRACE_ID, goalRevision, actionId: 'action-1', state: 'RUNNING', progress: 0.5 }) },
+	plan_facts: { honest: false, payload: (goalRevision) => ({ goalRevision, advancements: [], verifiedKills: [] }) },
+	advancement_granted: { honest: false, payload: (goalRevision) => ({ goalRevision, advancementId: 'minecraft:story/enter_the_nether' }) },
+	entity_killed: { honest: false, payload: (goalRevision) => ({ goalRevision, entityType: 'minecraft:blaze' }) },
+};
+
+/** Two agents on one link, agent-a just moved from goal 4 to 5; `heard` lists what the bridge passed on since. */
+async function linkAfterNewGoal(t) {
+	const fixture = await readyBridgeFixture(t, [registeredRecord('agent-a'), registeredRecord('agent-b')]);
+	const heard = [];
+	let count = 0;
+	const tell = async (type, agentId, payload) => {
+		fixture.socket.emit('data', `${JSON.stringify(serverEnvelope(type, agentId, `told-${++count}`, payload))}\n`);
+		await new Promise((resolve) => setImmediate(resolve));
+	};
+	await tell('goal_control', 'agent-a', { operation: 'start', goalRevision: 5, updatedAtEpochMs: 2, goal: 'Build shelter.' });
+	for (const type of [...Object.keys(ABOUT_A_GOAL), 'action_result']) fixture.bridge.on(type, (envelope) => heard.push(`${type} ${envelope.agentId} ${envelope.payload.goalRevision}`));
+	return { ...fixture, tell, heard };
+}
+
+test('a late message about the goal before is dropped and the link stays; what cannot honestly be late still closes it', async (t) => {
+	for (const [type, { honest, payload }] of Object.entries(ABOUT_A_GOAL)) {
+		const late = await linkAfterNewGoal(t);
+		await late.tell(type, 'agent-a', payload(4));
+		assert.deepEqual(late.heard, [], type);
+		assert.deepEqual([late.socket.destroyed, late.reconnects(), late.protocolErrors.map(({ code }) => code)], honest ? [false, 0, []] : [true, 1, ['STALE_GOAL_REVISION']], type);
+		assert.deepEqual(late.rejections.map((rejection) => [rejection.type, rejection.agentId, rejection.error.cause.code]), honest ? [[type, 'agent-a', 'STALE_GOAL_REVISION']] : [], type);
+		if (honest) {
+			await late.tell(type, 'agent-a', payload(5));
+			await late.tell(type, 'agent-b', payload(4));
+			assert.deepEqual(late.heard, [`${type} agent-a 5`, `${type} agent-b 4`], 'what is about the goal of now still arrives');
+		}
+		const ahead = await linkAfterNewGoal(t);
+		await ahead.tell(type, 'agent-a', payload(6));
+		assert.deepEqual([ahead.socket.destroyed, ahead.heard, ahead.protocolErrors[0].code], [true, [], 'STALE_GOAL_REVISION'], `${type} about a goal this link has not heard of`);
+	}
+});
+
+test('a goal that moves backwards still closes the link, and an old action result still arrives and is acknowledged as its own', async (t) => {
+	const back = await linkAfterNewGoal(t);
+	await back.tell('goal_control', 'agent-a', { operation: 'start', goalRevision: 4, updatedAtEpochMs: 3, goal: 'Build shelter.' });
+	assert.deepEqual([back.socket.destroyed, back.protocolErrors[0].code], [true, 'STALE_GOAL_REVISION']);
+
+	const old = await linkAfterNewGoal(t);
+	const payload = sessionProvenActionResult('old-action', 4, JSON.parse(old.socket.authenticationWrites[0]));
+	await old.tell('action_result', 'agent-a', payload);
+	assert.deepEqual([old.heard, old.rejections, old.socket.destroyed], [['action_result agent-a 4'], [], false]);
+	await old.bridge.acknowledgeActionResult('agent-a', payload);
+	const ack = JSON.parse(old.socket.writes.at(-1));
+	assert.deepEqual([ack.type, ack.payload.actionId, ack.payload.goalRevision], ['action_result_ack', 'old-action', 4]);
+});
+
 test('a finished action whose result has an unreadable detail counts once with its outcome, and the bridge stays', async (t) => {
 	const details = [
 		['blank reason', { reasonCode: ' ' }, { reasonCode: 'RESULT_UNREADABLE' }],
@@ -3617,6 +3677,10 @@ test('snapshot schema drift never bypasses revision validation', async (t) => {
 			else payload.goalRevision = revision;
 			fixture.socket.emit('data', `${JSON.stringify(serverEnvelope(type, 'agent-a', 'mixed-error', payload))}\n`);
 			await new Promise((resolve) => setImmediate(resolve));
+			if (type === 'action_progress' && revision === 3) {
+				assert.deepEqual([fixture.socket.destroyed, fixture.protocolErrors, fixture.rejections.length], [false, [], 1], 'progress can honestly be late');
+				continue;
+			}
 			assert.equal(fixture.socket.destroyed, true, `${type} revision ${revision}`);
 			assert.equal(fixture.protocolErrors.length, 1);
 			assert.deepEqual(fixture.rejections, []);
