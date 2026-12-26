@@ -37,6 +37,8 @@ const INFRASTRUCTURE_CODES = new Set([
 	'PLANNING_LEASE_EXPIRED',
 	'PLANNING_TIMEOUT',
 	'PROCESS_EXITED',
+	// The same death, noticed at the broken pipe before the exit.
+	'PROCESS_IO_ERROR',
 	'PROCESS_TERMINATION_FAILED',
 	'PROVIDER_CIRCUIT_OPEN',
 	'PROVIDER_DOWN',

@@ -110,7 +110,7 @@ final class AgentFeedPolicy {
 	static boolean severe(String reason) {
 		String code = normalize(reason);
 		return code.contains("PROVIDER") && !code.equals("PROVIDER_RETRY") || code.contains("CRITICAL")
-				|| Set.of("AUTHENTICATION_REQUIRED", "PROCESS_EXITED", "SPAWN_FAILED", "TURN_FAILED", "NATIVE_TURN_FAILED", "REQUEST_TIMEOUT").contains(code)
+				|| Set.of("AUTHENTICATION_REQUIRED", "PROCESS_EXITED", "PROCESS_IO_ERROR", "SPAWN_FAILED", "TURN_FAILED", "NATIVE_TURN_FAILED", "REQUEST_TIMEOUT").contains(code)
 				|| code.equals("AGENT_DEAD") || code.contains("DISCONNECT") || code.equals("COORDINATOR_UNAVAILABLE")
 				|| code.equals("IN_LAVA") || code.equals("ON_FIRE");
 	}

@@ -3050,6 +3050,8 @@ test('catalog snapshots carry Claude profiles', () => {
 		validateProtocolV2Payload('catalog_snapshot', { refreshedAtEpochMs: 1, models: [model] }).models,
 		[model],
 	);
+	assert.equal(validateProtocolV2Payload('catalog_snapshot', { refreshedAtEpochMs: 1, models: [model], partial: true }).partial, true);
+	assert.throws(() => validateProtocolV2Payload('catalog_snapshot', { refreshedAtEpochMs: 1, models: [model], partial: 'yes' }));
 });
 
 function registryFragments(type, agentId, messageId, payload, raw = Buffer.from(JSON.stringify(payload))) {
