@@ -64,6 +64,8 @@ test('a gameplay switch file runs the Java build as well, because the jar carrie
 test('docs-only changes skip all test jobs except docs/distribution', () => {
 	assert.equal(isDocOnly('docs/goal-progress.md'), true);
 	assert.equal(isDocOnly('README.md'), true);
+	assert.equal(isDocOnly('AGENTS.md'), true);
+	assert.equal(isDocOnly('coordinator/config/minecraft-agent/AGENTS.md'), false);
 	assert.equal(isDocOnly('evals/run.json'), true);
 	assert.equal(isDocOnly('ops/note.md'), true);
 	assert.equal(isDocOnly('.github/pull_request_template.md'), true);
