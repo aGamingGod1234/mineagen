@@ -207,6 +207,14 @@ public final class ServerDigController implements ServerController {
 	private Set<String> discard = Set.of();
 	/** No discard list came with the call: body.junkRoom's own rule, which keeps what the body or its order needs. */
 	private boolean ownRoomRule;
+	/** dig.fullBag: what the order collects, also when it brought its own discard list. */
+	private Set<String> collects = Set.of();
+	/** dig.roundLava: the turn under way is from lava, not water. */
+	private boolean fromLava;
+	/** dig.soundFloor: the cell of a floor dug away under this step; a plug put there is the floor, not dug again. */
+	private BlockPos dugFloor;
+	/** dig.soundFloor: ticks this step has waited for a loose spike under it. */
+	private int spikeTicks;
 	private Set<String> keep = Set.of();
 	/** Discard-listed drops left on the ground because the inventory was full, by kind. */
 	private final Map<String, Integer> leftOnGround = new LinkedHashMap<>();
@@ -233,6 +241,11 @@ public final class ServerDigController implements ServerController {
 	}
 
 	/** body.junkRoom without a discard list: plain stone stays on the ground or makes room, but never {@code keep}. */
+	public ServerDigController collects(Set<String> keep) {
+		this.collects = keep;
+		return this;
+	}
+
 	public ServerDigController ownRoomRule(Set<String> keep) {
 		this.ownRoomRule = true;
 		this.keep = keep;
@@ -363,6 +376,19 @@ public final class ServerDigController implements ServerController {
 	private DigWaterExit waterExit;
 	/** dig.roundWater: the steps dug, to go back along when every side here is wet; null when off. */
 	private DigRoundWater round = DigRoundWater.enabled() ? new DigRoundWater() : null;
+	/** The stairs' shape to go back to at the foot of a pillar being dug down (dig.overCave). */
+	private Pattern offPillar;
+	/** Damage one block falling on the head does before it is dug away, and how often one dig takes it. */
+	private static final float FALLEN_DAMAGE = 3.0F;
+	private static final int MAX_FALLEN_ON = 3;
+	private int fallenOn;
+	private DigOverCave over = DigOverCave.enabled() ? new DigOverCave() : null;
+	/** Null when dig.closeBehind is off. */
+	private DigCloseBehind behind = DigCloseBehind.enabled() ? new DigCloseBehind() : null;
+	/** The lava a search found, while what it opened is closed again (dig.exposeLava). */
+	private BlockPos lavaFound;
+	/** The block being placed closes the way behind the dig (dig.closeBehind). */
+	private boolean closing;
 	private ServerNavigationController backWalk;
 
 	/** A dig begun again: where the one before it stopped and at which of the body's ticks, and the height of its tunnel. */
@@ -383,6 +409,15 @@ public final class ServerDigController implements ServerController {
 			round = dig.round;
 			cut.addAll(dig.cut);
 			lastStepHeading = dig.lastStepHeading;
+		}
+		if (dig.over != null && over != null) {
+			over = dig.over;
+			over.drop();
+		}
+		if (dig.behind != null && behind != null) {
+			behind = dig.behind;
+			behind.brokenOff();
+			cut.addAll(dig.cut);
 		}
 		if (dig.waterExit != null && waterExit != null) {
 			waterExit = dig.waterExit;
@@ -606,7 +641,7 @@ public final class ServerDigController implements ServerController {
 		TickResult danger = danger(player);
 		if (danger != null) return danger;
 		if (waterExit != null && waterExit.handles(player) && !finishesSeal(player)) return leaveWater(player, nowEpochMs);
-		if (tunnelY != null && feet == null && player.blockPosition().getY() != tunnelY) return stop(player, "WATER_AHEAD",
+		if (tunnelY != null && feet == null && feetCell(player).getY() != tunnelY) return stop(player, "WATER_AHEAD",
 				"The tunnel ran at y" + tunnelY + " and the body is at y" + player.blockPosition().getY() + " after getting out of its way");
 		if (backWalk != null) return walkBack(player, nowEpochMs);
 		TickResult sight = sight(player, nowEpochMs);
@@ -689,6 +724,10 @@ public final class ServerDigController implements ServerController {
 	 * seen beside it, and the heard lava neither over the head (it would pour in) nor below the feet.
 	 */
 	private boolean opensPastHeard(ServerPlayer player, BlockPos cell) {
+		if (roundsLava() || exposesLava()) return sealFluids && feet != null && !player.isInLava() && filler(player) != null
+				&& sealsThisStep < MAX_SEALS_PER_STEP && seals < MAX_SEALS && seenFluidBeside(player, cell, true) == null
+				&& DigRoundLava.mayOpen(feet, dev.agaminggod.mineagen.server.perception.HearingPerception.lavaHeardPoints(player, cell,
+						dev.agaminggod.mineagen.server.runtime.ServerActionExecutor.LAVA_HEARD_REACH), player.getHealth(), evaporates(player, cell));
 		if (!plugsAndGoesOn() || !sealFluids || feet == null || player.isInLava() || filler(player) == null) return false;
 		if (sealsThisStep >= MAX_SEALS_PER_STEP || seals >= MAX_SEALS) return false;
 		if (seenFluidBeside(player, cell, true) != null) return false;
@@ -771,6 +810,10 @@ public final class ServerDigController implements ServerController {
 	private TickResult seen(ServerPlayer player, BlockPos at) {
 		// Never handed back mid-fall or leaning over an edge.
 		if (!player.onGround() || phase == Phase.SHAFT_FALL || phase == Phase.PLACE) return null;
+		return exposesLava() ? foundLava(player, at) : targetSeen(player, at);
+	}
+
+	private TickResult targetSeen(ServerPlayer player, BlockPos at) {
 		releaseInput();
 		return TickResult.succeeded("TARGET_SEEN", summary(player, stopWhenSeen + " seen at " + cell(at) + ", "
 				+ fmt(Math.sqrt(at.distToCenterSqr(player.getEyePosition()))) + " blocks away (dy" + signed(at.getY() - player.blockPosition().getY()) + ")"
@@ -812,12 +855,13 @@ public final class ServerDigController implements ServerController {
 		if (state == DigWaterExit.State.RUNNING) return TickResult.running(progress(player));
 		if (state == DigWaterExit.State.FAILED) return stop(player, "WATER_AHEAD", "The body went under water at " + cell(waterExit.wentUnder())
 				+ " and found no way out (" + waterExit.how() + ")");
-		BlockPos dry = player.blockPosition();
+		BlockPos dry = feetCell(player);
 		// A tunnel has one height, and its goal does not look at it: from another height it would be another tunnel.
 		if (pattern == Pattern.TUNNEL && dry.getY() != floodedAt) return stop(player, "WATER_AHEAD", "The tunnel flooded at " + cell(waterExit.wentUnder())
 				+ "; the body got out at y" + dry.getY() + ", not the tunnel's y" + floodedAt);
 		if (notes.size() < 8) notes.add("got out of water at " + cell(waterExit.wentUnder()) + " and dug on from " + cell(dry));
-		if (active == Pattern.SHAFT) { twoColumn = true; active = Pattern.STAIRS_DOWN; }
+		if (offPillar != null) { active = offPillar; offPillar = null; }
+		else if (active == Pattern.SHAFT) { twoColumn = true; active = Pattern.STAIRS_DOWN; }
 		List<Direction> ways = DigWaterExit.ways(waterExit.wentUnder(), dry, heading, towardTarget(targetX, targetZ, dry));
 		heading = ways.stream().filter(way -> !wetStep(player, dry, way)).findFirst().orElse(ways.getFirst());
 		offCourse = true;
@@ -840,7 +884,9 @@ public final class ServerDigController implements ServerController {
 
 	/** Forgets the step in progress: the next plan starts from where the body stands. */
 	private void restartHere() {
-		sealing = turnAfterSeal = floorAfterPlace = mineAfterPlace = crossNext = false;
+		sealing = turnAfterSeal = floorAfterPlace = mineAfterPlace = crossNext = closing = false;
+		if (behind != null) behind.brokenOff();
+		if (over != null) over.drop();
 		crossSteps = 0;
 		mining = null;
 		triedAt = null;
@@ -859,6 +905,10 @@ public final class ServerDigController implements ServerController {
 			// The fall the dig chose to take (a drop into a cave onto seen ground) is the expected damage, not a surprise.
 			if (plannedFall > 0.0F && "fall".equals(source) && lastHealth - health <= plannedFall + 1.0F) {
 				plannedFall = 0.0F;
+			} else if (over != null && "inWall".equals(source) && !player.isInWall() && health > LOW_HEALTH
+					&& lastHealth - health <= FALLEN_DAMAGE && fallenOn++ < MAX_FALLEN_ON) {
+				// Gravel fell on the head and is dug away again: the dig goes on, a few times and never on low health.
+				if (notes.size() < 8) notes.add("dug free of a fallen block at " + cell(player.blockPosition()));
 			} else if (!gettingOut || !"drown".equals(source)) {
 				return stop(player, "DAMAGE_TAKEN", "Took " + fmt(lastHealth - health) + " damage (" + source + "); health " + fmt(health));
 			}
@@ -943,18 +993,27 @@ public final class ServerDigController implements ServerController {
 	}
 
 
+	/** The cell the feet stand in; on mud or another floor a little lower than its block (dig.soundFloor) that is the one over it. */
+	private static BlockPos feetCell(ServerPlayer player) {
+		BlockPos at = player.blockPosition();
+		boolean sunk = DigSoundFloor.enabled() && DigSoundFloor.sunken(player.getY()) && !passable(player.level(), at, player.level().getBlockState(at));
+		return sunk ? at.above() : at;
+	}
+
 	private TickResult plan(ServerPlayer player) {
 		if (!player.onGround()) {
 			if (++phaseTicks > 40) return stop(player, "DIG_STUCK", "The body is not standing on a block");
 			hold(player, 0.0F, false, false, player.getYRot(), player.getXRot());
 			return TickResult.running(progress(player));
 		}
-		feet = player.blockPosition();
+		feet = feetCell(player);
 		// Leaning over an edge, the body may rest on a neighbouring block: step back onto it so no cut takes it away.
 		if (!standable(player.level(), feet.below(), player.level().getBlockState(feet.below()))) {
 			BlockPos support = supportColumn(player);
 			if (support != null) return startRecenter(player, support, Phase.START);
 		}
+		TickResult closes = behind == null ? null : closeBehind(player);
+		if (closes != null) return closes;
 		if (goalReached(feet)) return done(player);
 		if (blocksMined >= maxBlocks) {
 			releaseInput();
@@ -971,6 +1030,30 @@ public final class ServerDigController implements ServerController {
 			offCourse = behind;
 		}
 		if (twoColumn && lastStepHeading != null && detourSteps <= 0 && !crossNext) heading = lastStepHeading.getOpposite();
+		if (offPillar != null) leavePillar(player);
+		if (over != null && over.running()) {
+			over.count(blocksMined, dev.agaminggod.mineagen.server.runtime.GameClock.nowMs());
+			Direction level = over.next(feet);
+			if (level != null) {
+				heading = level;
+				crossNext = true;
+			} else if (over.running()) {
+				heading = over.arrives();
+				crossNext = false;
+				crossSteps = 0;
+			} else {
+				// Off the way: its level steps are no crossing to go on with.
+				crossSteps = 0;
+			}
+		}
+		// A body off the middle of its block stands against the wall beside the opening and cannot lean out to lay a floor.
+		if ((over != null || roundsLava()) && (crossNext || round != null && round.level() && active == Pattern.STAIRS_UP)) {
+			Vec3 center = Vec3.atBottomCenterOf(feet);
+			double aside = heading.getAxis() == Direction.Axis.X ? player.getZ() - center.z : player.getX() - center.x;
+			if (Math.abs(aside) >= 0.2D) {
+				return startRecenter(player, feet, Phase.START);
+			}
+		}
 		// A detour along a cave keeps the stairs' shape (and their turn-or-drop at the next opening); only the aim waits.
 		Pattern heardShape = heardShape(feet);
 		heardStep = crossNext ? null : heardShape;
@@ -980,7 +1063,7 @@ public final class ServerDigController implements ServerController {
 		}
 		if (plannedFall > 0.0F && steps > dropStep + 1) plannedFall = 0.0F;
 		sealsThisStep = 0;
-		if (active == Pattern.SHAFT && feet.getY() <= maxShaftY) {
+		if (active == Pattern.SHAFT && offPillar == null && feet.getY() <= maxShaftY) {
 			// Lava lakes are common down here: steep_down sees each floor before standing on it.
 			active = Pattern.STEEP_DOWN;
 			shaftEndY = feet.getY();
@@ -1017,6 +1100,9 @@ public final class ServerDigController implements ServerController {
 		}
 		refills = 0;
 		clearTicks = 0;
+		spikeTicks = 0;
+		dugFloor = null;
+		fromLava = false;
 		cellIndex = 0;
 		mining = null;
 		phaseTicks = 0;
@@ -1057,7 +1143,7 @@ public final class ServerDigController implements ServerController {
 		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
 		BlockPos floor = feet.below();
 		boolean noClutch = !acceptUnseenBelow && evaporates(player, floor);
-		boolean checkingLavaFloor = !acceptUnseenBelow && "minecraft:lava".equals(stopWhenSeen)
+		boolean checkingLavaFloor = offPillar == null && !acceptUnseenBelow && "minecraft:lava".equals(stopWhenSeen)
 				&& stairsAffordable(pickaxeUses(player, player.level().getBlockState(floor)), feet.getY() - (targetY != null ? targetY : maxShaftY));
 		for (int depth = 1; depth <= 24; depth++) {
 			BlockPos at = floor.below(depth);
@@ -1302,10 +1388,13 @@ public final class ServerDigController implements ServerController {
 		BlockState state = level.getBlockState(cell);
 		if (mining == null) {
 			if (round != null && round.holdsWater(cell)) {
-				afterPlace = "The block at " + cell(cell) + " holds water back";
+				fromLava = round.holdsLava(cell);
+				afterPlace = "The block at " + cell(cell) + (fromLava ? " holds lava back" : " holds water back");
 				blockedCell = cell;
 				return turnFromWater(player);
 			}
+			if (round == null && behind != null && behind.walls().contains(cell))
+				return stop(player, "LAVA_AHEAD", "The block at " + cell(cell) + " was put there against lava; not breaking it");
 			// What a player checks before swinging at the next cell: lava seen or heard beside it, water seen beside it.
 			String lava = environment.lavaBehind(player, cell);
 			if (lava != null && sealFluids) {
@@ -1313,8 +1402,12 @@ public final class ServerDigController implements ServerController {
 				if (visible != null) return fluidStop(player, cell, visible, true);
 			}
 			if (lava != null && lava.startsWith("heard") && opensPastHeard(player, cell)) {
-				if (notes.size() < 8) notes.add("opened " + blockId(state) + " at " + cell(cell) + " with lava " + lava + ", block in hand to plug it");
+				if (notes.size() < 8 && (!roundsLava() && !exposesLava() || notes.stream().noneMatch(note -> note.startsWith("opened ")))) notes.add("opened " + blockId(state) + " at " + cell(cell) + " with lava " + lava + ", block in hand to plug it");
 				lava = null;
+			}
+			if (lava != null && (roundsLava() || round != null && exposesLava())) {
+				blockedCell = cell;
+				return turnFromLava(player, "Lava is " + lava + "; left " + blockId(state) + " at " + cell(cell) + " in place");
 			}
 			if (lava != null) return stop(player, "LAVA_AHEAD", "Lava is " + lava + "; not breaking " + blockId(state) + " at " + cell(cell));
 			BlockPos water = seenFluidBeside(player, cell, false);
@@ -1365,6 +1458,13 @@ public final class ServerDigController implements ServerController {
 				&& hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(cell);
 		if (!onTarget && ++aimTicks > AIM_TICKS * 3) return stop(player, "DIG_STUCK", "The view did not settle on " + cell(cell));
 		applyInput(player, 0.0F, false, false, onTarget, yaw, pitch, selected);
+		// Lava running close by takes the hands off the dig again and again: go another way.
+		if (onTarget && miningTicks == LAVA_WORRIED_TICKS && roundsLava() && lavaNear(player)) {
+			miningTicks++;
+			blockedCell = cell;
+			TickResult away = turnFromLava(player, "Lava runs close to " + blockId(state) + " at " + cell(cell) + " and it does not break");
+			if (away.state() == State.RUNNING) return away;
+		}
 		if (onTarget && ++miningTicks > 600) return stop(player, "DIG_STUCK", blockId(state) + " at " + cell(cell) + " did not break in 30 s");
 		return TickResult.running(progress(player));
 	}
@@ -1403,6 +1503,11 @@ public final class ServerDigController implements ServerController {
 		if (face != null) {
 			mineAfterPlace = true;
 			return startPlace(player, step, face, filler, null, null);
+		}
+		if (over != null && filler != null) {
+			blockedCell = cell;
+			TickResult turned = turnFrom(player, shortId(blockId(level.getBlockState(cell.above()))));
+			if (turned != null) return turned;
 		}
 		return stop(player, "FALLING_BLOCKS", blockId(level.getBlockState(cell.above())) + " sits on " + blockId(state) + " at " + cell(cell)
 				+ " over the body and the next step at " + cell(step) + " is " + blockId(stepState)
@@ -1499,6 +1604,8 @@ public final class ServerDigController implements ServerController {
 		if (active == Pattern.STAIRS_UP) {
 			BlockPos step = next.below();
 			BlockState state = player.level().getBlockState(step);
+			TickResult unsound = unsoundFloor(player, step, state);
+			if (unsound != null) return unsound;
 			// A snow layer or grass in the step's cell hides the faces a step block goes against: knock it away first.
 			if (!standable(player.level(), step, state) && !state.isAir() && state.canBeReplaced() && state.getFluidState().isEmpty()
 					&& clearTicks < CLEAR_TICKS) {
@@ -1532,6 +1639,11 @@ public final class ServerDigController implements ServerController {
 				if (underFace != null) {
 					floorAfterPlace = true;
 					return startPlace(player, under, underFace, filler, null, null);
+				}
+				if (face == null && over != null && filler != null && active == Pattern.STAIRS_UP) {
+					blockedCell = step;
+					TickResult turned = turnFrom(player, "a cave with nothing to build a step on");
+					if (turned != null) return turned;
 				}
 				if (face == null) return stop(player, "CAVE_OPENING", "No step block at " + cell(step) + "; " + blockId(state)
 						+ (filler == null ? "; no plain block carried to place as the step" : "; no visible face to place a step block against"));
@@ -1582,6 +1694,8 @@ public final class ServerDigController implements ServerController {
 				return TickResult.running(progress(player));
 			}
 		}
+		TickResult unsound = unsoundFloor(player, floor, landing != null && landing.equals(floor) ? landed : null);
+		if (unsound != null) return unsound;
 		if (landing != null && landing.equals(floor) && standable(player.level(), floor, landed)) {
 			// Loose floor (gravel, sand) holds only on something solid; a player checks under it before stepping on.
 			if (landed.getBlock() instanceof FallingBlock) {
@@ -1619,6 +1733,8 @@ public final class ServerDigController implements ServerController {
 		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
 		BlockState state = seen.seesNow(floor.getX(), floor.getY(), floor.getZ()) ? seen.known(floor.getX(), floor.getY(), floor.getZ()) : null;
 		if (state != null && state.getFluidState().is(FluidTags.LAVA)) return fluidStop(player, next, floor, true);
+		TickResult unsound = unsoundFloor(player, floor, state);
+		if (unsound != null) return unsound;
 		if (state != null && holds(player, seen, floor, state)) return step(player);
 		BlockPos support = feet.below();
 		String filler = filler(player);
@@ -1627,6 +1743,40 @@ public final class ServerDigController implements ServerController {
 			return startPlace(player, floor, heading, filler, null, null);
 		}
 		return stop(player, "CAVE_OPENING", "Cannot cross the cave at " + cell(floor) + ": " + (filler == null ? "no block to place" : "no floor to build from"));
+	}
+
+	/**
+	 * dig.soundFloor: waits for a spike under the step that has lost its hold and for one that is falling, then digs away what
+	 * still stands there and is no floor; null when the floor can be judged as it is.
+	 */
+	private TickResult unsoundFloor(ServerPlayer player, BlockPos floor, BlockState state) {
+		if (!DigSoundFloor.enabled()) return null;
+		ServerLevel level = player.level();
+		// Level or up onto a spike that grows from the ground: it stays, and only a drop onto it hurts.
+		if (state != null && next.getY() >= feet.getY() && DigSoundFloor.growsUp(level, floor, state)) return null;
+		// Only a dig that can fill the hole takes away a floor that merely hurts; lava heard near it stays closed.
+		boolean unsound = state != null && (DigSoundFloor.spike(state)
+				|| DigSoundFloor.unsound(state) && filler(player) != null && environment.lavaBehind(player, floor) == null);
+		boolean falls = unsound ? spikeTicks < DigSoundFloor.LET_GO_TICKS && DigSoundFloor.lettingGo(level, floor)
+				: spikeTicks < DigSoundFloor.FALL_TICKS && (state == null || passable(level, floor, state)) && !level.getEntitiesOfClass(FallingBlockEntity.class, new AABB(floor).expandTowards(0.0D, -MAX_DROP, 0.0D),
+						falling -> DigSoundFloor.unsound(falling.getBlockState())).isEmpty();
+		if (falls) {
+			spikeTicks++;
+			applyInput(player, 0.0F, false, true, false, player.getYRot(), player.getXRot(), player.getInventory().getSelectedSlot());
+			return TickResult.running(progress(player));
+		}
+		if (!unsound) return null;
+		if (cells.contains(floor)) return blocked(player, "The floor under the next step is " + blockId(state) + " at " + cell(floor), null, null);
+		// First in the list: the last cell of a climb's step is its roof.
+		cells = new ArrayList<>(cells);
+		cells.addFirst(floor);
+		cellIndex = 0;
+		dugFloor = floor.immutable();
+		mining = null;
+		if (notes.size() < 8) notes.add("dug away " + shortId(blockId(state)) + " under the next step at " + cell(floor));
+		phase = Phase.MINE;
+		phaseTicks = 0;
+		return TickResult.running(progress(player));
 	}
 
 	/** The tunnel's x/z goal is over open space at its floor: the goal is down in the cave, so stop at the edge, not bridge. */
@@ -1641,7 +1791,7 @@ public final class ServerDigController implements ServerController {
 
 	/** A floor block the body can step onto: loose gravel or sand only with solid ground seen under it. */
 	private static boolean holds(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos at, BlockState state) {
-		if (!standable(player.level(), at, state)) return false;
+		if (!standable(player.level(), at, state) || DigSoundFloor.enabled() && DigSoundFloor.spike(state) && !DigSoundFloor.growsUp(player.level(), at, state)) return false;
 		if (!(state.getBlock() instanceof FallingBlock)) return true;
 		BlockPos under = at.below();
 		BlockState support = seen.known(under.getX(), under.getY(), under.getZ());
@@ -1688,8 +1838,10 @@ public final class ServerDigController implements ServerController {
 			}
 			TickResult longDrop = dropOnto(player, landing, landed, maxDrop);
 			if (longDrop != null) return longDrop;
+			TickResult round = roundCave(player);
+			if (round != null) return round;
 			if (crossSteps < MAX_CROSS && filler(player) != null) {
-				crossHeading = crossSteps == 0 ? blockedAt : crossHeading;
+				if (crossSteps == 0 || crossHeading == null) crossHeading = blockedAt;
 				heading = crossHeading;
 				crossNext = true;
 				phase = Phase.START;
@@ -1714,6 +1866,77 @@ public final class ServerDigController implements ServerController {
 		return stop(player, "CAVE_OPENING", why + "; not stepping in" + (down ? "; no other heading here has a floor (tried "
 				+ String.join(", ", triedHere.stream().map(Direction::getName).toList()) + "), " + (maxDrop < 0 ? "no drops (throughCaves:false)" : "no seen landing within " + maxDrop + " blocks")
 				+ (crossSteps > 0 ? " and " + crossSteps + " level steps across the cave found no floor below" : filler(player) == null ? " and no block to cross it" : "") : ""));
+	}
+
+	/** dig.overCave: back into the rock on this level, to where the eye knows no open floor under the next stairs. Null when there is no such place. */
+	private TickResult roundCave(ServerPlayer player) {
+		if (over == null || targetY == null || !over.mayLook(feet.getY())) return null;
+		Function<BlockPos, DigOverCave.Cell> known = caveCells(player);
+		int drop = feet.getY() - stepTarget(stepShape(), feet, heading).getY();
+		DigOverCave.Way way = over.foundNothingAt(feet) ? null : DigOverCave.find(feet, drop, feet.getY() - targetY, triedHere, lastStepHeading == null || crossSteps > 0 ? null : backAt, filler(player) != null, known);
+		if (way == null && crossSteps == 0 && active != Pattern.SHAFT && DigOverCave.pillar(feet, gentleFall(player), known)) {
+			over.tries(feet);
+			plannedFall = dropDamage(gentleFall(player));
+			dropStep = steps;
+			offPillar = active;
+			active = Pattern.SHAFT;
+			crossNext = false;
+			if (notes.size() < 8) notes.add("dug down the pillar underfoot from y" + feet.getY());
+			phase = Phase.START;
+			phaseTicks = 0;
+			return TickResult.running(progress(player));
+		}
+		if (way == null) {
+			over.foundNothing(feet);
+			return null;
+		}
+		over.take(way, feet, blocksMined, dev.agaminggod.mineagen.server.runtime.GameClock.nowMs());
+		if (notes.size() < 8) notes.add("went round a cave at y" + feet.getY() + ": " + way.level().size() + " level steps, then down " + way.down().getName());
+		detourSteps = way.level().size() + DigOverCave.RUN;
+		phase = Phase.START;
+		phaseTicks = 0;
+		return TickResult.running(progress(player));
+	}
+
+	private static Function<BlockPos, DigOverCave.Cell> caveCells(ServerPlayer player) {
+		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
+		ServerLevel level = player.level();
+		return at -> {
+			BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
+			if (state == null) return DigOverCave.Cell.UNKNOWN;
+			if (!state.getFluidState().isEmpty()) return DigOverCave.Cell.HARM;
+			if (passable(level, at, state)) return DigOverCave.Cell.OPEN;
+			// Gravel seen over air falls away under the step.
+			if (state.getBlock() instanceof FallingBlock) {
+				BlockState under = seen.known(at.getX(), at.getY() - 1, at.getZ());
+				if (under != null && FallingBlock.isFree(under)) return DigOverCave.Cell.HARM;
+			}
+			return DigSoundFloor.unsound(state) || !standable(level, at, state) ? DigOverCave.Cell.HARM : DigOverCave.Cell.SOLID;
+		};
+	}
+
+	/** The longest fall that leaves health well clear. */
+	private static int gentleFall(ServerPlayer player) {
+		// Where water boils away there is lava about: only a pillar seen to go on.
+		if (evaporates(player, player.blockPosition())) return -1;
+		return Math.max(3, Math.min(MAX_DROP, 3 + (int) (player.getHealth() - DROP_HEALTH_LEFT)));
+	}
+
+	/** At each level down a pillar: stairs again where they have a floor, or where the pillar ends. */
+	private void leavePillar(ServerPlayer player) {
+		Function<BlockPos, DigOverCave.Cell> known = caveCells(player);
+		int drop = offPillar == Pattern.STEEP_DOWN ? 2 : 1;
+		Direction down = DigOverCave.downFrom(feet, drop, targetY == null ? drop : feet.getY() - targetY, feet.equals(triedAt) ? triedHere : Set.of(), known);
+		if (down == null && DigOverCave.pillar(feet, gentleFall(player), known)) {
+			plannedFall = dropDamage(gentleFall(player));
+			dropStep = steps;
+			return;
+		}
+		active = offPillar;
+		offPillar = null;
+		if (down == null) return;
+		heading = down;
+		detourSteps = DigOverCave.RUN;
 	}
 
 	/** Whether the first seen block under this open floor, within 24 down, is water: a pool under the drop, left as a stop. */
@@ -1787,6 +2010,37 @@ public final class ServerDigController implements ServerController {
 		return blocked(player, "The cell past the next step at " + cell(past) + " is open over a drop", null, null);
 	}
 
+	/** dig.closeBehind: lava in the way down behind is walled off before the next step, or before the dig ends. Null digs on. */
+	private TickResult closeBehind(ServerPlayer player) {
+		if (steps == 0 && !behind.running()) {
+			behind.begins(player, feet, cut);
+			if (round != null) behind.walls().forEach(round::pluggedLava);
+		} else behind.at(player, feet, cut);
+		Set<BlockPos> cut = behind.whole(this.cut);
+		if (!behind.running()) {
+			if (!active.down() || crossNext || player.isInLava() || seals >= MAX_SEALS) return null;
+			SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
+			BlockPos lava = behind.lavaBehind(feet, cut, dev.agaminggod.mineagen.server.perception.HearingPerception.lavaHeardPoints(player, feet, DigCloseBehind.HEARD),
+					at -> { BlockState known = seen.known(at.getX(), at.getY(), at.getZ()); return known != null && known.getFluidState().is(FluidTags.LAVA); });
+			if (lava == null || filler(player) == null) return null;
+			List<BlockPos> turned = twoColumn && lastStepHeading != null ? stepCells(active, feet, lastStepHeading.getOpposite()) : List.of();
+			behind.start(DigCloseBehind.wayBehind(feet, turned, cut, at -> player.level().getBlockState(at).canBeReplaced()));
+		}
+		for (BlockPos at = behind.next(); at != null; at = behind.next()) {
+			String block = filler(player);
+			Direction face = block == null || seals >= MAX_SEALS ? null : supportFace(player, at);
+			if (face != null) {
+				closing = true;
+				return startPlace(player, at, face, block, null, null);
+			}
+			behind.filled(at, false);
+		}
+		List<BlockPos> closed = behind.done(feet, cut);
+		if (closed != null) notes.add("lava ran down the cut behind the body; closed the way back at "
+				+ String.join(" and ", closed.stream().map(ServerDigController::cell).toList()) + " and lava stands behind it");
+		return null;
+	}
+
 	private TickResult startPlace(ServerPlayer player, BlockPos at, Direction face, String item, String code, String message) {
 		placeAt = at;
 		placeFace = face;
@@ -1819,7 +2073,9 @@ public final class ServerDigController implements ServerController {
 		// that face. A top face is seen from above with no lean; leaning toward it pushes the body into the cell to fill.
 		boolean longLean = crossNext && active == Pattern.TUNNEL;
 		boolean sideFace = placeFace.getAxis().isHorizontal();
-		if ((crossNext || floorAfterPlace) && (longLean ? leanTicks < LEAN_TICKS
+		// A climb's level step lays its floor the same way (dig.overCave).
+		boolean levelFloor = (over != null || roundsLava()) && levelStep && sideFace && placeAt.equals(next.below());
+		if ((crossNext || floorAfterPlace || levelFloor) && (longLean ? leanTicks < LEAN_TICKS
 				: sideFace && leanTicks < EYE_LEAN_TICKS && !eyePastFace(player, support, placeFace))) {
 			// Face the heading first: forward follows the view, and a lean sideways leaves the face out of sight.
 			float toward = AgentInputStates.turnYaw(player.getYRot(), heading.toYRot());
@@ -1845,19 +2101,20 @@ public final class ServerDigController implements ServerController {
 			applyInput(player, facing ? 1.0F : 0.0F, false, true, false, toward, pitch, player.getInventory().getSelectedSlot());
 			return TickResult.running(progress(player));
 		}
-		applyInput(player, 0.0F, false, crossNext || floorAfterPlace, false, yaw, pitch, player.getInventory().getSelectedSlot());
+		applyInput(player, 0.0F, false, crossNext || floorAfterPlace || levelFloor, false, yaw, pitch, player.getInventory().getSelectedSlot());
 		boolean settled = Math.abs(AgentInputStates.shortestAngleDelta(yaw, look.yaw())) <= 1.0F && Math.abs(pitch - look.pitch()) <= 1.0F;
 		if (!settled && ++phaseTicks < AIM_TICKS) return TickResult.running(progress(player));
 		boolean placed = standable(player.level(), placeAt, player.level().getBlockState(placeAt));
 		if (!placed) {
 			placeRefusal = environment.place(player, placeAt, placeFace, placeItem);
 			placed = placeRefusal == null;
+			if (placed && over != null) over.laid();
 		}
 		// A fish or squid that came in with the water swims on: wait for it before giving the plug up.
 		if (!placed && sealing && round != null && placeRefusal.contains("another entity") && swims++ < SWIMMER_TICKS) return TickResult.running(progress(player));
 		if (!placed && ++placeAttempts < PLACE_ATTEMPTS) return TickResult.running(progress(player));
 		// Knocked away from the edge it builds from: plan again from where the body stands, at the tunnel's own height.
-		if (!placed && !sealing && afterPlaceCode == null && DigLayFloor.enabled() && feet != null
+		if (!placed && !sealing && !closing && afterPlaceCode == null && DigLayFloor.enabled() && feet != null
 				&& (pattern != Pattern.TUNNEL || player.blockPosition().getY() == feet.getY())
 				&& player.position().distanceTo(Vec3.atBottomCenterOf(feet)) > 1.5D && replans++ < 2) {
 			restartHere();
@@ -1867,15 +2124,34 @@ public final class ServerDigController implements ServerController {
 			lavaPlugged = lavaAtStop;
 			lavaAtStop = null;
 		}
+		if (closing) {
+			closing = false;
+			if (placed) {
+				seals++;
+				if (round != null) round.pluggedLava(placeAt);
+			}
+			behind.filled(placeAt, placed);
+			phase = Phase.START;
+			phaseTicks = 0;
+			return TickResult.running(progress(player));
+		}
 		String what = shortId(placeItem) + " at " + cell(placeAt) + (placed || placeRefusal == null ? "" : " (" + placeRefusal + ")");
 		if (sealing) {
 			sealing = false;
 			boolean turn = turnAfterSeal;
 			turnAfterSeal = false;
-			if (!placed) return stop(player, sealingCode, afterPlace + "; sealing it with " + what + " failed");
+			if (!placed) {
+				afterPlace = afterPlace.replace("; plugged it", "");
+				TickResult nearer = closeNearer(player);
+				if (nearer != null) return nearer;
+				return stop(player, sealingCode, afterPlace + "; sealing it with " + what + " failed");
+			}
 			seals++;
 			sealsThisStep++;
-			if (round != null && "WATER_AHEAD".equals(sealingCode)) round.plugged(placeAt);
+			if (placeAt.equals(dugFloor)) cells = cells.stream().filter(cell -> !cell.equals(dugFloor)).toList();
+			if (placeAt.equals(dugFloor) && !turn) { /* the next step's own floor, not a wall to keep clear of */ }
+			else if (round != null && "LAVA_AHEAD".equals(sealingCode)) { if (roundsLava() || exposesLava()) round.pluggedLava(placeAt); }
+			else if (round != null) round.plugged(placeAt);
 			if (turn) return turnFromWater(player);
 			cellIndex = 0;
 			mining = null;
@@ -1883,11 +2159,21 @@ public final class ServerDigController implements ServerController {
 			phaseTicks = 0;
 			return TickResult.running(progress(player));
 		}
+		if (FOUND.equals(afterPlaceCode)) {
+			afterPlaceCode = null;
+			phase = Phase.START;
+			phaseTicks = 0;
+			seals++;
+			sealsThisStep = placed ? sealsThisStep + 1 : MAX_SEALS_PER_STEP;
+			if (placed && notes.size() < 8) notes.add("closed the way to it again with " + what);
+			return foundLava(player, lavaFound);
+		}
 		if (afterPlaceCode != null) return stop(player, afterPlaceCode, afterPlace + (placed ? "; plugged it with " + what : "; plugging it with " + what + " failed"));
 		if (!placed) return stop(player, "NO_FLOOR", "Could not fill the hole under the next step with " + what);
 		if (mineAfterPlace) {
 			// The step is placed ahead of a roof cell under loose blocks: now open the cell and step on at once.
 			mineAfterPlace = false;
+			if (placeAt.equals(dugFloor)) cells = cells.stream().filter(cell -> !cell.equals(dugFloor)).toList();
 			if (notes.size() < 8) notes.add("placed a step before opening a loose roof at " + cell(placeAt));
 			mining = null;
 			phase = Phase.MINE;
@@ -2108,11 +2394,11 @@ public final class ServerDigController implements ServerController {
 			}
 		}
 		// A drop of 3 or less does no fall damage: like the stairs, the shaft digs on through a small cave and lists it.
-		if (drop > 1 && (drop > SAFE_FALL || !throughCaves)) return stop(player, "CAVE_OPENING", "The floor at " + cell(shaftFrom.below())
+		if (offPillar == null && drop > 1 && (drop > SAFE_FALL || !throughCaves)) return stop(player, "CAVE_OPENING", "The floor at " + cell(shaftFrom.below())
 				+ " opened onto a cave: dropped " + drop + " blocks to " + cell(at) + (clutchUsed() ? " (caught with water)" : "")
 				+ (throughCaves ? "" : " (throughCaves:false)"));
 		if (drop > 1 && drops.size() < 4) drops.add(drop + " blocks into a cave at " + cell(at));
-		if (newlyOpen >= 2 && (!throughCaves || smallCaves && !smallOpening(player, firstOpen))) return stop(player, "CAVE_OPENING", "The shaft opened into a cave at " + cell(firstOpen)
+		if (offPillar == null && newlyOpen >= 2 && (!throughCaves || smallCaves && !smallOpening(player, firstOpen))) return stop(player, "CAVE_OPENING", "The shaft opened into a cave at " + cell(firstOpen)
 				+ " (" + newlyOpen + " open cells beside it); not going on (throughCaves:" + caveMode() + ")");
 		if (newlyOpen >= 2 && caves.size() < 4) { caves.add(cell(firstOpen) + " (y" + firstOpen.getY() + ")"); passLookPending = true; }
 		phase = Phase.START;
@@ -2383,8 +2669,18 @@ public final class ServerDigController implements ServerController {
 		String code = lava ? "LAVA_AHEAD" : "WATER_AHEAD";
 		// A pocket too small to feed the cast (CastLava) is plugged like a spill, not a pool to cast from.
 		if (lava && !flowing && ("minecraft:lava".equals(stopWhenSeen) || "minecraft:obsidian".equals(stopWhenSeen))) {
-			if (dev.agaminggod.mineagen.server.perception.CastLava.usable(player, fluid)) return stop(player, code, what + "; target pool found; left for casting");
+			if (dev.agaminggod.mineagen.server.perception.CastLava.usable(player, fluid)) return exposesLava() ? foundLava(player, fluid.immutable())
+					: stop(player, code, what + "; target pool found; left for casting");
 			what += " (a pocket too small for a portal cast)";
+		}
+		// Lava down below does not come up: close the hole over it when a face shows, and dig on another way.
+		if (lava && roundsLava() && phase != Phase.PLACE && !player.isInLava() && seals < MAX_SEALS && opening.distManhattan(fluid) > 1) {
+			String plug = isBody(player, opening) || !player.level().getBlockState(opening).canBeReplaced()
+					|| opening.distToCenterSqr(player.getEyePosition()) > 16.0D ? null : filler(player);
+			Direction wall = plug == null || !sealFluids ? null : supportFace(player, opening);
+			if (wall != null) return plugAndTurn(player, opening, opening, wall, plug, what);
+			blockedCell = opening;
+			return turnFromLava(player, what + "; not stepping over it");
 		}
 		if (phase != Phase.PLACE && sealFluids) {
 			TickResult sealed = lava ? sealLava(player, fluid, what) : sealWater(player, opening, fluid, what);
@@ -2394,6 +2690,7 @@ public final class ServerDigController implements ServerController {
 		String filler = lava && !isBody(player, opening) ? filler(player) : null;
 		if (filler != null && phase != Phase.PLACE && opening.distToCenterSqr(player.getEyePosition()) <= 16.0D) {
 			Direction face = seenOrAnySupportFace(player, opening);
+			if (face != null && (roundsLava() || flowing && round != null && exposesLava()) && !player.isInLava()) return plugAndTurn(player, opening, opening, face, filler, what);
 			if (face != null) return startPlace(player, opening, face, filler, code, what);
 		}
 		return stop(player, code, what + "; not going further");
@@ -2426,7 +2723,97 @@ public final class ServerDigController implements ServerController {
 			}
 			what += "; lava on " + hot + " sides of it (a lake)";
 		}
+		// A search digs on past running lava: its pool is further in.
+		if (roundsLava() || round != null && exposesLava() && !player.level().getFluidState(fluid).isSource()) return plugAndTurn(player, cells.contains(fluid) || cut.contains(fluid) ? fluid : openedBeside(fluid), fluid, face, block, what);
 		return startPlace(player, fluid, face, block, "LAVA_AHEAD", what);
+	}
+
+	/** Mining this long with lava seen within three blocks is not getting through: the lava reflex keeps taking the body. */
+	private static final int LAVA_WORRIED_TICKS = 200;
+
+	private static boolean lavaNear(ServerPlayer player) {
+		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
+		for (BlockPos at : BlockPos.betweenClosed(player.blockPosition().offset(-3, -3, -3), player.blockPosition().offset(3, 3, 3))) {
+			BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
+			if (state != null && state.getFluidState().is(FluidTags.LAVA)) return true;
+		}
+		return false;
+	}
+
+	/** dig.roundLava works with the steps and headings dig.roundWater remembers; a shaft has no other heading, a lava search wants the lava. */
+	private boolean roundsLava() {
+		return round != null && active != Pattern.SHAFT && !"minecraft:lava".equals(stopWhenSeen) && !"minecraft:obsidian".equals(stopWhenSeen)
+				&& DigRoundLava.enabled();
+	}
+
+	/** dig.exposeLava: this dig looks for lava, so it opens the block it hears lava behind. */
+	private boolean exposesLava() {
+		return sealFluids && active != Pattern.SHAFT && "minecraft:lava".equals(stopWhenSeen) && DigExposeLava.enabled();
+	}
+
+	/** The lava this dig looked for is in view: first close what it opened and lava runs into, then the order is done. */
+	private TickResult foundLava(ServerPlayer player, BlockPos source) {
+		if (player.level().getFluidState(source).isSource()) lavaAtStop = source;
+		String filler = phase == Phase.PLACE || sealsThisStep >= MAX_SEALS_PER_STEP || seals >= MAX_SEALS || player.isInLava() ? null : filler(player);
+		if (filler != null && feet != null) {
+			SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
+			Set<BlockPos> opened = new java.util.LinkedHashSet<>(cells);
+			for (BlockPos at : cut) if (at.distManhattan(feet) <= 3) opened.add(at);
+			for (BlockPos at : opened) {
+				// The pool's own edge stays: it is what the order is after.
+				if (isBody(player, at) || player.level().getFluidState(at).isSource() || !player.level().getBlockState(at).canBeReplaced() || !DigExposeLava.pours(at, near -> {
+					BlockState known = seen.known(near.getX(), near.getY(), near.getZ());
+					return known != null && known.getFluidState().is(FluidTags.LAVA);
+				})) continue;
+				Direction face = supportFace(player, at);
+				if (face != null) { lavaFound = source; return startPlace(player, at, face, filler, FOUND, null); }
+			}
+		}
+		return targetSeen(player, source);
+	}
+
+	/** What a block closing the way to lava just found is placed for ({@code afterPlaceCode}): the order is done with it. */
+	private static final String FOUND = "TARGET_SEEN";
+
+	/** The cell of this step that lies against {@code fluid}, or the fluid's own. */
+	private BlockPos openedBeside(BlockPos fluid) {
+		for (BlockPos cell : cells) if (cell.distManhattan(fluid) == 1) return cell;
+		return fluid;
+	}
+
+	private TickResult plugAndTurn(ServerPlayer player, BlockPos opening, BlockPos at, Direction face, String filler, String what) {
+		blockedCell = opening;
+		fromLava = true;
+		sealing = true;
+		sealingCode = "LAVA_AHEAD";
+		turnAfterSeal = true;
+		return startPlace(player, at, face, filler, null, what + "; plugged it");
+	}
+
+	/**
+	 * The lava to plug is out of reach or sight: close the cell this step opened toward it instead. With none open any more
+	 * (the lava reflex closed it, or the rock there still stands) the dig just turns away. Null when a hole stays open.
+	 */
+	private TickResult closeNearer(ServerPlayer player) {
+		if (!(roundsLava() || exposesLava()) || !"LAVA_AHEAD".equals(sealingCode) || player.isInLava() || cells.contains(placeAt)) return null;
+		BlockPos lava = placeAt;
+		List<BlockPos> open = cells.stream().filter(at -> !isBody(player, at) && player.level().getBlockState(at).canBeReplaced())
+				.sorted(java.util.Comparator.comparingInt(at -> at.distManhattan(lava))).toList();
+		blockedCell = openedBeside(lava);
+		if (open.isEmpty()) return turnFromLava(player, afterPlace + "; the way to it is closed");
+		String block = filler(player);
+		// A cell with a face in sight first: a block put on one the eye cannot see is refused.
+		if (block != null) for (boolean sight : new boolean[] { true, false }) for (BlockPos at : open) {
+			Direction face = sight ? supportFace(player, at) : supportFace(player.level(), at);
+			if (face != null) return plugAndTurn(player, at, at, face, block, afterPlace);
+		}
+		return null;
+	}
+
+	private TickResult turnFromLava(ServerPlayer player, String why) {
+		fromLava = true;
+		afterPlace = why;
+		return turnFromWater(player);
 	}
 
 	/** Water trickling into the cut is sealed with a carried block, at its seen feeder when there is one; a lake is the model's call. */
@@ -2544,9 +2931,9 @@ public final class ServerDigController implements ServerController {
 		if (walked.state() == State.RUNNING) return TickResult.running(progress(player));
 		backWalk.cancel(player);
 		backWalk = null;
-		if (walked.state() != State.SUCCEEDED || !player.blockPosition().equals(feet))
-			return stop(player, "WATER_AHEAD", afterPlace + "; no other heading there is dry, and the way back to " + cell(feet) + " is shut (" + walked.reasonCode() + ")");
-		if (notes.size() < 8) notes.add("stepped back to " + cell(feet) + " to go round water");
+		if (walked.state() != State.SUCCEEDED || !feetCell(player).equals(feet))
+			return stop(player, fromLava ? "LAVA_AHEAD" : "WATER_AHEAD", afterPlace + "; no other heading there is " + (fromLava ? "safe" : "dry") + ", and the way back to " + cell(feet) + " is shut (" + walked.reasonCode() + ")");
+		if (notes.size() < 8) notes.add("stepped back to " + cell(feet) + " to go round " + (fromLava ? "lava" : "water"));
 		return turnFromWater(player);
 	}
 
@@ -2572,19 +2959,25 @@ public final class ServerDigController implements ServerController {
 
 	/** After walling off a cell that let water in: dig on along another heading (never back up the cut), else stop. */
 	private TickResult turnFromWater(ServerPlayer player) {
+		String code = fromLava ? "LAVA_AHEAD" : "WATER_AHEAD";
 		if (round != null && !round.another(left(feet == null ? player.blockPosition() : feet), player.level().getGameTime()))
-			return stop(player, "WATER_AHEAD", afterPlace + "; met water " + round.meets() + " times and found no way round it");
+			return stop(player, code, afterPlace + (fromLava ? "; met lava or water " : "; met water ") + round.meets() + " times and found no way round it");
 		TickResult turned = turnFrom(player, null);
 		if (turned != null) return turned;
 		TickResult back = turns < MAX_TURNS ? stepBack(player) : null;
 		if (back != null) return back;
-		return stop(player, "WATER_AHEAD", afterPlace + "; no other heading here is dry (tried "
+		return stop(player, code, afterPlace + (fromLava ? "; no other heading here is safe (tried " : "; no other heading here is dry (tried ")
 				+ String.join(", ", triedHere.stream().map(Direction::getName).toList()) + ")");
 	}
 
 	/** Digs on along another heading, or level the same way for a climb with the trouble overhead; null when none is left. */
 	private TickResult turnFrom(ServerPlayer player, String ore) {
 		if (feet == null) feet = player.blockPosition();
+		if (over != null && over.running()) {
+			over.drop();
+			crossNext = false;
+			crossSteps = 0;
+		}
 		if (!feet.equals(triedAt)) {
 			triedAt = feet;
 			triedHere.clear();
@@ -2598,7 +2991,7 @@ public final class ServerDigController implements ServerController {
 			turns++;
 			// Held for the whole run: turning to the goal's column on every step would lead it round in a ring.
 			detourSteps = round.levelOff(ore == null);
-			if (notes.size() < 8) notes.add("went on level under " + (ore == null ? "water" : ore) + " at y" + feet.getY());
+			if (notes.size() < 8) notes.add("went on level under " + (ore == null ? fromLava ? "lava" : "water" : ore) + " at y" + feet.getY());
 			phase = Phase.START;
 			phaseTicks = 0;
 			mining = null;
@@ -2613,7 +3006,7 @@ public final class ServerDigController implements ServerController {
 			if (triedHere.contains(side) || side == backAt) continue;
 			turns++;
 			int level = round != null && active == Pattern.STAIRS_UP ? round.levelOff(ore == null) : 0;
-			if (notes.size() < 8) notes.add((ore == null ? "walled off water" : "left " + ore) + " and turned " + side.getName() + " at y" + feet.getY());
+			if (notes.size() < 8) notes.add((ore == null ? fromLava ? "kept clear of lava" : "walled off water" : "left " + ore) + " and turned " + side.getName() + " at y" + feet.getY());
 			heading = side;
 			offCourse |= round != null || ore != null;
 			mining = ore == null ? mining : null;
@@ -2695,7 +3088,7 @@ public final class ServerDigController implements ServerController {
 				if (slot == STOP_FULL) {
 					return stop(player, "INVENTORY_FULL", "Inventory is full; " + dropId + " from " + blockId(state) + " at " + cell(cell) + " would stay on the ground"
 							+ (discard.isEmpty() ? "" : roomStacks >= KillDropCollector.ROOM_STACKS ? " (" + roomStacks + " stacks already thrown this call)"
-									: " (" + KillDropCollector.KEEP_BLOCKS + " discard-listed blocks are kept for building)") + junkOptions(player));
+									: " (" + (DigFullBag.enabled() ? DigFullBag.KEEP + " plain" : KillDropCollector.KEEP_BLOCKS + " discard-listed") + " blocks are kept for building)") + junkOptions(player));
 				}
 				// Thrown now, the stack lies in the tunnel ahead and is back in the bag before the drop is mined.
 				if (KillDropCollector.junkRoom()) { roomOwed.add(dropId); ids[slot] = null; counts[slot] = 0; break; }
@@ -2786,7 +3179,8 @@ public final class ServerDigController implements ServerController {
 	interface SlotPick { int slotFor(String dropId, String[] ids, int[] counts, int thrown); }
 
 	private int slotFor(String dropId, String[] ids, int[] counts, int thrown) {
-		return ownRoomRule ? ownRoomFor(dropId, keep, ids, counts, thrown) : roomFor(dropId, discard, ids, counts, thrown);
+		int slot = ownRoomRule ? ownRoomFor(dropId, keep, ids, counts, thrown) : roomFor(dropId, discard, ids, counts, thrown);
+		return slot == STOP_FULL && DigFullBag.enabled() ? DigFullBag.slot(dropId, collects, ids, counts) : slot;
 	}
 
 	private static String[] inventoryIds(ServerPlayer player) {
@@ -3058,10 +3452,11 @@ public final class ServerDigController implements ServerController {
 		}
 		if (!caves.isEmpty()) text.append("; dug past caves at ").append(String.join(", ", caves));
 		if (!drops.isEmpty()) text.append("; dropped ").append(String.join(", ", drops));
-		if (!leftOnGround.isEmpty()) text.append("; inventory full, left ").append(counts(leftOnGround)).append(" on the ground (discard list)");
+		if (!leftOnGround.isEmpty()) text.append("; inventory full, left ").append(counts(leftOnGround)).append(" on the ground " + (DigFullBag.enabled() ? "(not what the order collects)" : "(discard list)"));
 		if (crossed > 0) text.append("; ").append(crossed).append(" level steps across cave tops");
 		if (seals > 0) text.append("; sealed fluids with ").append(seals).append(seals == 1 ? " block" : " blocks");
 		if (!notes.isEmpty()) text.append("; ").append(String.join("; ", notes));
+		if (over != null && !over.cost().isEmpty()) text.append("; ").append(over.cost());
 		if (lavaFirst != null) text.append("; lava first seen at ").append(cell(lavaFirst)).append(", ").append(fmt(lavaFirstDistance))
 				.append(" blocks away, ").append(Math.max(1L, lavaFirstMs / 1000L)).append(" s into the dig");
 		String ores = dev.agaminggod.mineagen.server.runtime.OreHarvestFacts.seenLine(player, oresSeen, minedOreCells);

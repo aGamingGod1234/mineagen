@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: A dig does not take a dripstone or sulfur spike, magma, a campfire or a cactus for the floor of its next step: it waits for a spike that lost its hold to fall, digs away what stands there and judges the hole anew. Before, anything with a collision shape was a floor, also a spike about to fall.
+reader: DigSoundFloor.java enabled (per dig)
+retire by: 2027-01-31
+retire test: The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.

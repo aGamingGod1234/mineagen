@@ -4314,6 +4314,8 @@ final class ReflexActions {
 		private int plugTicks;
 		private int plugged;
 		private boolean plugGaveUp;
+		private java.util.Deque<BlockPos> cutWay;
+		private int cutPlaceTicks;
 		/**
 		 * reflex.lavaCutStep: in lava with no landing it can climb to (a landing two above the lava is out of a swimming
 		 * body's reach), put a held block into the lava beside it and climb on, else mine a step into the wall beside it.
@@ -4420,6 +4422,10 @@ final class ReflexActions {
 			if (walk == null && hazard == null && PLUG_INFLOW) {
 				Step plugging = plug(player, input);
 				if (plugging != null) return plugging;
+			}
+			if (walk == null && hazard == null && !context.memory().actionActive()) {
+				Step closing = closeCut(player, input);
+				if (closing != null) return closing;
 			}
 			if (walk == null) {
 				sinceChoice = 0;
@@ -4832,6 +4838,35 @@ final class ReflexActions {
 			plugCell = target;
 			input.accept(look(player, face.getLocation(), 0.0F, 0.0F, false, PlaceBlock.clicksInto(player, face, target), slot, InteractionHand.MAIN_HAND));
 			return Step.running("plugging the lava's way in at " + target.toShortString());
+		}
+
+		/** The cells of an idle body's own cut that lava comes down: filled one by one, each given {@link #PLUG_TICKS}. Null when done or none. */
+		private Step closeCut(ServerPlayer player, Consumer<AgentInputState> input) {
+			if (HazardExits.contact(player) != null) return null;
+			if (cutWay == null) {
+				List<BlockPos> way = dev.agaminggod.mineagen.server.runtime.controller.DigCloseBehind.whileIdle(player);
+				if (way.isEmpty()) return null;
+				cutWay = new java.util.ArrayDeque<>(way);
+			}
+			while (!cutWay.isEmpty()) {
+				BlockPos target = cutWay.peek();
+				boolean filled = !player.level().getBlockState(target).canBeReplaced();
+				if (!filled && PlaceBlock.blockSlot(player, null) < 0) dev.agaminggod.mineagen.server.runtime.controller.DigCloseBehind.blockToHotbar(player);
+				int slot = filled ? -1 : PlaceBlock.blockSlot(player, null);
+				BlockHitResult face = slot < 0 ? null : PlaceBlock.face(player, target);
+				if (face == null || ++cutPlaceTicks > PLUG_TICKS) {
+					if (filled) plugged++;
+					cutPlaceTicks = 0;
+					cutWay.poll();
+					continue;
+				}
+				input.accept(look(player, face.getLocation(), 0.0F, 0.0F, false, PlaceBlock.clicksInto(player, face, target), slot, InteractionHand.MAIN_HAND));
+				dev.agaminggod.mineagen.server.runtime.controller.DigCloseBehind.idleWalled(player, target);
+				return Step.running("lava comes down the way it dug; closing it at " + target.toShortString());
+			}
+			dev.agaminggod.mineagen.server.runtime.controller.DigCloseBehind.idleDone(player);
+			cutWay = null;
+			return null;
 		}
 
 		private String plugNote() {

@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: A dig going down that hears or sees lava in its own cut above it closes the way behind with a block or two and digs on. A body that stands idle where its dig ended does the same. Before, the lava ran down the stairs faster than the pickaxe opens the next one and caught the body.
+reader: DigCloseBehind.java enabled (per dig)
+retire by: 2027-01-31
+retire test: The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.

@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: A dig that meets lava plugs what it opened and digs on along another heading, or back up its steps and round, with the limits of dig.roundWater (which must be on). A block with lava only heard near it is opened with a plug in hand when the lava is not over the head, else left in place and passed. Before, stairs ended LAVA_AHEAD at the first lava seen or heard.
+reader: DigRoundLava.java enabled (per dig)
+retire by: 2027-01-31
+retire test: The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.

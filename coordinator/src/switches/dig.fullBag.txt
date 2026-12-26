@@ -1,0 +1,8 @@
+side: both
+default: off
+status: experimental
+why: With a full bag a dig throws as many spare stone stacks as it needs down to 128 plain blocks, whatever the discard list says, and leaves drops the order does not collect on the ground. Before, it ended INVENTORY_FULL after two thrown stacks, or at the first drop outside its lists. What the order keeps, and diamonds, raw iron, raw gold and ancient debris with no spare stone left, still end it.
+reader: DigFullBag.java enabled (per dig)
+reader: coordinator/src/obtain-runner.mjs (per obtain: names what its order collects)
+retire by: 2027-01-31
+retire test: The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.
