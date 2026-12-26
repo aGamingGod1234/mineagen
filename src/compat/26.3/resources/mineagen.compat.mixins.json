@@ -5,6 +5,7 @@
   "mixins": [
     "FurnaceBurnDurationInvoker",
     "LivingEntitySwingStateAccessor",
+    "NaturalSpawnerCostMixin",
     "SwingStateAccessor"
   ],
   "injectors": {
