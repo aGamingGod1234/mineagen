@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
 import { AgentPlanner } from '../src/agent-planner.mjs';
 import { AgentRegistry } from '../src/agent-registry.mjs';
 import { createDynamicCoordinator } from '../src/dynamic-main.mjs';
 import { PlanningScheduler } from '../src/planning-scheduler.mjs';
+import { createBridgeAuthenticationProof, MultiplexedServerBridge } from '../src/protocol-v2.mjs';
 import { ProviderService } from '../src/provider-service.mjs';
 import { FakeBridge, eventually, record } from './fixtures/dynamic-main-fixture.mjs';
 
@@ -39,8 +41,9 @@ class HeldProvider {
 const bot = (provider, name = provider) => ({ ...record(`agent-${name}`), provider, model: MODELS[provider] });
 const settle = async () => { for (let turn = 0; turn < 60; turn += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
-async function world(roster, { unlisted = null } = {}) {
-	const bridge = new FakeBridge();
+async function world(roster, { unlisted = null, server = null } = {}) {
+	const bridge = server?.bridge ?? new FakeBridge();
+	const sent = server?.writes ?? bridge.sent;
 	const registry = new AgentRegistry();
 	const services = { codex: new HeldProvider('codex'), claude: new HeldProvider('claude') };
 	const list = Promise.withResolvers();
@@ -49,15 +52,18 @@ async function world(roster, { unlisted = null } = {}) {
 	const planner = new AgentPlanner({ registry, scheduler: new PlanningScheduler(), codexService });
 	let tick;
 	const coordinator = createDynamicCoordinator({ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} }, {
-		bridge, registry, planner, codexService, providerCliHealth: null,
+		bridge, registry, planner, codexService, providerCliHealth: null, memoryDirectory: null,
 		setStatusInterval: (callback) => { tick = callback; return { id: 'status' }; }, clearStatusInterval: () => {},
 	});
 	let reconciled = 0;
+	const errors = [];
+	coordinator.on('runtimeError', (error) => errors.push(error));
 	coordinator.on('reconciled', () => { reconciled += 1; });
 	coordinator.on('error', () => {});
 	await coordinator.start();
 	const connect = async (connectionEpoch, agents = roster) => {
-		bridge.emit('ready', { connectionEpoch, serverInstanceId: 'test', registry: agents });
+		if (server) server.connect(agents);
+		else bridge.emit('ready', { connectionEpoch, serverInstanceId: 'test', registry: agents });
 		await settle();
 	};
 	await connect(1);
@@ -67,10 +73,110 @@ async function world(roster, { unlisted = null } = {}) {
 			for (const service of Object.values(services)) service.close();
 			await coordinator.stop();
 		}, reconciled: () => reconciled,
-		ready: (epoch) => bridge.sent.filter((message) => message.type === 'agent_ready' && (epoch === undefined || message.connectionEpoch === epoch)).map(({ agentId }) => agentId),
-		sent: (type) => bridge.sent.filter((message) => message.type === type),
+		errors,
+		ready: (epoch) => sent.filter((message) => message.type === 'agent_ready' && (epoch === undefined || message.connectionEpoch === epoch)).map(({ agentId }) => agentId),
+		sent: (type) => sent.filter((message) => message.type === type),
 	};
 }
+
+/** The bridge forgets a removed ID as soon as Minecraft sends the message, before coordinator cleanup runs. */
+function minecraft() {
+	const writes = [], socket = new EventEmitter();
+	socket.write = (data) => { writes.push(JSON.parse(data)); return true; };
+	socket.destroy = () => socket.emit('close');
+	const secret = 's'.repeat(32), serverInstanceId = 'test';
+	const bridge = new MultiplexedServerBridge({ port: 25570, secret }, { socketFactory: () => socket });
+	let serial = 0;
+	const send = (type, agentId, payload) => socket.emit('data', JSON.stringify({
+		protocolVersion: 2, messageId: `test-${++serial}`, serverInstanceId, type, agentId, payload,
+	}) + '\n');
+	return { bridge, writes, send, connect(registry) {
+		socket.emit('connect');
+		const challenge = writes.at(-1), clientNonce = challenge.payload.clientNonce;
+		const serverNonce = Buffer.alloc(32, 7).toString('base64url');
+		send('auth_response', 'server', { replyTo: challenge.messageId, clientNonce, serverNonce,
+			proof: createBridgeAuthenticationProof(secret, 'server', { clientNonce, serverNonce, serverInstanceId }) });
+		send('hello_ack', 'server', { replyTo: writes.at(-1).messageId, authenticated: true, registry });
+		assert.equal(bridge.ready, true);
+	} };
+}
+
+const starting = (provider, name) => ({ ...bot(provider, name), schemaVersion: 1, skinVariant: 'teal',
+	state: 'STARTING', goalRevision: 1, currentGoal: 'Mine stone.', createdAtEpochMs: 1, updatedAtEpochMs: 1 });
+
+for (const refusal of [null, 'MODEL_UNAVAILABLE', 'PROVIDER_START_TIMEOUT']) {
+	test(`a bot removed before the first provider answers (${refusal ?? 'accepted'}) cannot block the next provider`, async () => {
+		const server = minecraft();
+		const game = await world([starting('claude'), starting('codex')], { server });
+		try {
+			server.send('agent_removed', 'agent-claude', { goalRevision: 1 });
+			assert.deepEqual(server.bridge.knownAgentIds, ['agent-codex']);
+			game.services.claude.rosters[0].answer(refusal ? [{ agentId: 'agent-claude', code: refusal }] : []);
+			await eventually(() => !game.registry.has('agent-claude'), 'cleanup while Codex is still waiting');
+			game.services.codex.rosters[0].answer();
+			await eventually(() => game.reconciled() || game.errors.length, 'the final roster check');
+			assert.deepEqual(game.ready(), ['agent-codex']);
+			assert.deepEqual(game.services.claude.removed, ['agent-claude']);
+			assert.deepEqual(game.sent('agent_error'), []);
+			assert.deepEqual(game.sent('agent_notice'), []);
+			assert.deepEqual(game.errors, []);
+			assert.equal(game.reconciled(), 1);
+		} finally { await game.stop(); }
+	});
+}
+
+test('a bot removed before the last provider answers cannot block another bot of the same provider', async () => {
+	const server = minecraft();
+	const game = await world([starting('claude'), starting('codex'), starting('codex', 'other')], { server });
+	try {
+		game.services.claude.rosters[0].answer();
+		await eventually(() => game.ready().length === 1);
+		server.send('agent_removed', 'agent-codex', { goalRevision: 1 });
+		game.services.codex.rosters[0].answer();
+		await eventually(() => !game.registry.has('agent-codex') && !server.bridge.inboundQueued, 'completed removal');
+		assert.deepEqual(game.ready(), ['agent-claude', 'agent-other']);
+		assert.deepEqual(game.errors, []);
+		assert.equal(game.registry.has('agent-codex'), false);
+		assert.equal(game.sent('coordinator_status').at(-1).payload.reconciled, true);
+	} finally { await game.stop(); }
+});
+
+test('reusing a removed ID during startup readies only the new registration', async () => {
+	const server = minecraft();
+	const game = await world([starting('claude'), starting('codex')], { server });
+	try {
+		server.send('agent_removed', 'agent-claude', { goalRevision: 1 });
+		server.send('agent_registered', 'agent-claude', { ...starting('claude'), goalRevision: 2 });
+		game.services.claude.rosters[0].answer();
+		await eventually(() => game.ready().length && !server.bridge.inboundQueued, 'the replacement bot ready');
+		assert.deepEqual(game.sent('agent_ready').map(({ payload }) => payload), [{ goalRevision: 2, reconciled: false }]);
+		assert.equal(game.registry.get('agent-claude')?.goalRevision, 2);
+		game.services.codex.rosters[0].answer();
+		await eventually(() => game.reconciled() || game.errors.length, 'the final roster check');
+		assert.deepEqual(game.ready(), ['agent-claude', 'agent-codex']);
+		assert.deepEqual(game.errors, []);
+	} finally { await game.stop(); }
+});
+
+test('an unknown ID error without a removal on this connection still fails the roster check', async () => {
+	const game = await world([bot('claude'), bot('codex')]);
+	try {
+		game.bridge.emit('agent_removed', { connectionEpoch: 2, agentId: 'agent-claude', payload: { goalRevision: 0 } });
+		const error = Object.assign(new Error('unexpected roster mismatch'), { code: 'UNKNOWN_AGENT' });
+		const send = game.bridge.send.bind(game.bridge);
+		game.bridge.send = (type, agentId, ...args) => {
+			if (type === 'agent_ready' && agentId === 'agent-claude') throw error;
+			return send(type, agentId, ...args);
+		};
+		game.services.claude.rosters[0].answer();
+		await settle();
+		game.services.codex.rosters[0].answer();
+		await eventually(() => game.errors.length || game.reconciled());
+		assert.deepEqual(game.errors, [error]);
+		assert.equal(game.reconciled(), 0);
+		assert.equal(game.registry.has('agent-claude'), true);
+	} finally { await game.stop(); }
+});
 
 for (const [slow, quick] of Object.entries(OTHER)) {
 	test(`${quick} bots play while ${slow} has not answered, and each bot is told once`, async () => {
@@ -186,6 +292,7 @@ test('a bot of the slow provider removed during the wait stays removed and is ne
 		assert.notEqual(game.registry.get('agent-codex'), null, 'its own provider has not answered, so removal waits');
 		game.services.codex.rosters[0].answer();
 		await eventually(() => game.registry.get('agent-codex') === null);
+		assert.deepEqual(game.ready(), ['agent-claude']);
 		assert.deepEqual(game.services.codex.removed, ['agent-codex']);
 		assert.equal(game.codexService.getAgent('agent-codex'), null);
 	} finally { await game.stop(); }
