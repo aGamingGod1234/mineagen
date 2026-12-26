@@ -608,8 +608,9 @@ function normalizeRegisteredAgent(value, field) {
 }
 
 function normalizeCatalogSnapshot(value) {
-	exactKeys(value, ['refreshedAtEpochMs', 'models', 'providers'], ['refreshedAtEpochMs', 'models'], 'catalog_snapshot');
+	exactKeys(value, ['refreshedAtEpochMs', 'models', 'providers', 'partial'], ['refreshedAtEpochMs', 'models'], 'catalog_snapshot');
 	return {
+		...(value.partial === undefined ? {} : { partial: boolean(value.partial, 'partial') }),
 		...(value.providers === undefined ? {} : { providers: boundedArray(value.providers, 'providers', 16).map(normalizeCatalogProvider) }),
 		refreshedAtEpochMs: nonnegativeInteger(value.refreshedAtEpochMs, 'refreshedAtEpochMs'),
 		models: boundedArray(value.models, 'models', MAX_CATALOG_MODELS).map((model, index) => {

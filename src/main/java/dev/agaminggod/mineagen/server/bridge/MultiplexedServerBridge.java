@@ -684,12 +684,15 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		if (!authenticated()) {
 			throw new AgentDomainException("COORDINATOR_DISCONNECTED", COORDINATOR_OFFLINE_MESSAGE);
 		}
-		if (!catalogLoaded) {
-			throw new AgentDomainException("MODEL_CATALOG_UNAVAILABLE", "AI provider model catalog has not loaded yet");
-		}
+		// Read first: a whole catalog arriving in between must not make the partial one look whole.
+		boolean whole = catalogLoaded;
 		Set<String> catalog = catalogProfiles;
 		String requestedProfile = profile.provider() + "\u0000" + profile.model() + "\u0000" + profile.reasoning();
 		if (!catalog.contains(requestedProfile)) {
+			// Until the whole catalog is here, a missing model may belong to an AI program that has not answered yet.
+			if (!whole) {
+				throw new AgentDomainException("MODEL_CATALOG_UNAVAILABLE", "AI provider model catalog has not loaded yet");
+			}
 			long providerProfileCount = catalog.stream()
 					.filter(candidate -> candidate.startsWith(profile.provider() + "\u0000"))
 					.count();
@@ -2217,7 +2220,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 
 	static List<AgentControlModelOption> decodeCatalog(JsonObject payload) {
 		try {
-			requireKeysAllowing(payload, Set.of("refreshedAtEpochMs", "models"), Set.of("providers"), "catalog_snapshot");
+			requireKeysAllowing(payload, Set.of("refreshedAtEpochMs", "models"), Set.of("providers", "partial"), "catalog_snapshot");
 			requiredLong(payload, "refreshedAtEpochMs");
 			JsonArray models = requiredArray(payload, "models", AgentControlModelOption.MAX_OPTIONS);
 			ArrayList<AgentControlModelOption> decoded = new ArrayList<>(models.size());
@@ -2281,6 +2284,16 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 
 	private void acceptCatalog(JsonObject payload) {
 		List<AgentControlModelOption> decoded = decodeCatalog(payload);
+		if (payload.has("partial") && requiredBoolean(payload, "partial")) {
+			// The AI programs that answered first: their bots may play and respawn. Everything else, the summon menu
+			// included, goes on waiting for the whole catalog, and one already here is not touched.
+			if (!catalogLoaded) {
+				HashSet<String> answered = new HashSet<>(catalogProfiles);
+				answered.addAll(profileKeys(payload.getAsJsonArray("models")));
+				catalogProfiles = Set.copyOf(answered);
+			}
+			return;
+		}
 		catalogProviders = decodeCatalogProviders(payload);
 		if (decoded.isEmpty()) {
 			synchronized (publicationLock) {
@@ -2294,7 +2307,19 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			}
 			return;
 		}
-		JsonArray models = payload.getAsJsonArray("models");
+		catalogProfiles = profileKeys(payload.getAsJsonArray("models"));
+		catalogModels = decoded;
+		catalogLoaded = true;
+		// Server-side summon suggestions read the same discovered catalog.
+		AgentControlCatalog.installRuntimeCatalog(decoded, catalogProviders);
+		catalogDiscoveryPending = false;
+		catalogDiscoveryAttempts = 0;
+		catalogDiscoveryRetryAtNanos = 0L;
+		catalogDiscoveryGeneration = 0L;
+		catalogDiscoveryFailureCode = null;
+	}
+
+	private static Set<String> profileKeys(JsonArray models) {
 		HashSet<String> profiles = new HashSet<>();
 		for (var element : models) {
 			JsonObject model = element.getAsJsonObject();
@@ -2308,16 +2333,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				profiles.add(provider + "\u0000" + wireModel + "\u0000" + normalizedEffort);
 			}
 		}
-		catalogProfiles = Set.copyOf(profiles);
-		catalogModels = decoded;
-		catalogLoaded = true;
-		// Server-side summon suggestions read the same discovered catalog.
-		AgentControlCatalog.installRuntimeCatalog(decoded, catalogProviders);
-		catalogDiscoveryPending = false;
-		catalogDiscoveryAttempts = 0;
-		catalogDiscoveryRetryAtNanos = 0L;
-		catalogDiscoveryGeneration = 0L;
-		catalogDiscoveryFailureCode = null;
+		return Set.copyOf(profiles);
 	}
 
 	private void publishCatalogDiscoveryRetry() {

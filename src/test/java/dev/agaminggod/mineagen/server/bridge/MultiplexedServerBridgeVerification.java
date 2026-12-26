@@ -184,6 +184,7 @@ public final class MultiplexedServerBridgeVerification {
 		verifyInspectionPublication(registered.getFirst().agentId());
 		verifyInspectionWireBudget(registered.getFirst().agentId());
 		verifyEmptyCatalogRequestsLiveDiscovery();
+		verifyPartialCatalogIsNotTheWholeOne();
 		verifyRegistryFramingLocal();
 		verifyRealBridgeSessionLifecycle();
 		verifyPreauthOverflowPreservesIncumbentHandshake();
@@ -925,6 +926,55 @@ public final class MultiplexedServerBridgeVerification {
 		assertEquals("Get dirt", freshPayload.get("goal").getAsString(), "paused replacement transmits new goal");
 		assertEquals(replacement.fingerprint(), freshPayload.getAsJsonObject("goalSpec").get("fingerprint").getAsString(), "paused replacement transmits its new contract");
 	}
+	/** Half a catalog lets the bots it names respawn and changes nothing else; the whole one takes over. */
+	private static void verifyPartialCatalogIsNotTheWholeOne() {
+		MultiplexedServerBridge bridge = null;
+		Path secretFile = null;
+		try {
+			String secret = "0123456789abcdef0123456789abcdef";
+			secretFile = Files.createTempFile("mineagen-partial-catalog-secret-", ".txt");
+			Files.writeString(secretFile, secret);
+			bridge = new MultiplexedServerBridge(uninitializedManager(), 0, secretFile, ServerSocket::new, System::nanoTime);
+			bridge.start();
+			BridgeEnvelopeCodec codec = new BridgeEnvelopeCodec();
+			AgentProfile claude = new AgentProfile("claude", "claude-opus-5-5", "high", "priority", Optional.empty(), 0, dev.agaminggod.mineagen.agent.AgentGameMode.SURVIVAL);
+			AgentProfile codex = new AgentProfile("codex", "gpt-5.6-sol", "high", Optional.empty(), 0);
+			String claudeModel = """
+					{"provider":"claude","id":"claude:opus","model":"claude-opus-5-5","displayName":"Opus","reasoningEfforts":["high"],"serviceTiers":[]}""";
+			String codexModel = """
+					{"provider":"codex","id":"codex:sol","model":"gpt-5.6-sol","displayName":"Sol","reasoningEfforts":["high"],"serviceTiers":["priority"]}""";
+			try (Socket socket = new Socket(MultiplexedServerBridge.LOOPBACK_HOST, bridge.boundPortForVerification());
+				 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+				socket.setSoTimeout(2_000);
+				String server = authenticate(socket, reader, codec, secret, "hello-partial-catalog").serverInstanceId();
+				MultiplexedServerBridge live = bridge;
+				for (String[] step : new String[][] {
+						{"partial", "{\"refreshedAtEpochMs\":1,\"partial\":true,\"models\":[" + claudeModel + "]}"},
+						{"second partial", "{\"refreshedAtEpochMs\":1,\"partial\":true,\"models\":[" + codexModel + "]}"},
+						{"whole", "{\"refreshedAtEpochMs\":2,\"models\":[" + claudeModel + "," + codexModel + "]}"},
+						{"late partial", "{\"refreshedAtEpochMs\":3,\"partial\":true,\"models\":[" + claudeModel + "]}"}}) {
+					writeEnvelope(socket, codec, new BridgeEnvelope(2, server, "server", "catalog_snapshot", step[0].replace(' ', '-'),
+							com.google.gson.JsonParser.parseString(step[1]).getAsJsonObject()));
+					awaitServerTaskCount(bridge, 1, step[0] + " catalog reaches the server-task handoff");
+					bridge.tick();
+					assertDoesNotThrow(() -> live.validateProfile(claude), step[0] + " catalog accepts the bot of the AI program that answered");
+					assertEquals(step[0].endsWith("partial") && !step[0].startsWith("late") ? 0 : 2, bridge.catalogModels().size(), step[0] + " catalog: only the whole one fills the summon menu");
+					if (step[0].equals("partial")) {
+						assertThrowsDomain(() -> live.validateProfile(codex), "MODEL_CATALOG_UNAVAILABLE");
+					} else {
+						assertDoesNotThrow(() -> live.validateProfile(codex), step[0] + " catalog leaves the other AI program's bot accepted");
+					}
+				}
+			}
+		} catch (Exception exception) {
+			throw new AssertionError("partial catalog verification failed", exception);
+		} finally {
+			dev.agaminggod.mineagen.control.TestCatalog.install();
+			if (bridge != null) bridge.close();
+			if (secretFile != null) secretFile.toFile().delete();
+		}
+	}
+
 	private static void verifyEmptyCatalogRequestsLiveDiscovery() {
 		MultiplexedServerBridge bridge = null;
 		Path secretFile = null;
