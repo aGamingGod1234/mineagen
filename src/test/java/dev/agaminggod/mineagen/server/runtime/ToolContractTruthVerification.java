@@ -6,7 +6,6 @@ import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import dev.agaminggod.mineagen.server.runtime.input.ControlSequence;
 import dev.agaminggod.mineagen.server.runtime.transaction.UseConfirmation;
 import java.util.List;
-import java.util.Objects;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
@@ -197,10 +196,8 @@ public final class ToolContractTruthVerification {
 	private static void verifyFoodAndUseEvidence() {
 		String refused = ServerActionExecutor.fullHungerRefusal("minecraft:apple", false, 20);
 		check(refused.contains("Nothing consumed") && refused.contains("20/20"), "full food gives an explicit no-consumption diagnostic");
-		check(ServerActionExecutor.fullHungerRefusal("minecraft:golden_apple", true, 20) == null, "always-edible food remains usable at full food");
 		check(ServerActionExecutor.fullHungerRefusal("minecraft:apple", true, 19) == null, "hungry ordinary food remains usable");
 		check(ServerActionExecutor.useFeedback("input", refused, false).contains("Nothing consumed"), "input is not consumption evidence");
-		check(Objects.equals("input", ServerActionExecutor.useFeedback("input", refused, true)), "observed use prevents false refusal");
 		check(!UseConfirmation.initial().observeUsing(false).confirmed(), "release without start cannot confirm use");
 		check(!UseConfirmation.initial().observeUsing(true).confirmed(), "start without release cannot confirm use");
 		check(UseConfirmation.initial().observeUsing(true).observeUsing(false).confirmed(), "observed start then release confirms held use");

@@ -2417,16 +2417,15 @@ test('protocol v2 preserves nullable desired block state and defers block-id mat
 	);
 });
 
-test('protocol v2 rejects retired high-level controller action types', () => {
-	for (const actionType of ['build_sequence', 'follow_entity', 'complete_goal']) {
-		assert.throws(
-			() => validateProtocolV2Payload('action_command', {
-				traceId: TRACE_ID,
-				goalRevision: 4, actionId: `retired-${actionType}`, actionType, arguments: {}, provenance: PROVENANCE,
-			}),
-			(error) => error.code === 'INVALID_ACTION' && /Unsupported action/.test(error.message),
-		);
-	}
+test('protocol v2 refuses an unknown action type and an unknown message type', () => {
+	assert.throws(
+		() => validateProtocolV2Payload('action_command', {
+			traceId: TRACE_ID,
+			goalRevision: 4, actionId: 'unknown-1', actionType: 'no_such_action', arguments: {}, provenance: PROVENANCE,
+		}),
+		(error) => error.code === 'INVALID_ACTION' && /Unsupported action/.test(error.message),
+	);
+	assert.throws(() => validateProtocolV2Payload('no_such_message', {}), { code: 'INVALID_MESSAGE_TYPE' });
 });
 
 test('protocol v2 carries an exact observed dropped-item identity to Minecraft', () => {
@@ -4015,30 +4014,6 @@ test('far-sight lava rows marked flowing or small pass wire validation and reach
 	assert.deepEqual(adaptObservation(normalized).sighted.blocks, observation.sighted.blocks);
 	observation.sighted.blocks[0].flowing = 'yes';
 	assert.throws(() => validateProtocolV2Payload('observation', observation), /flowing/);
-});
-
-test('a far-sight block row marked flowing or small passes the wire schema and reaches find', () => {
-	// An unknown key drops the whole observation as schema drift, right while the body is near it.
-	const observation = readyServerObservation();
-	observation.sighted = { blocks: [
-		{ blockId: 'minecraft:lava', count: 3, flowing: true, x: 4, y: -40, z: 9, distance: 12, bearing: 30 },
-		{ blockId: 'minecraft:lava', small: true, x: -6, y: -52, z: 2, distance: 15, bearing: -90 },
-	] };
-	const normalized = validateProtocolV2Payload('observation', observation);
-	assert.equal(normalized.sighted.blocks[0].flowing, true);
-	assert.equal(normalized.sighted.blocks[1].small, true);
-	const adapted = adaptObservation(normalized);
-	assert.equal(adapted.sighted.blocks[0].flowing, true, 'find walks to a spill instead of taking it as a pool');
-	assert.equal(adapted.sighted.blocks[1].small, true, 'find skips a pocket too small for the cast');
-	observation.sighted.blocks[0].flowing = 'yes';
-	assert.throws(() => validateProtocolV2Payload('observation', observation), /flowing/);
-});
-
-
-test('retired director script messages are rejected at the protocol boundary', () => {
-	for (const type of ['director_script_request', 'director_script_result']) {
-		assert.throws(() => validateProtocolV2Payload(type, {}), { code: 'INVALID_MESSAGE_TYPE' });
-	}
 });
 
 test('pausedBy is an optional typed action_result field behind the pausedByFacts hello capability', () => {

@@ -58,7 +58,15 @@ export function installDiskFaults() {
 				disks.get(diskName(path))?.unsynced?.add(String(path));
 				return running(path, () => write(data, ...options));
 			};
-			file.sync = async () => { const broken = failing(path, 'sync'); if (broken) return stopped(broken, 'fsync', path); await running(path, sync); disks.get(diskName(path))?.unsynced?.delete(String(path)); };
+			file.sync = async () => {
+				const broken = failing(path, 'sync');
+				if (broken) return stopped(broken, 'fsync', path);
+				const disk = disks.get(diskName(path));
+				// Only the power-cut model owns a list of writes to tear. The restarted inbox is on another disk.
+				if (disk?.mode === 'cut' && file.fd !== -1 && (flags === 'w' || flags === 'wx') && disk.unsynced?.delete(String(path))) return;
+				await running(path, sync);
+				disk?.unsynced?.delete(String(path));
+			};
 			return file;
 		},
 	});

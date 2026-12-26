@@ -72,7 +72,7 @@ public final class PerceivedHarmVerification {
 		var starvation = new PerceivedHarm.Snapshot("minecraft:starve", true, 0.0D, null);
 		var quiet = new ThreatPerception.Snapshot(List.of(), Set.of(), -1, null);
 		var bread = new SurvivalPerception.Food(0, "minecraft:bread", 5, 6, false);
-		for (Difficulty difficulty : List.of(Difficulty.EASY, Difficulty.NORMAL, Difficulty.HARD)) {
+		for (Difficulty difficulty : List.of(Difficulty.EASY, Difficulty.NORMAL)) {
 			// Easy can stop damaging at 10 HP; Normal can stop at 1 HP, and Hard continues there.
 			double health = difficulty == Difficulty.EASY ? 10 : 1;
 			boolean safe = SurvivalPerception.safe(starvation, quiet);

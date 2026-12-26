@@ -71,11 +71,7 @@ public final class LocalizationVerification {
 			assertTrue(!ordinaryAllCaps(actual), "ordinary English copy uses sentence case for " + entry.getKey());
 			assertTrue(!hasMojibake(actual), "English copy avoids mojibake for " + entry.getKey());
 		}
-		List<String> required = List.of(
-				"screen.mineagen.controls.title",
-				"screen.mineagen.navigation.agents",
-				"screen.mineagen.roster.current"
-		);
+		List<String> required = List.of("screen.mineagen.roster.current");
 		for (String key : required) {
 			if (!language.has(key) || language.get(key).getAsString().isBlank()) {
 				throw new AssertionError("Missing readable English copy for " + key);

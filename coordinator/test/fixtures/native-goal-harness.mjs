@@ -73,27 +73,6 @@ export function codedError(code, message = code) {
 	return Object.assign(new Error(message), { code });
 }
 
-export function woodenPickaxeFaultScenario() {
-	const craft = (recipeId) => ({ kind: 'action', actionType: 'craft_inventory', arguments: { recipeId, count: 1, timeoutMs: 1_000 } });
-	const mine = (x) => ({ kind: 'action', actionType: 'break_block', arguments: { x, y: 64, z: 0, expectedBlockId: 'minecraft:oak_log', timeoutMs: 1_000 } });
-	return {
-		goal: DEFAULT_GOAL,
-		initialBlocks: { '0,64,0': 'minecraft:oak_log', '1,64,0': 'minecraft:oak_log', '2,64,0': 'minecraft:oak_log', '1,63,1': 'minecraft:stone' },
-		turns: [
-			['mine'], codedError('PLANNING_TIMEOUT'), ['observe'], ['move_to'], ['pick_up_item'],
-			[mine(1), 'pick_up_item'], [mine(2), 'pick_up_item'],
-			[craft('minecraft:oak_planks'), craft('minecraft:oak_planks'), craft('minecraft:oak_planks')],
-			[craft('minecraft:crafting_table')],
-			[{ kind: 'action', actionType: 'place_block', arguments: { x: 1, y: 64, z: 1, face: 'up', itemId: 'minecraft:crafting_table' } }],
-			[craft('minecraft:stick')], ['craft_table'], ['finish'],
-		],
-		actionResults: ['SUCCEEDED', 'PATH_BLOCKED', 'SUCCEEDED'],
-		moveDropBeforePickup: true,
-		disconnectAtAction: 3,
-		completionResults: [true],
-	};
-}
-
 export function createNativeGoalHarness(scenario = {}) {
 	const normalized = normalizeScenario(scenario);
 	const registry = new AgentRegistry({ agentCap: 1, queueCap: 4 });

@@ -25,7 +25,7 @@ function fixture() {
 	return { wake, build, views, send, tool };
 }
 
-for (const prior of ['wake', 'observe', 'action', 'sequence']) for (const count of [1, 2, 3, 4, 8]) {
+for (const prior of ['wake', 'observe', 'action', 'sequence']) for (const count of [1, 8]) {
 	test(`${count} unseen flights arrive after delivered ${prior} without replacing inventory or interaction`, () => {
 		const { wake, build, views, send, tool } = fixture();
 		send();

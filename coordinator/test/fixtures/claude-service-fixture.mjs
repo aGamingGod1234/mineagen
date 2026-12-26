@@ -76,8 +76,7 @@ async function harness(script = {}, overrides = {}, dependencies = {}) {
 	const root = await mkdtemp(path.join(tmpdir(), 'claude-service-'));
 	const children = [];
 	const toolServer = new ClaudeToolServer();
-	const ProviderService = dependencies.ProviderService ?? ClaudeProviderService;
-	const service = new ProviderService({
+	const service = new ClaudeProviderService({
 		provider: 'claude',
 		cwd: root,
 		runtimeRoot: path.join(root, 'claude'),

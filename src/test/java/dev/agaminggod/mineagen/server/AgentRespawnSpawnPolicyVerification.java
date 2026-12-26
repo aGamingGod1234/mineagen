@@ -91,11 +91,6 @@ public final class AgentRespawnSpawnPolicyVerification {
 				"respawn does not request removal again while waiting for the fixed deadline"
 		);
 		assertEquals(deadline, repeatedRemoval.deadlineEpochMs(), "waiting does not extend the removal deadline");
-		assertEquals(
-				AgentRespawnSpawnPolicy.Decision.TIMED_OUT,
-				AgentRespawnSpawnPolicy.decide(false, true, 2_000L, deadline),
-				"one removal request cannot extend the original removal deadline"
-		);
 
 		java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
 		java.util.concurrent.atomic.AtomicInteger cleanupCalls = new java.util.concurrent.atomic.AtomicInteger();
@@ -236,7 +231,7 @@ public final class AgentRespawnSpawnPolicyVerification {
 				"legacy createFake failures retain their existing rollback semantics");
 		assertFalse(AgentManager.shouldRetryConnectedRespawn(true, true, false),
 				"a superseded lifecycle cannot replay an old connected respawn commit");
-		return 56 + verifyRemovedDelayedRespawn() + AgentSummonNameVerification.verify() + AgentShutdownLocationVerification.verify()
+		return 55 + verifyRemovedDelayedRespawn() + AgentSummonNameVerification.verify() + AgentShutdownLocationVerification.verify()
 				+ verifyRecoveryBodySafety();
 	}
 

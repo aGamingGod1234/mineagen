@@ -19,7 +19,7 @@ export const HEAVY_TEST_WEIGHTS = Object.freeze({
 	'test/quality-fixture-exit.test.mjs': 12,
 	'test/checkpoint-batch-outages.test.mjs': 11,
 	'test/checkpoint-batch-signal-budget.test.mjs': 10,
-	'test/long-harness.test.mjs': 10,
+	'test/long-harness.test.mjs': 3,
 	'test/checkpoint-batch-claude.test.mjs': 9,
 	'test/fixture-stage-secret.test.mjs': 9,
 	'test/g04-finding-regressions.test.mjs': 8,
@@ -47,7 +47,11 @@ export const HEAVY_TEST_WEIGHTS = Object.freeze({
 // Seconds: each file alone in its process on a Windows CI runner on 26 December 2026, with the temporary folder on the
 // faster disk. Every file that takes 3 s or longer is listed: an unlisted slow one hides in a batch and holds up its shard.
 export const WINDOWS_HEAVY_TEST_WEIGHTS = Object.freeze({
-	'test/messages-saved-together.test.mjs': 92,
+	// The former 92 s inbox file is now three files. Split its weight by their relative Linux
+	// runtimes until fresh Windows measurements are available. These are scheduling estimates.
+	'test/messages-saved-together.test.mjs': 8,
+	'test/power-cuts-new-way.test.mjs': 53,
+	'test/power-cuts-old-way.test.mjs': 31,
 	'test/claude-service.test.mjs': 48,
 	'test/portal-stock-gate.test.mjs': 48,
 	'test/rough-line.test.mjs': 45,
@@ -168,6 +172,14 @@ const ISOLATE_PATTERN = /\b(?:countWork\w*|process\.chdir|syncBuiltinESMExports|
 const ISOLATED_TEST_FILES = new Set([
 	'test/trace-writer.test.mjs',
 	'test/recovery-real-process.test.mjs',
+	'test/rough-line.test.mjs',
+	// These files install disk faults through a helper, outside the source scanned by ISOLATE_PATTERN.
+	'test/messages-saved-together.test.mjs',
+	'test/power-cuts-new-way.test.mjs',
+	'test/power-cuts-old-way.test.mjs',
+	'test/rough-disk.test.mjs',
+	'test/rough-refused-files.test.mjs',
+	'test/rough-repairs.test.mjs',
 ]);
 
 function parseConcurrencyFlag(args) {

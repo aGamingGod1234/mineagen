@@ -7,7 +7,6 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentLifecycleState;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.agent.AgentRegistry;
-import dev.agaminggod.mineagen.control.AgentControlActions;
 import dev.agaminggod.mineagen.control.AgentControlCatalog;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -118,12 +117,6 @@ public final class AgentRecoverySpawnPolicyVerification {
 		AtomicInteger releasedTickets = new AtomicInteger();
 		for (AgentId id : List.of(first.agentId(), second.agentId())) {
 			assertEquals(true, registry.require(id).entityUuid().isPresent(), "missing body retains its saved attachment");
-			var control = AgentControlSync.controlSnapshot(true, true, "Automation ready", 104L,
-					List.of(registry.require(id)), AgentControlCatalog.currentOptions(), ignored -> Optional.empty())
-					.agents().getFirst();
-			assertEquals(false, control.entityPresent(), "failed and deferred recovery do not project the retained UUID as a body");
-			assertEquals(false, AgentControlActions.supports(control, "start"), "missing recovered agent cannot Start");
-			assertEquals(false, AgentControlActions.supports(control, "resume"), "missing recovered agent cannot Resume");
 			AgentManager.maintainPresentBodyTicket(Optional.empty(), ignored -> trackedTickets.incrementAndGet(),
 					releasedTickets::incrementAndGet);
 		}

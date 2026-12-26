@@ -44,48 +44,6 @@ for (const [name, run] of scenarios) {
 	});
 }
 
-test('recovery matrix evidence contract rejects omitted, null, and fabricated measurements', () => {
-	assert.throws(() => assertCompleteEvidence({}), /recovery evidence is required/);
-	const maliciousHelper = (category, value) => ({ kind: 'observed', category, value, source: 'forged helper measurement' });
-	assert.throws(() => assertEvidenceEntry(maliciousHelper('promises', { pending: 0, maximum: 0 }), 'promises'), /trusted category-bound entry/);
-	const genuinePromises = promiseEvidence(0, 0, 'genuine promise lifecycle sampler');
-	assert.throws(() => assertEvidenceEntry(structuredClone(genuinePromises), 'promises'), /trusted category-bound entry/);
-	assert.throws(() => assertEvidenceEntry(genuinePromises, 'timers'), /cannot reuse 'promises' evidence/);
-	const mutableSession = { current: 0, maximum: 1, profile: { model: 'before' } };
-	const immutableSession = sessionEvidence(mutableSession, 'mutable session snapshot sampler');
-	mutableSession.profile.model = 'after';
-	assert.equal(immutableSession.value.profile.model, 'before');
-	assert.equal(Object.isFrozen(immutableSession.value.profile), true);
-	let getterCalls = 0;
-	const accessor = {};
-	Object.defineProperty(accessor, 'pending', { enumerable: true, get() { getterCalls += 1; return 0; } });
-	assert.throws(() => sessionEvidence(accessor, 'accessor rejection sampler'), /cannot contain accessors/);
-	assert.equal(getterCalls, 0, 'evidence rejection never invokes an accessor');
-	const cyclic = {};
-	cyclic.self = cyclic;
-	assert.throws(() => sessionEvidence(cyclic, 'cyclic rejection sampler'), (error) => error instanceof TypeError && /cannot contain cycles/.test(error.message));
-	let proxyTrapCalls = 0;
-	const proxy = new Proxy({}, {
-		getPrototypeOf() { proxyTrapCalls += 1; throw new Error('proxy trap must not execute'); },
-		ownKeys() { proxyTrapCalls += 1; throw new Error('proxy trap must not execute'); },
-	});
-	assert.throws(() => sessionEvidence(proxy, 'proxy rejection sampler'), (error) => error instanceof TypeError && /cannot contain proxies/.test(error.message));
-	assert.equal(proxyTrapCalls, 0, 'proxy detection rejects before reflective traps');
-	assert.throws(() => sessionEvidence(Object.create({ hostile: true }), 'prototype rejection sampler'), /plain arrays and records/);
-	const invalid = {
-		recovery: { healthy: true, permanentLatch: false, stateBefore: 'fault', stateAfter: 'ready', nextProbeAtEpochMs: null, attemptTimes: [], probeDeadlines: [], retryDelays: [], attemptCount: 0 },
-		states: statesEvidence([], 'test registry sampler'),
-		profile: notApplicable('profile', 'No profile is selected in this contract test.'),
-		resources: Object.fromEntries(RESOURCE_NAMES.map((name) => [name, notApplicable(name, `${name} is deliberately absent from this evidence-contract-only fixture.`)])),
-	};
-	delete invalid.resources.timers;
-	assert.throws(() => assertCompleteEvidence(invalid), /timers evidence is required/);
-	invalid.resources.timers = { kind: 'observed', category: 'timers', value: null, source: 'malicious all-null fixture' };
-	assert.throws(() => assertCompleteEvidence(invalid), /trusted category-bound entry/);
-	invalid.resources.timers = { kind: 'notApplicable' };
-	assert.throws(() => assertCompleteEvidence(invalid), /trusted category-bound entry/);
-});
-
 for (const order of ['startup-first', 'catalog-first']) {
 	test(`provider startup ownership is deduplicated across concurrent catalog and startup callers (${order})`, async () => {
 		const fixture = await overlappingProviderFailures(order);

@@ -9,7 +9,7 @@ import {readFile,writeFile,mkdir,readdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {boot,fixtureTickRate} from './watch-replay.mjs';
-import {damageCounter,recordDamageEvidence} from './lib/damage-counter.mjs';
+import {damageCounter,recordDamageEvidence,requiredDeathCount} from './lib/damage-counter.mjs';
 import {applyQualitySetup,activateQualitySetup} from '../../coordinator/src/benchmark/quality-scenarios.mjs';
 import {parseInventory,parseEquipment} from '../../coordinator/src/benchmark/checkpoint.mjs';
 import {Observer} from './run-scenarios.mjs';
@@ -135,7 +135,7 @@ try{
  await s.fastRate();
  r.safety={samples:[],wallMs:0,ticks:0};const begin=now(),wall0=Date.now(),timer=await s.gameTimer(),tick0=number(await s.command('time query gametime'));
  while(!spawnControl&&(now()-begin<60000||r.safety.ticks<1200)){
-  const health=number(await s.command(`data get entity ${AGENT} Health`));const deaths=number(await s.command(`scoreboard players get ${AGENT} qo_death`))||0;
+  const health=number(await s.command(`data get entity ${AGENT} Health`));const deaths=await requiredDeathCount(text=>s.command(text),AGENT);
   r.safety.samples.push({ms:now()-begin,health,deaths,pos:pos(await s.command(`data get entity ${AGENT} Pos`))});
   if(!health||deaths)throw new Error('Unsafe start: body died during 60-second idle');
   r.safety.ticks=number(await s.command('time query gametime'))-tick0;if(Date.now()-wall0>180000)throw new Error('Safety window did not advance 1200 ticks');await s.clock.sleep(2000);
