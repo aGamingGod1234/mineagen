@@ -199,6 +199,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private final LongSupplier nanoTime;
 	/** System.nanoTime of the last tick start; 0 before the first. */
 	private volatile long lastTickNanos;
+	/** When an empty dedicated server last ran a tick of its {@code pause-when-empty-seconds} pause; 0 before the first. */
+	private volatile long lastEmptyPauseTickNanos;
 	private final GoalVerificationDedupe goalVerifications;
 	private final BoundedServerTaskQueue serverTasks = new BoundedServerTaskQueue(
 			SERVER_TASK_BULK_CAP + SERVER_TASK_URGENT_RESERVE + SERVER_TASK_CONTROL_RESERVE,
@@ -423,6 +425,14 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		lastTickNanos = System.nanoTime();
 		flushPublicChat();
 		drainServerTasks();
+	}
+
+	/**
+	 * One tick of vanilla's empty-server pause, in which no world tick runs. Coordinator work stays queued for the first
+	 * world tick after it, as in a single-player pause; server thread only.
+	 */
+	public void emptyPauseTick() {
+		lastEmptyPauseTickNanos = System.nanoTime();
 	}
 
 	public void endTick() {
@@ -1009,7 +1019,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private volatile boolean pauseAnnounced;
 
 	/**
-	 * Announces a single-player pause start or end at once as an unprompted heartbeat; waiting for the next heartbeat
+	 * Announces a pause's start or end at once as an unprompted heartbeat; waiting for the next heartbeat
 	 * reply would let a program with seconds left time out before the coordinator held its deadline.
 	 */
 	private void pauseWatchLoop() {
@@ -1020,8 +1030,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				Thread.currentThread().interrupt();
 				return;
 			}
-			net.minecraft.server.MinecraftServer server = manager == null ? null : manager.server();
-			announcePause(server != null && server.isPaused());
+			announcePause(serverPaused());
 		}
 	}
 
@@ -1034,23 +1043,41 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
+	/**
+	 * Whether the world stands still on purpose: a single-player pause, or a dedicated server with nobody on it. Vanilla's
+	 * isPaused() covers only the first. The second counts only while its pause ticks keep coming, so a server that hangs
+	 * during it is reported as not ticking again.
+	 */
+	private boolean serverPaused() {
+		net.minecraft.server.MinecraftServer server = manager == null ? null : manager.server();
+		if (server != null && server.isPaused()) return true;
+		long emptyPauseTick = lastEmptyPauseTickNanos;
+		return emptyPauseTick != 0L && emptyPauseTick - lastTickNanos > 0L
+				&& (System.nanoTime() - emptyPauseTick) / 1_000_000L < HEARTBEAT_DIRECT_AFTER_MS;
+	}
+
+	/** The newest world tick, or empty-pause tick if that is later: either shows the server thread is alive. */
+	private long lastServerThreadNanos() {
+		long worldTick = lastTickNanos;
+		long emptyPauseTick = lastEmptyPauseTickNanos;
+		return emptyPauseTick != 0L && emptyPauseTick - worldTick > 0L ? emptyPauseTick : worldTick;
+	}
+
 	/** Without a tick this long, a heartbeat is answered off the server thread (see {@link #accept}). */
 	static final long HEARTBEAT_DIRECT_AFTER_MS = 5_000L;
 
 	private boolean answersHeartbeatOffThread() {
 		long last = lastTickNanos;
 		if (last == 0L) return false;
-		net.minecraft.server.MinecraftServer server = manager == null ? null : manager.server();
-		return server != null && server.isPaused() || (System.nanoTime() - last) / 1_000_000L >= HEARTBEAT_DIRECT_AFTER_MS;
+		return serverPaused() || (System.nanoTime() - last) / 1_000_000L >= HEARTBEAT_DIRECT_AFTER_MS;
 	}
 
 	JsonObject heartbeatPayload() {
-		net.minecraft.server.MinecraftServer server = manager == null ? null : manager.server();
-		return heartbeatPayload(server != null && server.isPaused());
+		return heartbeatPayload(serverPaused());
 	}
 
 	JsonObject heartbeatPayload(boolean paused) {
-		long last = lastTickNanos;
+		long last = lastServerThreadNanos();
 		long ageMs = last == 0L ? 0L : Math.max(0L, (System.nanoTime() - last) / 1_000_000L);
 		JsonObject payload = new JsonObject();
 		payload.addProperty("tickAgeMs", ageMs);

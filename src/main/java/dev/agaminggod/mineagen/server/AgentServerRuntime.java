@@ -446,6 +446,13 @@ public final class AgentServerRuntime {
 		AgentInputRuntime.tick(server);
 	}
 
+	/** Called for each tick of vanilla's empty-server pause, which fires no Fabric tick event; server thread only. */
+	public static void emptyPauseTick(MinecraftServer server) {
+		if (!ACTIVE_SERVERS.contains(server)) return;
+		MultiplexedServerBridge bridge = bridge(server);
+		if (bridge != null) bridge.emptyPauseTick();
+	}
+
 	private static void endTick(MinecraftServer server) {
 		// First, so the operator's view of this tick's physics is not held behind the bridge work below.
 		PovSessionRuntime.endTick(server);

@@ -1968,6 +1968,7 @@ public final class MultiplexedServerBridgeVerification {
 						assertTrue("heartbeat".equals(paused.type()) && paused.payload().get("paused").getAsBoolean(), "the pause is announced at once");
 						BridgeEnvelope resumed = codec.decode(reader.readLine());
 						assertTrue("heartbeat".equals(resumed.type()) && !resumed.payload().get("paused").getAsBoolean(), "one announcement per change, then the resume");
+						verifyEmptyServerPause(bridge, lastTick, socket, reader, codec, hello.serverInstanceId());
 					}
 				}
 			} catch (Exception exception) {
@@ -1977,6 +1978,43 @@ public final class MultiplexedServerBridgeVerification {
 				deleteIfExists(secretFile);
 			}
 		}
+	}
+
+	/**
+	 * Vanilla's pause of a server with nobody on it runs its own tick instead of a world tick and leaves isPaused() false.
+	 * It is told as a pause while those ticks keep coming, and as a server that stopped ticking once they stop.
+	 */
+	private static void verifyEmptyServerPause(MultiplexedServerBridge bridge, java.lang.reflect.Field lastTick, Socket socket,
+			BufferedReader reader, BridgeEnvelopeCodec codec, String serverInstanceId) throws Exception {
+		java.lang.reflect.Field emptyPauseTick = MultiplexedServerBridge.class.getDeclaredField("lastEmptyPauseTickNanos");
+		emptyPauseTick.setAccessible(true);
+		long minuteAgo = System.nanoTime() - 60_000_000_000L;
+		lastTick.setLong(bridge, minuteAgo);
+		assertTrue(!bridge.heartbeatPayload().get("paused").getAsBoolean(), "a server with no tick and no pause tick is not paused");
+		bridge.emptyPauseTick();
+		JsonObject paused = nextHeartbeat(reader, codec);
+		assertTrue(paused.get("paused").getAsBoolean(), "the empty server's pause is announced unprompted");
+		writeEnvelope(socket, codec, new BridgeEnvelope(2, serverInstanceId, "server", "heartbeat", "empty-pause", new JsonObject()));
+		JsonObject answered = nextHeartbeat(reader, codec);
+		assertTrue(answered.get("paused").getAsBoolean() && answered.get("tickAgeMs").getAsLong() < 5_000L,
+				"a heartbeat during the pause says paused, with the age of the last pause tick");
+		// The server thread hangs during the pause: its pause ticks stop, and the age counts from the last of them.
+		emptyPauseTick.setLong(bridge, System.nanoTime() - 16_000_000_000L);
+		JsonObject hung = nextHeartbeat(reader, codec);
+		assertTrue(!hung.get("paused").getAsBoolean() && hung.get("tickAgeMs").getAsLong() >= 16_000L,
+				"an empty server that hangs is reported as not ticking, not as paused");
+		// Somebody joins: the first world tick is newer than the last pause tick.
+		bridge.emptyPauseTick();
+		assertTrue(nextHeartbeat(reader, codec).get("paused").getAsBoolean(), "the pause ticks run again");
+		lastTick.setLong(bridge, System.nanoTime());
+		assertTrue(!nextHeartbeat(reader, codec).get("paused").getAsBoolean(), "the first world tick ends the pause");
+	}
+
+	private static JsonObject nextHeartbeat(BufferedReader reader, BridgeEnvelopeCodec codec) throws java.io.IOException {
+		BridgeEnvelope next = codec.decode(reader.readLine());
+		for (int skipped = 0; !"heartbeat".equals(next.type()) && skipped < 8; skipped++) next = codec.decode(reader.readLine());
+		assertEquals("heartbeat", next.type(), "a heartbeat follows");
+		return next.payload();
 	}
 
 	private static void verifyPlanFactsWireCapability() {
