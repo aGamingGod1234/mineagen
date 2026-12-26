@@ -50,6 +50,7 @@ import net.minecraft.world.phys.Vec3;
  * discard and sealFluids options. Damage, hostiles, lava contact and unsafe landings still hand control back.
  */
 public final class ServerDigController implements ServerController {
+	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(ServerDigController.class);
 	public enum Pattern {
 		STAIRS_DOWN("stairs_down"), STEEP_DOWN("steep_down"), STAIRS_UP("stairs_up"), TUNNEL("tunnel"), SHAFT("shaft");
 
@@ -160,6 +161,13 @@ public final class ServerDigController implements ServerController {
 
 	private Pattern pattern;
 	private boolean inferDirection;
+	/** dig.steepWhenShort: a dig down whose order names no shape may go on in steep steps; the level where the first began. */
+	private boolean steepWhenShort;
+	/** Said once in the log each time a way out is missing. */
+	private boolean steepRefused;
+	private Integer steepFromY;
+	/** Where the steep steps last went back to stairs, or null while they go on. */
+	private Integer steepToY;
 	/** The shape being dug now: the requested pattern, or steep_down once a shaft passes maxShaftY. */
 	private Pattern active;
 	/** A shaft goes on as steep_down at or below this y, where lava lakes and aquifer lava are common. */
@@ -573,6 +581,7 @@ public final class ServerDigController implements ServerController {
 			started = true;
 			startY = player.blockPosition().getY();
 			if (inferDirection) { pattern = Pattern.parse(null, targetY, startY); active = pattern; }
+			steepWhenShort = inferDirection && pattern == Pattern.STAIRS_DOWN && DigSteepWhenShort.enabled();
 			// A pattern going the wrong way would count as there at once with nothing mined: refuse it.
 			if (targetY != null && pattern != Pattern.TUNNEL && (pattern.down() ? targetY > startY : targetY < startY))
 				return TickResult.failed("INVALID_DIG_GOAL", summary(player, "Stopped: " + pattern.wireName() + " goes " + (pattern.down() ? "down" : "up")
@@ -985,6 +994,7 @@ public final class ServerDigController implements ServerController {
 			active = Pattern.STEEP_DOWN;
 			shaftEndY = feet.getY();
 		}
+		if (steepWhenShort && (active == Pattern.STAIRS_DOWN || active == Pattern.STEEP_DOWN)) steepWhenShort(player);
 		if (active == Pattern.SHAFT) {
 			TickResult shaft = planShaft(player);
 			if (shaft != null) return shaft;
@@ -1022,6 +1032,29 @@ public final class ServerDigController implements ServerController {
 		phaseTicks = 0;
 		phase = Phase.MINE;
 		return mine(player);
+	}
+
+	/** dig.steepWhenShort: the shape of the next step down, by what the order still allows. */
+	private void steepWhenShort(ServerPlayer player) {
+		long elapsed = dev.agaminggod.mineagen.server.runtime.GameClock.nowMs() - startedAt;
+		int levels = feet.getY() - targetY;
+		int across = (targetX == null ? 0 : Math.abs(targetX - feet.getX())) + (targetZ == null ? 0 : Math.abs(targetZ - feet.getZ()));
+		boolean steep = DigSteepWhenShort.steep(active == Pattern.STEEP_DOWN, detourSteps > 0, levels, across, maxBlocks - blocksMined, timeoutMs - elapsed,
+				DigSteepWhenShort.msABlock(blocksMined, elapsed));
+		if (steep) {
+			int bag = TravelBuilder.blocksOnHotbar(player) + TravelBuilder.blocksOffHotbar(player);
+			boolean above = dev.agaminggod.mineagen.server.perception.OwnThingsAbove.above(player, feet, targetY);
+			steep = DigSteepWhenShort.waysOut(above, (steepFromY == null ? feet.getY() : steepFromY) - targetY, bag);
+			if (!steep && !steepRefused) LOGGER.info("DIG_STEEP kept_stairs at={} levels={} bag={} ownThingsAbove={}", cell(feet), levels, bag, above);
+			steepRefused = !steep;
+		}
+		if (steep != (active == Pattern.STEEP_DOWN)) {
+			LOGGER.info("DIG_STEEP {} at={} levels={} blocks={} ms={} mined={}", steep ? "on" : "off", cell(feet), levels, maxBlocks - blocksMined,
+					timeoutMs - elapsed, blocksMined);
+		}
+		active = steep ? Pattern.STEEP_DOWN : Pattern.STAIRS_DOWN;
+		if (steep && steepFromY == null) steepFromY = feet.getY();
+		if (steepFromY != null) steepToY = steep ? null : steepToY == null ? (Integer) feet.getY() : steepToY;
 	}
 
 	/** Pickaxe uses a lava search keeps for the work at depth after the way down; the coordinator's stair budget keeps the same. */
@@ -3047,6 +3080,7 @@ public final class ServerDigController implements ServerController {
 		StringBuilder text = new StringBuilder(headline).append(". At ").append(cell(at)).append(", ").append(pattern.wireName())
 				.append(twoColumn ? " (two columns, checks each floor)" : "")
 				.append(shaftEndY != null ? " to y" + shaftEndY + " then steep_down" : "")
+				.append(steepFromY != null ? " with steep steps from y" + steepFromY + (steepToY == null ? " on" : " to y" + steepToY) + " to stay inside the order's limits (they cannot be walked back up)" : "")
 				.append(" heading ").append(heading == null ? "none" : heading.getName()).append("; ").append(blocksMined).append(" blocks mined in ")
 				.append(steps).append(" steps over ").append(seconds).append(" s (y").append(startY).append(" to y").append(at.getY()).append(')');
 		if (!minedCounts.isEmpty()) text.append("; mined ").append(counts(minedCounts));
