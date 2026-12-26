@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +48,73 @@ test('a failure line, a dead process and the timeout each have their own answer'
 	assert.match(slow.out, /still running after 1 s/);
 });
 
+const intermediate = 'Client mixin verification passed (18 checks); Minecraft client main was not invoked.\n';
+
+test('a running build can pass a client check before failing. Only an explicit signal returns early', { skip }, async t => {
+	const file = path.join(folder(t), "builder's log");
+	writeFileSync(file, intermediate + "it's ready\n");
+	const args = [file, '--pid', String(process.pid), '--timeout', '1'];
+	const [pending, ready, failed] = await Promise.all([
+		wait([...args, '--match', 'passed|finished']),
+		wait([...args, '--match', "^it's ready$", '--signal']),
+		wait([...args, '--match', 'passed', '--fail', "^it's ready$", '--signal']),
+	]);
+	assert.equal(pending.code, 3, pending.out);
+	assert.equal(ready.code, 0, ready.out);
+	assert.equal(failed.code, 1, failed.out);
+
+	const dead = spawnSync('sh', ['-c', 'exit 9']).pid;
+	const result = await wait([file, '--pid', String(dead), '--match', 'passed|finished', '--timeout', '2']);
+	assert.equal(result.code, 1, result.out);
+});
+
+test('only an exact final status for the requested job can confirm success', { skip }, async t => {
+	const dir = folder(t);
+	const cases = [
+		['wait-for-exit run.1 0', 0],
+		['wait-for-exit run.1 7', 1],
+		['wait-for-exit runX1 0', 1],
+		['wait-for-exit run.1 0\nrun failed', 1],
+		['wait-for-exit run.1 0 trailing', 1],
+		['', 1],
+	];
+	const dead = spawnSync('sh', ['-c', 'exit 0']).pid;
+	await Promise.all(cases.map(async ([last, expected], i) => {
+		const file = path.join(dir, `job's log ${i}`);
+		writeFileSync(file, intermediate + last + '\n');
+		const result = await wait([file, '--job', 'run.1', '--pid', String(dead), '--timeout', '2']);
+		assert.equal(result.code, expected, result.out);
+	}));
+});
+
+test('Linux recognizes an unreaped failure and reads the final write before deciding', { skip: process.platform !== 'linux' }, async t => {
+	const file = path.join(folder(t), 'log');
+	for (const [last, status, expected] of [['', 9, 1], ['wait-for-exit build 9', 9, 1], ['wait-for-exit build 0', 0, 0]]) {
+		const child = spawn('sh', ['-c', 'printf "%s\\n" "$1" > "$2"; exit "$3"', 'sh', intermediate + last, file, String(status)]);
+		const exited = once(child, 'exit');
+		// Keep the event loop blocked so it cannot reap this child until the waiter answers.
+		const result = spawnSync(process.execPath, [script, file, '--job', 'build', '--pid', String(child.pid), '--timeout', '2'], { encoding: 'utf8', timeout: 10_000 });
+		assert.match(readFileSync(`/proc/${child.pid}/status`, 'utf8'), /^State:\s+Z/m);
+		assert.equal((await exited)[0], status);
+		assert.equal(result.status, expected, result.stdout + result.stderr);
+	}
+});
+
+test('a stopped writer can resume, so even a success line must wait for exit', { skip: process.platform !== 'linux' }, async t => {
+	const file = path.join(folder(t), 'log');
+	writeFileSync(file, 'wait-for-exit build 0\n');
+	const child = spawn('sh', ['-c', 'kill -STOP $$; exit 0']);
+	t.after(() => child.kill('SIGKILL'));
+	const args = [file, '--job', 'build', '--pid', String(child.pid), '--timeout', '1'];
+	const stopped = await wait(args);
+	assert.match(readFileSync(`/proc/${child.pid}/status`, 'utf8'), /^State:\s+T/m);
+	assert.equal(stopped.code, 3, stopped.out);
+	const exited = once(child, 'exit');
+	child.kill('SIGCONT');
+	assert.equal((await exited)[0], 0);
+	assert.equal((await wait(args)).code, 0);
+});
+
 test('a machine is asked over one connection, and a lost one is not an answer about the job', { skip }, async t => {
 	const dir = folder(t), file = path.join(dir, 'log'), calls = path.join(dir, 'calls');
 	writeFileSync(file, 'done\n');
@@ -64,5 +132,11 @@ test('a machine is asked over one connection, and a lost one is not an answer ab
 
 test('wrong arguments stop at once', { skip }, async t => {
 	const file = path.join(folder(t), 'log');
-	for (const args of [[file], ['--match', 'x'], [file, '--match', '(open'], [file, '--match', 'x', '--timeout', 'soon'], [file, '--match', 'x', '--pid', '1; true']]) assert.equal((await wait(args)).code, 2, args.join(' '));
+	const invalid = [
+		[file], ['--match', 'x'], [file, '--match', '(open'], [file, '--match', 'x', '--timeout', 'soon'],
+		[file, '--match', 'x', '--pid', '1; true'], [file, '--match', 'x', '--signal'],
+		[file, '--job', 'build'], [file, '--job', 'build', '--pid', '1', '--match', 'x'],
+		[file, '--job', 'build', '--pid', '1', '--signal'], [file, '--pid', '1', '--job', 'bad id'],
+	];
+	for (const args of invalid) assert.equal((await wait(args)).code, 2, args.join(' '));
 });

@@ -1,38 +1,49 @@
 #!/usr/bin/env node
-// Waits for a job and returns within about a second of its end, where a fixed `sleep` returns when the sleep is over.
-//
-//   node scripts/wait-for.mjs FILE --match REGEX [--fail REGEX] [--pid PID] [--boat ID] [--timeout SECONDS] [--tail LINES]
-//
-//   --match    the job is done when a line of FILE matches (grep -E); FILE may not exist yet
-//   --fail     the job has failed when a line matches; looked for before --match
-//   --pid      the job has failed when this process is gone and no line matched, so a crash does not wait for the timeout
-//   --boat     FILE and PID are on this boat machine; one connection waits there instead of one for each look
-//   --timeout  default 540, under the 10 minutes an agent's command may take; call again to go on waiting
+//   --job ID   after PID exits, require the wrapper's last line to be "wait-for-exit ID 0" (see AGENTS.md)
+//   --match    watch for a line matching a grep -E pattern. With PID, check only the last line after exit.
+//   --signal   with --match and --pid, return on a matching line even while PID runs (e.g. server ready)
+//   --fail     a matching line anywhere in the file takes priority over --match
+//   --pid      fail if this process ends without the requested evidence. PID alone cannot tell us its exit code.
+//   --boat     FILE and PID are on this boat machine. One connection waits there.
+//   --timeout  default 540 seconds. Call again to go on waiting.
 //   --tail     how many of the last lines to print at the end (default 20)
 //
-// Exit: 0 done, 1 failed, 2 wrong arguments, 3 still running at the timeout, 4 the connection to the machine was lost.
+// Exit: 0 requested result seen, 1 failure or missing result, 2 wrong arguments, 3 timeout, 4 wait or connection lost.
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+const USAGE = 'node scripts/wait-for.mjs FILE (--job ID --pid PID | --match REGEX [--fail REGEX] [--pid PID [--signal]]) [--boat ID] [--timeout SECONDS] [--tail LINES]';
 const quote = value => `'${String(value).replaceAll("'", `'\\''`)}'`;
 
 const ANSWER = /(?:^|\n)wait-for-answer (\d)\s*$/;
 
+// A zombie still has a PID and accepts kill -0. Stopped processes (T/t) can resume and are still alive.
+function checkProcess(pid) {
+	if (!pid) return ':';
+	return `if grep -qE '^State:[[:space:]]+[ZXx]' /proc/${pid}/status 2>/dev/null; then gone=1
+	elif [ ! -d /proc/${pid} ] && ! kill -0 ${pid} 2>/dev/null; then gone=1; fi`;
+}
+
 /**
- * The wait as one POSIX shell script. The process is looked at before the file, so what it wrote last is still read. The
- * answer is the last line printed, because `boat ssh` ends with 1 whatever the exit code on the machine was.
+ * The wait as one POSIX shell script. Check the process before the file so we still read its last write.
+ * The answer is the last line printed, because `boat ssh` ends with 1 whatever the exit code on the machine was.
  */
-export function waitScript({ file, match, fail = '', pid = '', timeout = 540, tail = 20 }) {
+export function waitScript({ file, job, match, fail, pid, signal, timeout = 540, tail = 20 }) {
+	const onExit = pid && !signal;
+	const pattern = job ? `-Fx -e ${quote(`wait-for-exit ${job} 0`)}` : `-E -e ${quote(match)}`;
+	const success = onExit
+		? `[ -n "$gone" ] && tail -n 1 -- "$f" | grep -q ${pattern}`
+		: `grep -q ${pattern} -- "$f"`;
 	return `f=${quote(file)}; end=$(( $(date +%s) + ${timeout} )); r=
 while [ -z "$r" ]; do
-	gone=; ${pid ? `[ -d /proc/${pid} ] || kill -0 ${pid} 2>/dev/null || gone=1` : ':'}
+	gone=; ${checkProcess(pid)}
 	if [ -f "$f" ]; then
 		${fail ? `if grep -qE -e ${quote(fail)} -- "$f"; then r=1; fi` : ':'}
-		if [ -z "$r" ] && grep -qE -e ${quote(match)} -- "$f"; then r=0; fi
+		if [ -z "$r" ] && ${success}; then r=0; fi
 	fi
-	if [ -z "$r" ] && [ -n "$gone" ]; then r=1; echo "wait-for: process ${pid} is gone and no line matched"; fi
+	if [ -z "$r" ] && [ -n "$gone" ]; then r=1; echo "wait-for: process ${pid} is gone and ${job ? 'no successful final status matched' : 'no line matched'}"; fi
 	if [ -z "$r" ] && [ "$(date +%s)" -ge "$end" ]; then r=3; echo "wait-for: still running after ${timeout} s"; fi
 	[ -n "$r" ] || sleep 0.5
 done
@@ -41,19 +52,28 @@ printf "\\nwait-for-answer %s\\n" "$r"`;
 }
 
 export function parseWait(argv) {
-	const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: Object.fromEntries(['match', 'fail', 'pid', 'boat', 'timeout', 'tail'].map(name => [name, { type: 'string' }])) });
-	const { boat, pid, timeout = '540', tail = '20', ...patterns } = values;
-	if (positionals.length !== 1 || !patterns.match) throw new Error('needs one FILE and --match REGEX');
+	const options = Object.fromEntries(['job', 'match', 'fail', 'pid', 'boat', 'timeout', 'tail'].map(name => [name, { type: 'string' }]));
+	options.signal = { type: 'boolean' };
+	const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options });
+	const { boat, pid, job, signal, timeout = '540', tail = '20', ...patterns } = values;
+	if (positionals.length !== 1) throw new Error('needs one FILE');
+	if (job !== undefined) {
+		if (!pid || signal || patterns.match !== undefined || patterns.fail !== undefined) throw new Error('--job needs --pid and cannot use log patterns');
+		if (!/^[a-zA-Z0-9_.-]+$/.test(job)) throw new Error('use only letters, digits, dots, underscores and dashes in a job ID');
+	} else {
+		if (!patterns.match) throw new Error('needs --job ID or --match REGEX');
+		if (signal && !pid) throw new Error('--signal needs --pid');
+	}
 	for (const [name, value] of Object.entries({ pid, timeout, tail })) if (value !== undefined && !/^[1-9]\d*$/.test(value)) throw new Error(`--${name} wants a whole number above 0`);
 	// grep answers a pattern it cannot read with an error at every look, which would read as "not yet" until the timeout.
 	for (const [name, value] of Object.entries(patterns)) if (spawnSync('grep', ['-qE', '-e', value], { input: '' }).status === 2) throw new Error(`--${name} is not a pattern grep -E can read: ${value}`);
-	return { file: positionals[0], ...patterns, boat, pid, timeout: Number(timeout), tail: Number(tail) };
+	return { file: positionals[0], ...patterns, job, signal, boat, pid, timeout: Number(timeout), tail: Number(tail) };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	let job;
 	try { job = parseWait(process.argv.slice(2)); }
-	catch (error) { console.error(`wait-for: ${error.message}\nUsage: node scripts/wait-for.mjs FILE --match REGEX [--fail REGEX] [--pid PID] [--boat ID] [--timeout SECONDS] [--tail LINES]`); process.exit(2); }
+	catch (error) { console.error(`wait-for: ${error.message}\nUsage: ${USAGE}`); process.exit(2); }
 	const script = waitScript(job);
 	const [command, args] = job.boat ? ['boat', ['ssh', '--no-update', job.boat, '--', script]] : ['sh', ['-c', script]];
 	const { stdout, status, error } = spawnSync(command, args, { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 2 ** 28 });

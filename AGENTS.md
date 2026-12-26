@@ -84,7 +84,25 @@ Write a test card before a test runs, run the zero-call checks first, start at t
 
 ## Waiting for a job
 
-Never wait with a fixed `sleep`. `node scripts/wait-for.mjs LOG --match 'passed|finished' --fail 'FAILED|Error' --pid PID` returns within about a second of the job's end, also when it crashes, and prints the last lines of its log. Add `--boat ID` when the log is on a boat machine. Exit code 3 means still running: call it again.
+Never wait with a fixed `sleep`. For a background job, use a fresh log and have the wrapper record the command's exit code. A build can print “passed” for one check and fail later. Run this in the launching shell, substituting your command for the example.
+
+```sh
+dir=$(mktemp -d) || exit 1
+job=${dir##*/}
+log="$dir/job.log"
+(
+  status=0
+  node --test scripts/tests/wait-for.test.mjs || status=$?
+  printf '\nwait-for-exit %s %s\n' "$job" "$status"
+  exit "$status"
+) >"$log" 2>&1 &
+pid=$!
+node scripts/wait-for.mjs "$log" --job "$job" --pid "$pid"
+```
+
+The waiter checks the last line after the wrapper ends. Only the exact job ID and exit code 0 count as success. Exit 1 means failure or missing evidence. On 3, repeat only the last command. On 4 the wait itself failed and the result is unknown. Add `--boat ID` to watch a remote job using its remote log path, job ID and wrapper PID. Use the shell's `wait "$pid"` in the launching shell when you need the original exit code.
+
+For readiness, use `--match '^Server ready$'` alone or add `--pid "$pid" --signal` to detect an early crash. With a PID and no `--signal`, a match must be on the last line after exit. An optional `--fail REGEX` takes priority anywhere in the log. Patterns only confirm log text and cannot prove a successful exit.
 
 ## Debugging gameplay
 
