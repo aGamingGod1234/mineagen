@@ -21,8 +21,11 @@ const taskPartitions = {
 		};
 		for (const agentId of Object.keys(state.agents)) owner(agentId);
 		for (const entry of state.entries) owner(entry.agentId).entries.push(entry);
-		return { manifest: { version: 2, worldId: state.worldId, dimension: state.dimension, revision: state.revision,
-			owners: [...parts.keys()], assets: state.assets }, parts };
+		const manifest = { version: 2, worldId: state.worldId, dimension: state.dimension, revision: state.revision,
+			owners: [...parts.keys()], assets: state.assets };
+		// settled: what must differ before the list is written again. The counter moves at every save, so the highest note's
+		// number stands in for it: a new note still writes the list, and a restart never numbers a note below an older one.
+		return { manifest, parts, settled: { ...manifest, revision: state.entries.reduce((highest, entry) => Math.max(highest, entry.updatedRevision), 0) } };
 	},
 	/** key: the world it was read for. A list that names another one must not judge this world's owners. */
 	keys(manifest, key) {
@@ -239,6 +242,7 @@ export class TaskMemoryStore {
 		}
 		if (this.#bookErrors.size) throw new Error(`TASK_MEMORY_WRITE_FAILED: ${[...this.#bookErrors.values()][0]}`);
 		if (this.#errors.size) throw new Error(`TASK_MEMORY_WRITE_FAILED: ${[...this.#errors.values()][0]}`);
+		await this.#disk.writeSkipped();
 	}
 	async observe(scope, observation = {}) {
 		requireAgent(scope);

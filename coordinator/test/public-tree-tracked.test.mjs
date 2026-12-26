@@ -62,3 +62,26 @@ test('--tracked fails a tracked symlink as the folder scan does', { skip: proces
 		assert.match(result.stdout, /link\.md:1: FAIL symlink/);
 	} finally { cleanup(); }
 });
+
+// The gate looks at a whole file first and only then line by line, so a finding deep in a long clean file must still
+// come out with its own line, and only its own.
+test('--tracked finds every kind of private detail on its line in a long clean file', () => {
+	const { dir, git, gate, cleanup } = repository();
+	// Assembled so this test file does not trip the gate it tests.
+	const dirty = [
+		['personal path', privatePath], ['private host', 'on MINI' + 'PC now'], ['private network', 'at 192.168' + '.1.20'], ['private network', 'box.tail1.ts' + '.net'],
+		['private link', 'https://postplan' + '.dev/x'], ['credential', 'key ghp_' + 'A1'.repeat(18)], ['recorded usage', '"input' + 'Tokens": 12'],
+		['email', 'write to someone@' + 'private-mail.com'], ['private marker', '# Pri' + 'vate: notes'], ['device-word context', 'the Lap' + 'top'], ['personal name', 'ask Luc' + 'as'],
+	];
+	const clean = Array.from({ length: 400 }, (_, i) => `line ${i}: @Override foo@example.com 1100.1.1 https://user:pass@host.example/ a laptop`);
+	try {
+		dirty.forEach(([, text], i) => {
+			const lines = [...clean];
+			lines[i === 0 ? 0 : i === 1 ? 399 : 30 * i] = text;
+			writeFileSync(path.join(dir, `f${i}.md`), lines.join(i % 2 ? '\r\n' : '\n'));
+		});
+		git('add', '.');
+		const found = gate('--tracked').stdout.split('\n').filter(line => /: (?:FAIL|REVIEW) /.test(line)).sort();
+		assert.deepEqual(found, dirty.map(([rule], i) => `f${i}.md:${i === 0 ? 1 : i === 1 ? 400 : 30 * i + 1}: ${['device-word context', 'personal name'].includes(rule) ? 'REVIEW' : 'FAIL'} ${rule}`).sort());
+	} finally { cleanup(); }
+});

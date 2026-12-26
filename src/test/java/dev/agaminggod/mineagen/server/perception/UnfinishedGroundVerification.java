@@ -22,6 +22,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
@@ -152,7 +153,39 @@ public final class UnfinishedGroundVerification {
 		assertEquals(false, escape("standable", level, lava.east()), "and no place to stand");
 		level.pendingFromChunkX = Integer.MAX_VALUE;
 		assertEquals(true, escape("solid", level, lava.east().above()), "and the wall is there once it is ready");
-		return 32;
+
+		// A line's end: unchanged over finished ground, pulled in to the border of unfinished ground.
+		level.pocket = null;
+		java.util.Random random = new java.util.Random(24);
+		int moved = 0;
+		for (int i = 0; i < 2_000; i++) {
+			Vec3 from = new Vec3(random.nextDouble() * 64 - 32, 65.0D, random.nextDouble() * 64 - 32);
+			Vec3 along = Vec3.directionFromRotation(random.nextFloat() * 180 - 90, random.nextFloat() * 360);
+			ObservationVisibility.ReadyLine line = ObservationVisibility.readyLine(level, from, along, 96.0D);
+			if (!line.whole() || line.pending() || !line.end().equals(from.add(along.scale(96.0D)))) moved++;
+		}
+		assertEquals(0, moved, "over finished ground a line ends where it always did");
+		level.pendingFromChunkX = 1;
+		ObservationVisibility.ReadyLine cutShort = ObservationVisibility.readyLine(level, new Vec3(0.5D, 65.0D, 0.5D), new Vec3(1, 0, 0), 96.0D);
+		assertTrue(cutShort.pending() && !cutShort.whole() && cutShort.end().x < 16.0D && cutShort.end().x > 15.9D, "a line ends at the border of unfinished ground");
+		assertTrue(ObservationVisibility.readyLine(level, new Vec3(20.5D, 65.0D, 0.5D), new Vec3(1, 0, 0), 96.0D).end() == null, "and has no end when it starts there");
+
+		// A dig's look round a cave: the level throws if any of its lines is read across the border.
+		look(player, new Vec3(0.5D, 64.0D, 0.5D), -90.0F);
+		assertTrue(caveCut(unsafe, player), "a look round a cave stops at unfinished ground and knows it");
+		level.pendingFromChunkX = Integer.MAX_VALUE;
+		assertFalse(caveCut(unsafe, player), "and misses nothing once the ground is ready");
+
+		// What a break order's hand reaches: the level throws if its ray is read across the border.
+		look(player, new Vec3(15.9D, 64.0D, 0.5D), -90.0F);
+		level.pendingFromChunkX = 1;
+		assertEquals(HitResult.Type.MISS, reached(player).getType(), "the hand reaches nothing across unfinished ground");
+		look(player, new Vec3(16.5D, 64.0D, 0.5D), -90.0F);
+		assertEquals(HitResult.Type.MISS, reached(player).getType(), "nor from inside it");
+		look(player, new Vec3(15.9D, 64.0D, 0.5D), -90.0F);
+		level.pendingFromChunkX = Integer.MAX_VALUE;
+		assertEquals(HitResult.Type.BLOCK, reached(player).getType(), "and reaches the block once the ground is ready");
+		return 42;
 	}
 
 	private static Object escape(String question, ServerLevel level, BlockPos at) throws ReflectiveOperationException {
@@ -160,6 +193,23 @@ public final class UnfinishedGroundVerification {
 				net.minecraft.world.level.Level.class, BlockPos.class);
 		method.setAccessible(true);
 		return method.invoke(null, level, at);
+	}
+
+	private static HitResult reached(ServerPlayer player) throws ReflectiveOperationException {
+		var ray = dev.agaminggod.mineagen.server.runtime.ServerActionExecutor.class.getDeclaredMethod("breakRayTarget", ServerPlayer.class);
+		ray.setAccessible(true);
+		return (HitResult) ray.invoke(null, player);
+	}
+
+	private static boolean caveCut(sun.misc.Unsafe unsafe, ServerPlayer player) throws ReflectiveOperationException {
+		Class<?> type = dev.agaminggod.mineagen.server.runtime.controller.ServerDigController.class;
+		Object dig = unsafe.allocateInstance(type);
+		var scan = type.getDeclaredMethod("scanCave", ServerPlayer.class);
+		scan.setAccessible(true);
+		scan.invoke(dig, player);
+		Field cut = type.getDeclaredField("caveCut");
+		cut.setAccessible(true);
+		return cut.getBoolean(dig);
 	}
 
 	private static net.minecraft.world.phys.AABB body(double x) {

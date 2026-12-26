@@ -82,6 +82,16 @@ export function outOfSight(differences, planned, hope) {
 	return 1 - below((1.96 * spread * Math.sqrt(planned) - sum - hope * left) / (spread * Math.sqrt(left))) < 0.1;
 }
 
+/**
+ * Whether a request handed in has its answer, and if not, the copy kept when it was accepted (null: none). An answer stands for the
+ * file it was given to, word for word. That is asked first: the queue looks every few seconds at every request ever answered, and a
+ * kept copy is up to megabytes.
+ */
+export async function keptCopy(raw, { answered, answeredTo, read }) {
+	if (answered && await answeredTo().catch(() => null) === raw) return { settled: true };
+	return { settled: false, kept: await read().catch(() => null) };
+}
+
 /** Runs the work given under one name one after another, and that under different names side by side. */
 export function oneAtATime() {
 	const last = new Map();
