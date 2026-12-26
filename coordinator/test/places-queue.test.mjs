@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { answer, answerLines, deathsLogged, dueLook, firstTries, heldToLog, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from '../../scripts/quality/lib/places-queue.mjs';
 import { switchesIn } from '../../scripts/quality/lib/places-side.mjs';
 
@@ -182,4 +187,24 @@ test('one side alone may be the base just as it is', () => {
 	assert.equal(requestProblem({ ...bare, alone: true }), null);
 	assert.match(requestProblem(bare), /switch must be/);
 	assert.match(requestProblem({ ...bare, alone: true, switch: [] }), /switch must be/);
+});
+
+test('a request that has its answer costs the waiting queue no read of its kept copy', { skip: process.platform === 'win32' && 'needs a named pipe' }, async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'places-queue-')), at = (...parts) => path.join(dir, ...parts), raw = '{"lane":"a"}';
+	let run;
+	try {
+		for (const folder of ['queue/in', 'queue/out/old', 'store/accepted']) await mkdir(at(folder), { recursive: true });
+		await writeFile(at('queue/in/old.json'), raw);
+		await writeFile(at('queue/out/old/request.json'), raw);
+		await writeFile(at('queue/out/old/result.txt'), 'answered\n');
+		// Nobody writes to this pipe, so a queue that reads the kept copy never gets as far as saying it started.
+		execFileSync('mkfifo', [at('store/accepted/old.json')]);
+		run = spawn(process.execPath, [fileURLToPath(new URL('../../scripts/quality/places-queue.mjs', import.meta.url)), 'run', at('queue'), '--store', at('store')], { stdio: ['ignore', 'pipe', 'inherit'] });
+		let said = '';
+		const started = new Promise(done => { run.stdout.on('data', data => { said += data; if (/started: .* 0 requests open/.test(said)) done(true); }); run.on('exit', () => done(false)); });
+		assert.ok(await Promise.race([started, pause(15_000, false, { ref: false })]), `the queue did not start: ${said}`);
+	} finally {
+		run?.kill('SIGKILL');
+		await rm(dir, { recursive: true, force: true });
+	}
 });

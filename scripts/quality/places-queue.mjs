@@ -143,9 +143,11 @@ async function readRequests() {
 	for (const [name, request] of requests) if (text.get(name) !== request.raw) { requests.delete(name); await log(`${name}: ${text.has(name) ? 'changed' : 'taken back'}`); }
 	for (const [name, raw] of text) {
 		if (requests.has(name)) continue;
-		const file = path.join(store, 'accepted', `${name}.json`), kept = await json(file).catch(() => null), done = ['result.txt', 'refused.txt'].find(answer => existsSync(at('out', name, answer)));
-		// An answer stands for the file it was given to, word for word.
+		const done = ['result.txt', 'refused.txt'].find(answer => existsSync(at('out', name, answer)));
+		// An answer stands for the file it was given to, word for word. Asked first: this runs every few seconds over every request ever
+		// answered, and the kept copy of one is up to megabytes.
 		if (done && await readFile(at('out', name, 'request.json'), 'utf8').catch(() => null) === raw) continue;
+		const file = path.join(store, 'accepted', `${name}.json`), kept = await json(file).catch(() => null);
 		try {
 			let asked = null;
 			// Perhaps still being written.
