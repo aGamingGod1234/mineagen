@@ -160,6 +160,10 @@ public final class VerificationMain {
 	private static final PrintStream RESULTS = System.out;
 	private static int passedAssertions;
 
+	// The checks run in two JVMs side by side. The one Gradle starts runs the first half and starts the other, which
+	// finds here the file it writes its assertion count to.
+	private static final String SECOND_HALF = System.getProperty("mineagen.verify.secondHalf");
+
 	private static java.util.function.Supplier<String> slowChecks = () -> "";
 
 	private VerificationMain() {
@@ -168,8 +172,14 @@ public final class VerificationMain {
 	public static void main(String[] args) throws Exception {
 		Throwable failure = null;
 		watchSlowChecks(Thread.currentThread());
-		try {
+		try (SecondHalf other = SECOND_HALF == null ? new SecondHalf() : null) {
 			verifyAll();
+			if (other == null) {
+				Files.writeString(Path.of(SECOND_HALF), Integer.toString(passedAssertions));
+			} else {
+				passedAssertions += other.await();
+				RESULTS.println("PASS: " + passedAssertions + " protocol and core assertions");
+			}
 		} catch (Throwable verificationFailure) {
 			failure = verificationFailure;
 			throw verificationFailure;
@@ -183,6 +193,46 @@ public final class VerificationMain {
 				if (failure != null) failure.addSuppressed(shutdownFailure);
 				else throw shutdownFailure;
 			}
+		}
+	}
+
+	/** The other JVM: this one's options and classpath, and the same output. Closing it stops it if it still runs. */
+	private static final class SecondHalf implements AutoCloseable {
+		private final Path folder = Files.createTempDirectory("mineagen-verify-half-");
+		private final Path count = folder.resolve("count");
+		private final Process process;
+
+		SecondHalf() throws IOException {
+			java.util.List<String> options = new java.util.ArrayList<>();
+			for (String option : java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments()) {
+				if (!option.startsWith("-Djava.class.path=") && !option.startsWith("-agentlib:")) options.add(option);
+			}
+			options.add("-Dmineagen.verify.secondHalf=" + count);
+			options.add("-cp");
+			options.add(System.getProperty("java.class.path"));
+			options.add(VerificationMain.class.getName());
+			// In a file, because Windows limits the length of a command line. A backslash escapes there.
+			Path arguments = Files.write(folder.resolve("arguments"), options.stream()
+					.map(option -> '"' + option.replace("\\", "\\\\").replace("\"", "\\\"") + '"').toList());
+			process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "@" + arguments)
+					.inheritIO().start();
+		}
+
+		int await() throws Exception {
+			int exit = process.waitFor();
+			if (exit != 0) throw new AssertionError("The second half of the checks failed with exit code " + exit + "; its error is above.");
+			int passed = Integer.parseInt(Files.readString(count));
+			if (passed <= 0) throw new AssertionError("The second half of the checks returned " + passed + " assertions");
+			return passed;
+		}
+
+		@Override
+		public void close() throws Exception {
+			if (process.isAlive()) {
+				process.descendants().forEach(ProcessHandle::destroyForcibly);
+				process.destroyForcibly().waitFor();
+			}
+			for (String file : new String[] {"count", "arguments", ""}) Files.deleteIfExists(folder.resolve(file));
 		}
 	}
 
@@ -225,17 +275,20 @@ public final class VerificationMain {
 		});
 		java.util.List<java.util.concurrent.Future<Integer>> pendingChecks = new java.util.ArrayList<>();
 		try {
+			if (SECOND_HALF == null) {
 			// Isolated child-JVM / javac checks need neither this JVM's Bootstrap nor its registries,
 			// so overlap them with Bootstrap right from the start.
 			pendingChecks.add(parallelChecks.submit(AgentServerRuntimeVoiceStartVerification::verify));
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(dev.agaminggod.mineagen.server.runtime.reflex.LeaveFireDouseRecoveryVerification.class, dev.agaminggod.mineagen.server.runtime.reflex.LeaveFireDouseRecoveryVerification::verify)));
 			// Only reads the compiled classes.
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(GameThreadWaitVerification.class, GameThreadWaitVerification::run)));
+			}
 			// Bootstrap registries once on the main thread before post-Bootstrap parallel verification tasks start.
 			net.minecraft.SharedConstants.tryDetectVersion();
 			net.minecraft.server.Bootstrap.bootStrap();
 			// The mod bundles no model catalog; verifications run against a discovered-looking one.
 			dev.agaminggod.mineagen.control.TestCatalog.install();
+			if (SECOND_HALF != null) {
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(SightBlockersVerification.class, SightBlockersVerification::verify)));
 			pendingChecks.add(parallelChecks.submit(LocalPathfinderVerification::verify));
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(InterventionAuditVerification.class, InterventionAuditVerification::verify)));
@@ -252,6 +305,9 @@ public final class VerificationMain {
 					return 1;
 				}));
 			}
+			}
+
+			if (SECOND_HALF == null) {
 			// Run BundledCoordinatorInstallerVerification first so CoordinatorProcessOwnershipVerification
 			// (which installs a static cleanup probe) starts in the parallel pool right at the beginning.
 			passedAssertions += BundledCoordinatorInstallerVerification.verify();
@@ -358,6 +414,7 @@ public final class VerificationMain {
 		passedAssertions += AgentControlSelectionStateVerification.verify();
 		passedAssertions += AgentRosterViewStateVerification.verify();
 		passedAssertions += runSuite(AgentControlLayoutVerification.class, AgentControlLayoutVerification::verify);
+		} else {
 		passedAssertions += runSuite(GroundSightVerification.class, GroundSightVerification::verify);
 		passedAssertions += AgentNowCardLayoutVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.control.AgentNowCardVerification.verify();
@@ -550,6 +607,7 @@ public final class VerificationMain {
 		passedAssertions += PovContractsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.pov.PovRelayVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.pov.input.PovOutgoingRelayVerification.verify();
+		}
 		for (java.util.concurrent.Future<Integer> future : pendingChecks) {
 			try {
 				passedAssertions += future.get();
@@ -564,8 +622,9 @@ public final class VerificationMain {
 			parallelChecks.shutdownNow();
 		}
 
-		RESULTS.println("Slowest checks on the main thread, about, in ms: " + slowChecks.get());
-		RESULTS.println("PASS: " + passedAssertions + " protocol and core assertions");
+		RESULTS.println((SECOND_HALF == null ? "First" : "Second") + " half: " + passedAssertions + " assertions in "
+				+ java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime() / 1000 + " s. Slowest checks on the main thread, about, in ms: "
+				+ slowChecks.get());
 	}
 
 	private static void verifyProtocolConstants() {
