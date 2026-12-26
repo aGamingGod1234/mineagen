@@ -41,7 +41,8 @@ public final class RouteMemory {
 	private final WalkedRoute route = new WalkedRoute();
 	private final Map<String, Long2ObjectLinkedOpenHashMap<ResourceEntry>> resources = new HashMap<>();
 	private WalkedRoute.Point death;
-	private ServerPlayer body;
+	/** The last body seen here. Weak: this memory outlives a body that left for good, and a body holds its advancements, inventory and level. */
+	private java.lang.ref.WeakReference<ServerPlayer> body;
 	private boolean wasAlive;
 	private WalkedRoute.Point lastPortal;
 	private WalkedRoute.Point lastPosition;
@@ -317,10 +318,10 @@ public final class RouteMemory {
 	private void observe(ServerPlayer p) {
 		if (!p.isAlive()) {
 			if (wasAlive) death = point(p);
-			route.disconnect(); wasAlive = false; body = p; return;
+			route.disconnect(); wasAlive = false; hold(p); return;
 		}
-		if (body != null && body != p && !body.isAlive()) route.disconnect();
-		body = p; wasAlive = true;
+		if (otherBodyEnded(p)) route.disconnect();
+		hold(p); wasAlive = true;
 		// Contact is player knowledge, including an End portal just below the feet.
 		boolean portal = false;
 		BlockPos bp = p.blockPosition();
@@ -340,6 +341,15 @@ public final class RouteMemory {
 		}
 		if (p.onClimbable() && !route.climbable(at)) { route.mark(at, WalkedRoute.CLIMBABLE); changes++; }
 		lastPosition = at;
+	}
+
+	void hold(ServerPlayer p) { if (body == null || body.get() != p) body = new java.lang.ref.WeakReference<>(p); }
+
+	/** Whether another body was seen here before and is dead or gone. One no longer in memory is gone: the server holds every living one. */
+	boolean otherBodyEnded(ServerPlayer p) {
+		if (body == null) return false;
+		ServerPlayer last = body.get();
+		return last != p && (last == null || !last.isAlive());
 	}
 
 	/** A footstep under open sky becomes the newest sky spot. */

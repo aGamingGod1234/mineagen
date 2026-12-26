@@ -100,18 +100,25 @@ function pendingPlan(plan) { const checked = validateTaskPlan(plan); for (const 
 const PLAN_UNREAD = 'not read yet: any saved plan loads with the next full look at the world';
 /** A factual, persistent view of agent-authored plans; never chooses game actions. */
 export class LiveTaskViews {
- #directory; #tidied = false; #states = new Map(); #advice = new Map(); #writes = Promise.resolve(); #now; #sources; #progressTiming; #instincts; #environment;
+ #directory; #tidied = false; #states = new Map(); #advice = new Map(); #writes = Promise.resolve(); #leaving = null; #known; #now; #sources; #progressTiming; #instincts; #environment;
  /** sources(record, observation, blockPattern) returns remembered { sightings, blocks } of that world and dimension, or null. */
  /** progressTiming ({ noProgressMs, repeatCount }) overrides the recorded-game defaults, for replays only. */
  /** instincts: the instincts arm (MINEAGEN_INSTINCTS) adds the weapon and food-everywhere route steps. */
- constructor({ directory = null, now = Date.now, sources = null, progressTiming = {}, instincts = false, environment = process.env } = {}) {
+ /** known(agentId): false for a removed bot. What still arrives for one is answered and not kept. */
+ constructor({ directory = null, now = Date.now, known = () => true, sources = null, progressTiming = {}, instincts = false, environment = process.env } = {}) {
   if (typeof now !== 'function') throw new TypeError('Live task view clock must be a function');
   if (sources !== null && typeof sources !== 'function') throw new TypeError('Live task view sources must be a function');
-  this.#directory = directory; this.#now = now; this.#sources = sources; this.#progressTiming = progressTiming; this.#instincts = instincts === true; this.#environment = environment;
+  this.#directory = directory; this.#known = known; this.#now = now; this.#sources = sources; this.#progressTiming = progressTiming; this.#instincts = instincts === true; this.#environment = environment;
  }
- suggest(agentId, goal, plan) { this.#advice.set(`${agentId}:${goal}`, pendingPlan(plan)); }
+ suggest(agentId, goal, plan) { if (this.#known(agentId)) this.#advice.set(`${agentId}:${goal}`, pendingPlan(plan)); }
  forgetSuggestion(agentId, goal) { this.#advice.delete(`${agentId}:${goal}`); }
  hasSuggestion(agentId, goal) { return this.#advice.has(`${agentId}:${goal}`); }
+ /** A removed bot keeps nothing here; its plan stays on disk, for the same bot should its world bring it back. */
+ forgetAgent(agentId) {
+  // Its last save may still be on the way to disk: the next plan read waits for it.
+  if (this.#states.delete(agentId)) this.#leaving = this.#writes.catch(() => {});
+  for (const key of this.#advice.keys()) if (key.startsWith(`${agentId}:`)) this.#advice.delete(key);
+ }
  /** The late plan of a goal already being played fills an empty plan; a plan the agent has stays. False: not taken. */
  async adoptPlan(record, goal, plan) {
   const state = this.#states.get(record.agentId);
@@ -130,7 +137,7 @@ export class LiveTaskViews {
   let state = this.#states.get(record.agentId);
   if (!state || identity !== null && state.taskIdentity !== identity) {
    state = this.#newState(record);
-   this.#states.set(record.agentId, state);
+   if (this.#known(record.agentId)) this.#states.set(record.agentId, state);
   }
   if (state.goalRevision !== record.goalRevision) { state.fortress = null; state.usage = null; state.usageSample = null; }
   state.goalRevision = record.goalRevision;
@@ -148,6 +155,7 @@ export class LiveTaskViews {
   state.loading = (async () => {
    let saved = null;
    if (this.#directory && !state.fresh) {
+    if (this.#leaving !== null) await this.#leaving;
     try { saved = JSON.parse(await readFileInTurn(path.join(this.#directory, `${scope}.json`), 'utf8')); }
     catch (e) { if (e.code !== 'ENOENT' && this.#states.get(record.agentId) === state && state.scope === scope) this.event(record, 'status', 'Saved plan unavailable; the agent can publish a fresh plan.'); }
    }
