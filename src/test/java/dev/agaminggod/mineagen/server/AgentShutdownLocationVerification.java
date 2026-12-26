@@ -81,7 +81,36 @@ public final class AgentShutdownLocationVerification {
 		fixture.persist();
 		assertEquals(savedLive, fixture.manager.registry().require(live.agentId()),
 				"repeating final persistence does not revise an unchanged saved body");
-		return 8;
+		return 8 + verifyDeadBotComesBackWithoutItsModel();
+	}
+
+	/** A dead bot whose AI is away, or whose model has left the list, still gets its body back when a player asks. */
+	private static int verifyDeadBotComesBackWithoutItsModel() {
+		Fixture fixture = fixture();
+		AgentRecord dead = fixture.create("DeadWithoutModel", true);
+		fixture.manager.registry().attachEntity(dead.agentId(), fixture.uuid(dead), fixture.oldLocation, 1_001L);
+		// The fixture has no world, so a respawn that is let through ends at its next step.
+		fixture.manager.registry().die(dead.agentId(), new AgentDeathSnapshot(
+				"DeadWithoutModel drowned", "minecraft:overworld", 2.5D, 69.0D, 1.5D,
+				Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), 1_002L), 1_002L);
+		fixture.manager.setRuntimeHooks(new AgentRuntimeHooks() {
+			@Override public void validateProfile(dev.agaminggod.mineagen.agent.AgentProfile profile) {
+				throw new dev.agaminggod.mineagen.agent.AgentDomainException("UNSUPPORTED_MODEL_PROFILE", "the model left the list");
+			}
+		});
+		Throwable stopped = null;
+		try {
+			var begin = AgentManager.class.getDeclaredMethod("beginVanillaRespawn", dev.agaminggod.mineagen.agent.AgentId.class);
+			begin.setAccessible(true);
+			begin.invoke(fixture.manager, dead.agentId());
+		} catch (InvocationTargetException exception) {
+			stopped = exception.getCause();
+		} catch (ReflectiveOperationException exception) {
+			throw new AssertionError("could not begin a respawn", exception);
+		}
+		assertEquals(false, stopped instanceof dev.agaminggod.mineagen.agent.AgentDomainException refused
+				&& refused.code().equals("UNSUPPORTED_MODEL_PROFILE"), "a model that left the list does not keep a bot dead");
+		return 1;
 	}
 
 	private static Fixture fixture() {
