@@ -3774,6 +3774,12 @@ public final class ServerActionExecutor {
 				return null;
 			} else if (mode == Mode.BREAK) {
 				physicalAttempted = true;
+				// Before any read there: a teleport or a pearl moved the body and the block's ground may be unloaded.
+				if (BreakSightline.carriedAway(player.getEyePosition(), block)) {
+					// The last look at the block was taken where the body no longer stands.
+					lastObservation = null;
+					return result(ServerActionState.FAILED, "TARGET_TOO_FAR", "The body was moved far from the target block; no break credited", now);
+				}
 				if (clearingPlant != null) {
 					if (elapsed >= timeoutMs) return result(ServerActionState.TIMED_OUT, "ACTION_TIMED_OUT", "Timed out clearing the obstructing plant", now);
 					BlockState state = player.level().getBlockState(clearingPlant);
