@@ -148,6 +148,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 	#retiredTerminalResultsByKey = new Map();
 	#knownAgentIds = new Set();
 	#retiredAgentIds = new Set();
+	/** Agents removed on this connection: answers about them can still be on their way. */
+	#leftAgentIds = new Set();
 	#observedRevisions = new Map();
 	#payloadRejections = new Map();
 	// Per connection: the last full inventory each agent's observations carried, by hash, and agents owed a full one.
@@ -270,6 +272,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		this.#snapshotRejectionStreaks.clear();
 		this.#resyncRequested.clear();
 		this.#acceptedObservationSequence.clear();
+		this.#leftAgentIds.clear();
 		this.#observedRevisions.clear();
 		this.#inventoryBaselines.clear();
 		this.#inventoryResendRequested.clear();
@@ -395,9 +398,16 @@ export class MultiplexedServerBridge extends EventEmitter {
 			return;
 		}
 		if (envelope.serverInstanceId !== this.#serverInstanceId) throw new ProtocolV2Error('SERVER_INSTANCE_MISMATCH', 'Server instance changed during an authenticated session');
+		const left = envelope.type !== 'agent_registered' && this.#leftAgentIds.has(envelope.agentId);
+		// Minecraft still answers what was asked before it took the bot out. Only how an action ended counts then: it is kept there until acknowledged.
+		if (left && envelope.type !== 'action_result') {
+			this.#reportRejectedPayload(envelope, value, payloadError ?? new ProtocolV2Error('UNKNOWN_AGENT', 'The agent was removed before this message arrived'), connectionEpoch);
+			return;
+		}
 		this.#trackInboundRevision(envelope);
 		try {
-			this.#assertRevision(envelope, REVISION_GUARDED_INBOUND_TYPES);
+			// The last goal seen for a removed agent is forgotten, so its result has nothing to be compared with.
+			if (!left) this.#assertRevision(envelope, REVISION_GUARDED_INBOUND_TYPES);
 		} catch (error) {
 			if (!COSTS_ONLY_ITSELF.has(envelope.type)) throw error;
 			payloadError ??= error;
@@ -411,6 +421,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		}
 		if (envelope.type === 'agent_registered') {
 			this.#retiredAgentIds.delete(envelope.agentId);
+			this.#leftAgentIds.delete(envelope.agentId);
 			if (!this.#knownAgentIds.has(envelope.agentId)) {
 				if (this.#knownAgentIds.size >= MAX_REGISTRY_SNAPSHOT_AGENTS) {
 					throw new ProtocolV2Error('REGISTRY_CAP_EXCEEDED', 'Live agent registry exceeds the bounded protocol capacity');
@@ -470,6 +481,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		}
 		if (envelope.type === 'agent_removed') {
 			rememberBounded(this.#retiredAgentIds, envelope.agentId, MAX_TRACKED_TERMINAL_ACTION_IDS);
+			rememberBounded(this.#leftAgentIds, envelope.agentId, MAX_TRACKED_TERMINAL_ACTION_IDS);
 			this.#knownAgentIds.delete(envelope.agentId);
 			this.#observedRevisions.delete(envelope.agentId);
 			this.#terminalActionsByGoal.delete(envelope.agentId);
