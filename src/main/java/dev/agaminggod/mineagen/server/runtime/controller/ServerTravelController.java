@@ -215,6 +215,7 @@ public final class ServerTravelController implements ServerController {
 	static final int SHORE_RADIUS = 10;
 	private long swimStartedAt;
 	private GridPosition shore;
+	private final NoShoreSeen noShore = new NoShoreSeen();
 	private float swimTurned;
 	/** Ticks spent ducking out from under a ceiling this swim, capped at PEEK_TICKS. */
 	private int peekTicks;
@@ -857,6 +858,7 @@ public final class ServerTravelController implements ServerController {
 			releaseInput(player);
 			phase = Phase.PLAN;
 			crossFromLeft = Double.NaN;
+			noShore.forget();
 			if (noWayAfloat) noWayAfloat = ++surfacings > MAX_SURFACINGS;
 			return TickResult.running(progress(player));
 		}
@@ -866,7 +868,11 @@ public final class ServerTravelController implements ServerController {
 			return fail(player, "NO_ROUTE", "Could not get out of the water in " + SWIM_TIMEOUT_MS / 1000 + " s"
 					+ (shore == null ? "; no dry footing seen within " + SHORE_RADIUS + " blocks" : "; shore at " + cell(shore) + " not reached"));
 		}
-		if (shore == null || ticks % 10 == 0) shore = nearestShore(player, world);
+		if (shore == null || ticks % 10 == 0) {
+			GridPosition at = feet(player);
+			shore = noShore.orSearch(new NoShoreSeen.Asked(at, blocksRevision(player.level(), at), refusedShores.size(), crossFromLeft, world.magmaProtected()), world,
+					() -> nearestShore(world, at, refusedShores, crossFromLeft, this::left));
+		}
 		float yaw = player.getYRot(), pitch = 0.0F;
 		boolean forward = false, settle = false;
 		var lookup = eyesUnder ? dev.agaminggod.mineagen.server.perception.WaterAirFacts.surface(player) : null;
@@ -1014,8 +1020,8 @@ public final class ServerTravelController implements ServerController {
 	 * The seen dry standing cell a swimmer can climb out onto that leaves the least trip, the swim counting half; a bank
 	 * across the water toward the target beats one behind the body.
 	 */
-	private GridPosition nearestShore(ServerPlayer player, MinecraftNavigationWorld world) {
-		GridPosition at = feet(player);
+	static GridPosition nearestShore(MinecraftNavigationWorld world, GridPosition at, Set<GridPosition> refusedShores, double crossFromLeft,
+			java.util.function.ToDoubleFunction<Vec3> left) {
 		GridPosition best = null;
 		double bestScore = Double.POSITIVE_INFINITY;
 		for (int dx = -SHORE_RADIUS; dx <= SHORE_RADIUS; dx++) for (int dz = -SHORE_RADIUS; dz <= SHORE_RADIUS; dz++) {
@@ -1026,12 +1032,18 @@ public final class ServerTravelController implements ServerController {
 				if (refusedShores.contains(cell) || !world.isStandable(cell) || world.cellAt(cell) == WalkabilityView.Cell.WATER) continue;
 				if (!bordersWater(world, cell)) continue;
 				// Crossing: never back to the bank it swam from, nor one no nearer the target.
-				if (!crossingGains(crossFromLeft, left(new Vec3(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D)))) continue;
-				double score = left(new Vec3(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D)) + 0.5D * flat + 0.7D * Math.abs(dy);
+				if (!crossingGains(crossFromLeft, left.applyAsDouble(new Vec3(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D)))) continue;
+				double score = left.applyAsDouble(new Vec3(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D)) + 0.5D * flat + 0.7D * Math.abs(dy);
 				if (score < bestScore) { bestScore = score; best = cell; }
 			}
 		}
 		return best;
+	}
+
+	/** Changes whenever a block the shore search can read does: the search box and the cells beside it. */
+	private static long blocksRevision(Level level, GridPosition at) {
+		return level instanceof dev.agaminggod.mineagen.world.WorldMutationRevisionAccess access
+				? access.mineagen$worldMutationRevision(new BlockPos(at.x(), at.y(), at.z()), SHORE_RADIUS + 2) : -1L;
 	}
 
 	static boolean crossingGains(double fromLeft, double leftThere) {
@@ -1252,6 +1264,7 @@ public final class ServerTravelController implements ServerController {
 		checkpointSearch = null;
 		wading = false;
 		crossFromLeft = Double.NaN;
+		noShore.forget();
 		releaseInput(player);
 		if (tripGround == null) tripGround = new java.util.HashMap<>();
 		double best = Math.min(bestLeft, left(player.position()));
