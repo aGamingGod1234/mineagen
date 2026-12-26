@@ -432,7 +432,7 @@ test('the required check fails unless every job the gate asked for ran', { skip:
 	assert.ok(passes(draft), 'a draft');
 	assert.ok(passes(docsOnly) && passes({ ...docsOnly, NODE_RAN: '{}' }), 'only documents: every job starts and skips its steps');
 
-	assert.ok(!passes({ GATE: 'failure' }), 'the gate failed');
+	for (const result of ['failure', 'cancelled', 'skipped', '']) assert.ok(!passes({ GATE: result }), `gate: ${result}`);
 	for (const job of ['NODE_TESTS', 'JAVA_CORE', 'JAVA_TARGETS']) {
 		for (const result of ['failure', 'cancelled', 'skipped', '']) assert.ok(!passes({ [job]: result }), `${job}: ${result}`);
 	}
@@ -446,6 +446,28 @@ test('the required check fails unless every job the gate asked for ran', { skip:
 	for (const want of ['RUN_NODE', 'RUN_CORE', 'RUN_TARGETS']) assert.ok(!passes({ ...docsOnly, [want]: '' }), `the gate did not say: ${want}`);
 	for (const lost of ['', '[]', '{']) assert.ok(!passes({ WANT_VERSIONS: lost, TARGETS_RAN: none.TARGETS_RAN }), `both sides lost their versions: ${lost}`);
 	assert.ok(!passes({ ...draft, JAVA_CORE: 'failure' }), 'a draft whose Java core failed');
+});
+
+test('only one job may publish gameplay results, after privacy passes on a same-repository PR that needs Node tests', () => {
+	const workflow = readRepo('.github/workflows/coordinator.yml');
+	const jobs = workflow.split(/^  (?=[a-z-]+:$)/m);
+	const publish = jobs.find(part => part.startsWith('gameplay-stake:\n'));
+	assert.ok(publish, 'publication needs its own job so both test shards can start with read-only access');
+	assert.match(publish, /^    needs: gate$/m);
+	assert.deepEqual(publish.match(/^    if: (.+)$/m)[1].split(' && '), [
+		"needs.gate.result == 'success'",
+		"needs.gate.outputs.run_node_tests == 'true'",
+		"github.event_name == 'pull_request'",
+		'github.event.pull_request.head.repo.full_name == github.repository',
+	]);
+	assert.doesNotMatch(publish, /matrix:/);
+	assert.match(publish, /^    concurrency: gameplay-stake-\$\{\{ github\.event\.pull_request\.number \}\}$/m);
+	assert.match(publish, /^      pull-requests: write$/m);
+	assert.match(publish, /^      statuses: write$/m);
+	assert.match(publish, /fetch-depth: 2/);
+	assert.match(publish, /continue-on-error: true[\s\S]*GH_TOKEN: \$\{\{ github\.token \}\}[\s\S]*run: node scripts\/quality\/stake-ci\.mjs --post-status/);
+	assert.equal(workflow.match(/--post-status/g)?.length, 1);
+	assert.doesNotMatch(workflow.replace(publish, ''), /: write\b|GH_TOKEN:/);
 });
 
 test('a job that starts beside the gate asks before every step and says that it ran last', () => {

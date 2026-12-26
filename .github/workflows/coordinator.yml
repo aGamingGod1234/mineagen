@@ -5,10 +5,10 @@ name: Coordinator
 # a cheap draft pass on the same commit can never satisfy the required check when marked ready.
 #
 # scripts/ci-changes.mjs selects only the layers affected by the diff (failing open to all checks on empty/unreadable
-# diffs or workflow edits). Every job starts beside the privacy gate and finds out for itself, with that same script,
+# diffs or workflow edits). Every test job starts beside the privacy gate and finds out for itself, with that same script,
 # whether the diff needs it, so no job waits for a runner twice. The required check compares what ran with what the gate
 # asked for. Ready pull requests and main pushes run the Linux Minecraft builds directly (whose check task already runs
-# verifyCore), avoiding a duplicate java-core run.
+# verifyCore), avoiding a duplicate java-core run. Only the gameplay report waits for permission to publish.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -77,17 +77,45 @@ jobs:
             --base "$PUSH_BEFORE" \
             --github-output "$GITHUB_OUTPUT"
 
+  # Only this job can update the PR comment and commit status. Draft and ready runs may overlap on the same
+  # head, so serialize their updates to avoid creating two comments. The required Linux check stays independent.
+  gameplay-stake:
+    name: Gameplay decision report
+    needs: gate
+    if: needs.gate.result == 'success' && needs.gate.outputs.run_node_tests == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    concurrency: gameplay-stake-${{ github.event.pull_request.number }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Compare the checked-out merge to its base parent and post to the event's PR head.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Install locked coordinator dependencies
+        working-directory: coordinator
+        run: npm ci --ignore-scripts --omit=dev --no-audit --no-fund --prefer-offline
+      - name: Gameplay stake headlines and sticky PR comment
+        # The gameplay-stake commit status carries the result, including crashes.
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/quality/stake-ci.mjs --post-status
+
   node-tests:
     name: Coordinator tests (shard ${{ matrix.shard }}/2)
     outputs:
       ran_1: ${{ steps.done.outputs.ran_1 }}
       ran_2: ${{ steps.done.outputs.ran_2 }}
     runs-on: ubuntu-latest
-    # The gameplay stake writes one sticky PR comment and a gameplay-stake commit status.
-    permissions:
-      contents: read
-      pull-requests: write
-      statuses: write
     # A hung test must not hold the runner for the 6 hour default.
     timeout-minutes: 30
     strategy:
@@ -98,7 +126,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          # The gameplay stake reads the merge commit's base parent.
           fetch-depth: 2
           persist-credentials: false
       - name: Detect whether the diff needs these tests
@@ -124,16 +151,6 @@ jobs:
         if: steps.changes.outputs.run_node_tests == 'true'
         working-directory: coordinator
         run: npm ci --ignore-scripts --omit=dev --no-audit --no-fund --prefer-offline
-      # Evaluates the checked-out merge and publishes to the PR head SHA from the event. continue-on-error keeps a
-      # stake failure or crash from skipping the tests below; the gameplay-stake status carries its result. The stake
-      # takes under 2 s, so a 5-minute limit stops a hang from using up the job's 30 minutes before the tests run.
-      - name: Gameplay stake headlines and sticky PR comment
-        if: steps.changes.outputs.run_node_tests == 'true' && matrix.shard == 1 && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/quality/stake-ci.mjs --post-status
       # Publication gate, test-scope, private-input, and CI change-detection unit tests.
       - name: Test publication gate and CI scripts
         if: steps.changes.outputs.run_node_tests == 'true' && matrix.shard == 2
@@ -339,7 +356,7 @@ jobs:
           MC: ${{ matrix.mc }}
         run: echo "ran_${MC/./_}=true" >> "$GITHUB_OUTPUT"
 
-  # The check main requires. Fails unless every upstream job ended in the exact state expected for this event.
+  # The check main requires. Verify the privacy gate and every test job, independently of the gameplay report.
   coordinator-linux:
     # A draft and the ready run can share a commit; a cheap draft result must never satisfy the ready check.
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Coordinator (Linux, draft)' || 'Coordinator (Linux)' }}
@@ -366,7 +383,7 @@ jobs:
         run: |
           echo "Privacy gate: $GATE | node=$NODE_TESTS (want $RUN_NODE), core=$JAVA_CORE (want $RUN_CORE), targets=$JAVA_TARGETS (want $RUN_TARGETS)"
           [ "$GATE" = success ] || { echo "Privacy gate did not succeed"; exit 1; }
-          # Every job starts by itself, so its success is not enough: what the gate asked for must also say that it ran.
+          # Every test job starts by itself, so its success is not enough: what the gate asked for must also say that it ran.
           check_job() {
             local label=$1 start=$2 got=$3 want=$4 parts=$5 ran=$6 expected
             case "$start" in
