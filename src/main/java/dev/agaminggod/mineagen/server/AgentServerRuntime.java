@@ -806,15 +806,28 @@ public final class AgentServerRuntime {
 		ACTIVE_SERVERS.remove(server);
 		CoordinatorProcessSupervisor supervisor = COORDINATORS.remove(server);
 		BridgeSlot bridgeSlot = BRIDGE_SLOTS.remove(server);
-		try {
-			// Ends POV sessions while the manager can still resume taken-over agents.
-			PovSessionRuntime.release(server);
-			VoiceSubsystemRuntime.close(server);
-			VoiceConsentRegistry.clear(server);
-			AgentManager.release(server);
-		} finally {
-			if (bridgeSlot != null) bridgeSlot.close();
-			if (supervisor != null) supervisor.close();
+		endEach(
+				// Ends POV sessions while the manager can still resume taken-over agents.
+				() -> PovSessionRuntime.release(server),
+				() -> VoiceSubsystemRuntime.close(server),
+				() -> VoiceConsentRegistry.clear(server),
+				() -> AgentManager.release(server),
+				() -> { if (bridgeSlot != null) bridgeSlot.close(); },
+				() -> { if (supervisor != null) supervisor.close(); }
+		);
+	}
+
+	/**
+	 * Runs every step, also after one that fails, and never throws: Minecraft saves the players and the world only after
+	 * the stopping event, and a failure that leaves the event skips that save.
+	 */
+	public static void endEach(Runnable... steps) {
+		for (Runnable step : steps) {
+			try {
+				step.run();
+			} catch (Throwable failure) {
+				LOGGER.error("Part of the mod did not stop cleanly; the world is saved all the same", failure);
+			}
 		}
 	}
 

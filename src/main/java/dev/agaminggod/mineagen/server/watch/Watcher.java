@@ -192,7 +192,7 @@ public final class Watcher {
 			synchronized (Watcher.class) {
 				watcher = WATCHERS.remove(server);
 			}
-			if (watcher != null) watcher.stop();
+			if (watcher != null) dev.agaminggod.mineagen.server.AgentServerRuntime.endEach(watcher::stop);
 		});
 		BridgeTap.listen(new BridgeTap.Listener() {
 			@Override

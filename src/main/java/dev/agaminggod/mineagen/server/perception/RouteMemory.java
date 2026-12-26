@@ -137,7 +137,8 @@ public final class RouteMemory {
 		// With every world save, so a crash loses at most the footsteps since the last one; a flushing save waits for the
 		// files on disk, as fixtures copy the world next.
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.AFTER_SAVE.register((saved, flush, force) -> { saveAll(saved); if (flush) awaitWrites(); });
-		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(stopping -> { saveAll(stopping); finishWrites(); PLAYERS.clear(); });
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(stopping ->
+				dev.agaminggod.mineagen.server.AgentServerRuntime.endEach(() -> saveAll(stopping), RouteMemory::finishWrites, PLAYERS::clear));
 	}
 
 	/** Save-point setup only: a regenerated world carries the walked way home this way. Returns the remembered footstep count. */
