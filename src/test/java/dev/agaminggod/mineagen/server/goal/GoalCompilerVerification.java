@@ -26,9 +26,8 @@ public final class GoalCompilerVerification {
 	private GoalCompilerVerification() {
 	}
 
-	public static int verify() {
-		net.minecraft.SharedConstants.tryDetectVersion();
-		net.minecraft.server.Bootstrap.bootStrap();
+	/** Without a world, Minecraft gives items no stack size. These get one and keep it; later checks make stacks of them too. */
+	public static void bindItems() {
 		bindItemStackSize(Items.APPLE, 64);
 		bindItemStackSize(Items.COBBLESTONE, 64);
 		bindItemStackSize(Items.DIRT, 64);
@@ -44,7 +43,7 @@ public final class GoalCompilerVerification {
 				Items.GOLDEN_HELMET)) bindItemStackSize(item, 1);
 		bindItemStackSize(Items.BUCKET, 16);
 		for (Item item : List.of(Items.FURNACE, Items.IRON_INGOT, Items.GOLD_INGOT, Items.COOKED_BEEF,
-				Items.COOKED_PORKCHOP, Items.BLAZE_ROD, Items.ENDER_EYE)) bindItemStackSize(item, 64);
+				Items.COOKED_PORKCHOP, Items.BLAZE_ROD, Items.ENDER_EYE, Items.STICK)) bindItemStackSize(item, 64);
 		bindItemStackSize(Items.ENDER_PEARL, 16);
 		BuiltInRegistries.ITEM.keySet().stream()
 				.filter(id -> id.getPath().endsWith("_log") || id.getPath().endsWith("_wood")
@@ -52,6 +51,12 @@ public final class GoalCompilerVerification {
 				.map(BuiltInRegistries.ITEM::getValue)
 				.filter(BlockItem.class::isInstance)
 				.forEach(item -> bindItemStackSize(item, 64));
+	}
+
+	public static int verify() {
+		net.minecraft.SharedConstants.tryDetectVersion();
+		net.minecraft.server.Bootstrap.bootStrap();
+		bindItems();
 		int assertions = 0;
 		assertions += verifyExactItemAndAmbiguity();
 		assertions += verifySpokenToolSets();

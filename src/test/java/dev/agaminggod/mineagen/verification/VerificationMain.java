@@ -289,13 +289,8 @@ public final class VerificationMain {
 			// The mod bundles no model catalog; verifications run against a discovered-looking one.
 			dev.agaminggod.mineagen.control.TestCatalog.install();
 			if (SECOND_HALF != null) {
-			// Without a world, Minecraft gives items no stack size. The goal checks in the first half leave these four
-			// with one, and checks in this half make stacks of them.
-			for (var item : new net.minecraft.world.item.Item[] {net.minecraft.world.item.Items.APPLE, net.minecraft.world.item.Items.DIRT,
-					net.minecraft.world.item.Items.STICK, net.minecraft.world.item.Items.DIAMOND_PICKAXE}) {
-				item.builtInRegistryHolder().bindComponents(net.minecraft.core.component.DataComponentMap.builder()
-						.set(net.minecraft.core.component.DataComponents.MAX_STACK_SIZE, item == net.minecraft.world.item.Items.DIAMOND_PICKAXE ? 1 : 64).build());
-			}
+			// The first half gets these from GoalCompilerVerification itself.
+			GoalCompilerVerification.bindItems();
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(SightBlockersVerification.class, SightBlockersVerification::verify)));
 			pendingChecks.add(parallelChecks.submit(LocalPathfinderVerification::verify));
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(InterventionAuditVerification.class, InterventionAuditVerification::verify)));
