@@ -71,8 +71,8 @@ function storageFailure(error) {
  * onUnread(count) hears of messages to the bot that it will never read: those a new session leaves behind in the old one, and
  * those whose text is damaged. A message counts as read once the turn that carried it was accepted, or acts (`acted`), not only looks around. An order
  * is never left behind: the game keeps it until it is taken, and then the goal it became.
- * A turn is handed the oldest unread messages, PREFIX_ENTRIES at most. A message that wakes the bot never waits behind more overheard
- * chat than that: it goes first, with the lines just before it. The older lines stay unread and are read by later turns, so read
+ * A turn is handed the oldest unread messages, PREFIX_ENTRIES at most. A message that wakes the bot can pass overheard
+ * chat, but never older messages to the bot. The older chat stays unread and is read by later turns, so read
  * pages can lie behind unread ones. The page alone says whether it was read; what is remembered of the pages only saves looking.
  * A null directory uses isolated temporary disk pages, deleted on close and written without sync.
  */
@@ -413,39 +413,54 @@ export class PendingConversationInbox {
 			return await this.#oldestWake() !== null;
 		});
 	}
-	/** Unread messages to the bot that no turn holds, oldest first: those that wake it, or those over their sender's limit. */
-	#toldOf(wakes) {
+	/** Unread messages to the bot that no turn holds, oldest first. */
+	#toldOf(include) {
 		const held = this.#heldPages();
-		return [...this.#told].filter(([at, wake]) => wake === wakes && !held.has(at)).map(([at]) => at).sort((a, b) => a - b);
+		return [...this.#told].filter(([at, wake]) => include(at, wake) && !held.has(at)).map(([at]) => at).sort((a, b) => a - b);
 	}
 	#heldPages() { return new Set([...this.#reservations.values()].flatMap(({ positions }) => positions)); }
+	/** A cached message can have been damaged since it was looked at. Never spend a slot on its lost page. */
+	async #unreadEntry(at) {
+		const page = await this.#page(at);
+		if (!page.delivered) return page.entry;
+		this.#note(at, page);
+		return null;
+	}
 	/** Each page is looked at once, however many turns ask. */
 	async #oldestWake() {
 		if (this.#index === null) return null;
 		for (;;) {
-			let [at = null] = this.#toldOf(true);
+			let [at = null] = this.#toldOf((_, wakes) => wakes);
 			for (const held = this.#heldPages(); at === null && this.#looked < this.#index.tail;) {
 				await this.#look();
 				if (this.#told.get(this.#looked - 1) === true && !held.has(this.#looked - 1)) at = this.#looked - 1;
 			}
 			if (at === null) return null;
-			// Its text can have been damaged since it was looked at.
-			const page = await this.#page(at);
-			if (!page.delivered) return at;
-			this.#note(at, page);
+			if (await this.#unreadEntry(at) !== null) return at;
 		}
 	}
 	/**
-	 * The page of a wake behind more than a page of older ones, in the order they were said: that wake and those close behind it, older
-	 * messages to the bot over their sender's limit, and with the room that is left the unread lines just before the last wake.
+	 * Take messages to the bot in order through the last nearby wake, then fill any room with chat just before it.
+	 * When earlier messages fill the page, the wake stays unread and starts the next turn.
 	 */
 	async #pagesWith(wake, start) {
 		while (this.#looked < Math.min(this.#index.tail, wake + PREFIX_ENTRIES)) await this.#look();
-		const wakes = this.#toldOf(true).filter((at) => at >= wake && at < wake + PREFIX_ENTRIES), end = wakes.at(-1), held = this.#heldPages();
-		const chosen = new Set([...wakes, ...this.#toldOf(false).filter((at) => at < wake).slice(0, PREFIX_ENTRIES - wakes.length)]);
+		const directed = this.#toldOf((at) => at < wake + PREFIX_ENTRIES);
+		const end = directed.findLast((at) => this.#told.get(at)), held = this.#heldPages();
+		const chosen = new Map();
+		const take = async (at) => {
+			const entry = await this.#unreadEntry(at);
+			if (entry !== null) chosen.set(at, entry);
+		};
+		for (const at of directed) {
+			if (at > end || chosen.size === PREFIX_ENTRIES) break;
+			await take(at);
+		}
 		let at = end;
-		for (; at >= start && chosen.size < PREFIX_ENTRIES; at--) if (!held.has(at) && !this.#heard.has(at)) chosen.add(at);
-		return { positions: [...chosen].sort((a, b) => a - b), more: at >= start || end + 1 < this.#index.tail };
+		for (; at >= start && chosen.size < PREFIX_ENTRIES; at--) {
+			if (!held.has(at) && !this.#heard.has(at) && !chosen.has(at)) await take(at);
+		}
+		return { messages: [...chosen].sort(([a], [b]) => a - b), more: at >= start || end + 1 < this.#index.tail };
 	}
 	reserve() {
 		const epoch = this.#epoch;
@@ -462,21 +477,20 @@ export class PendingConversationInbox {
 				// Pages with nothing left to read cost no turn.
 				while (this.#index.tail - start > PREFIX_ENTRIES && Array.from({ length: PREFIX_ENTRIES }, (_, n) => start + n).every((at) => this.#heard.has(at))) start += PREFIX_ENTRIES;
 				const first = wake !== null && wake >= start + PREFIX_ENTRIES ? await this.#pagesWith(wake, start) : null;
-				if (first !== null) for (const at of first.positions) {
-					const page = await this.#page(at);
-					if (!page.delivered) { token.positions.push(at); token.entries.push(page.entry); }
+				if (first !== null) for (const [at, entry] of first.messages) {
+					token.positions.push(at); token.entries.push(entry);
 				}
 				else for (let at = start; at < this.#index.tail && inspected < PREFIX_ENTRIES; at++, inspected++) {
 					token.next = at + 1;
 					if ([...this.#reservations.values()].some((other) => other !== token && other.positions.includes(at))) continue;
-					const page = await this.#page(at);
-					if (!page.delivered) { token.positions.push(at); token.entries.push(page.entry); }
+					const entry = await this.#unreadEntry(at);
+					if (entry !== null) { token.positions.push(at); token.entries.push(entry); }
 				}
 				if (epoch !== this.#epoch) throw failure('STALE_PLAN');
 				// Behind a wake that went first the search goes on where it was.
 				if (first === null) this.#scan = Math.min(token.next, token.returned);
 				return { token, conversation: { mode: 'unread', baseSequence: null,
-					nextSequence: token.entries.at(-1)?.sequence ?? -1, entries: structuredClone(token.entries), ...(first !== null && { wakeFirst: true }) },
+					nextSequence: token.entries.at(-1)?.sequence ?? -1, entries: structuredClone(token.entries) },
 					more: first?.more ?? token.next < this.#index.tail };
 			} catch (error) { this.rollback(token); throw error; }
 		});
@@ -487,7 +501,7 @@ export class PendingConversationInbox {
 		if (!Number.isInteger(count) || count < 0 || count > token.positions.length) throw failure('INVALID_INBOX_PREFIX');
 		this.keep(token, token.entries.slice(0, count).map(({ sequence }) => sequence));
 	}
-	/** Release whatever else the serializer removed: of a wake that went first, the overheard lines before it. */
+	/** Release whatever else the serializer removed, including overheard lines before a direct message. */
 	keep(token, sequences) {
 		if (this.#reservations.get(token?.id) !== token) return;
 		const kept = token.entries.map(({ sequence }) => sequences.includes(sequence)), dropped = kept.indexOf(false);

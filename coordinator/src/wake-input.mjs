@@ -336,9 +336,10 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 	const mergedEventBytes = payload.mergedEvents === undefined ? 0 : Buffer.byteLength(JSON.stringify({ mergedEvents: payload.mergedEvents }), 'utf8');
 	// The oldest unread message has its own allowance, as the goal text does, so a message never makes a wake too big:
 	// a wake that fits without it fits with it. Later messages wait for the next wake.
-	// A message to the bot that went ahead of a long backlog is that message; the overheard lines around it can wait.
-	const canWait = (entry) => conversation?.wakeFirst === true && !saidToBot(entry);
-	const oldestMessage = unreadConversation.entries.find((entry) => !canWait(entry)) ?? unreadConversation.entries[0];
+	// Even when the inbox fits in one page, the byte limit can force overheard lines to wait behind a message to the bot.
+	const firstDirected = unreadConversation.entries.find(saidToBot);
+	const canWait = (entry) => firstDirected !== undefined && !saidToBot(entry);
+	const oldestMessage = firstDirected ?? unreadConversation.entries[0];
 	const oldestMessageBytes = oldestMessage === undefined ? 0
 		: Math.min(OLDEST_MESSAGE_ALLOWANCE_BYTES, Buffer.byteLength(JSON.stringify(oldestMessage), 'utf8'));
 	const eventBudgetBytes = 16_384 + Buffer.byteLength(JSON.stringify(payload.goal), 'utf8') + loopMetadataBytes + mergedEventBytes + oldestMessageBytes;

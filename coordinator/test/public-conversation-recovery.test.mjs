@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AtomicAgentStore } from '../src/observed-memory-store.mjs';
 import { PendingConversationInbox } from '../src/pending-conversation-inbox.mjs';
-import { fixture, event, until, flush } from './fixtures/runtime-inbox-fixture.mjs';
+import { fixture, event, record, until, flush } from './fixtures/runtime-inbox-fixture.mjs';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 const publicEvent = sequence => ({ ...event(sequence, false), kind: 'agent_message', scope: 'public', text: `Public context ${sequence}` });
 async function persisted(t, messages) {
@@ -52,6 +52,31 @@ test('recovery finds a DM beyond two pages and leaves public-only suffix for lat
       await flush();
     }
     assert.equal(new Set(read()).size, read().length, 'no line comes twice');
+    assert.deepEqual(f.errors, []);
+  } finally { await f.coordinator.stop(); }
+});
+
+for (const limit of ['count', 'byte']) test(`a DM beyond the ${limit} limit still wakes the next turn after older rate-limited DMs`, { timeout: 120_000 }, async t => {
+  const count = limit === 'count' ? 32 : 30;
+  const chat = Array.from({ length: 100 }, (_, i) => publicEvent(i + 1));
+  const quiet = Array.from({ length: count }, (_, i) => ({
+    ...event(101 + i, false), wakes: false, text: limit === 'count' ? `DM ${i}` : `DM ${i} ${'x'.repeat(490)}`,
+  }));
+  const wake = event(101 + count, false, 1);
+  const memoryDirectory = await persisted(t, [...chat, ...quiet]);
+  // An active goal rules out the idle bot's automatic reminder to reply as the cause of turn two.
+  const f = await fixture({ memoryDirectory, record: { ...record(), state: 'STARTING', goalRevision: 1, currentGoal: 'Build a fence.' } });
+  try {
+    await f.bridge.deliver('conversation_event', wake);
+    await f.waitForTrace(traces => traces.some(t => t.event === 'native_turn_completed'));
+    const first = f.calls[0].conversation;
+    assert.equal(first.omittedEntries > 0, limit === 'byte', 'only the byte case trims the reserved page');
+    assert.deepEqual(first.entries.map(e => e.sequence), quiet.slice(0, 32 - first.omittedEntries).map(e => e.sequence));
+    await f.waitForTrace(traces => traces.filter(t => t.event === 'native_turn_completed').length >= 2);
+    const second = f.calls[1].conversation;
+    assert.equal(second.entries.at(-1).sequence, wake.sequence);
+    const heard = [...first.entries, ...second.entries].filter(e => e.scope === 'direct');
+    assert.deepEqual(heard.map(e => e.text), [...quiet, wake].map(e => e.text));
     assert.deepEqual(f.errors, []);
   } finally { await f.coordinator.stop(); }
 });

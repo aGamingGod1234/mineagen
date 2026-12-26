@@ -102,6 +102,37 @@ test('a turn that fails gives back the wake that went first, and a second turn m
 	await inbox.close();
 });
 
+test('new wakes cannot displace older messages to the bot, including those between wakes', DISK_BOUND, async (t) => {
+	const inbox = open(await folder(t));
+	await say(inbox, [...upTo(100).map(overheard), ...upTo(131, 101).map(overLimit), entry(132), overLimit(133), entry(134)]);
+	assert.deepEqual(await turn(inbox), { read: upTo(132, 101), more: true });
+	assert.equal(await inbox.hasUnreadWake(), true);
+	await say(inbox, upTo(165, 135).map(entry));
+	assert.deepEqual(await turn(inbox), { read: upTo(164, 133), more: true });
+	assert.equal(await inbox.hasUnreadWake(), true);
+	assert.deepEqual((await turn(inbox)).read, [...upTo(100, 70), 165]);
+	assert.equal(await inbox.hasUnreadWake(), false);
+	assert.deepEqual(numbers(await drain(inbox)), upTo(69));
+	await inbox.close();
+});
+
+test('a full page of cached DMs lost after admission cannot block the next wake', DISK_BOUND, async (t) => {
+	let disk, lost = 0;
+	const inbox = new PendingConversationInbox({
+		directory: await folder(t), agentId: 'fixture-agent', onUnread: (count) => { lost += count; },
+		storeFactory: (options) => (disk = new AtomicAgentStore({ ...options, sync: false })),
+	});
+	await say(inbox, [...upTo(100).map(overheard), ...upTo(132, 101).map(overLimit), entry(133)]);
+	for (const file of await disk.readAll()) {
+		if (file.value?.entry?.wakes === false) await disk.setRecordAside(file, new Error('lost page'));
+	}
+	assert.deepEqual(await turn(inbox), { read: [...upTo(100, 70), 133], more: true });
+	assert.equal(await inbox.hasUnreadWake(), false);
+	assert.deepEqual(numbers(await drain(inbox)), upTo(69));
+	assert.equal(lost, 32, 'each missing message counted once');
+	await inbox.close();
+});
+
 test('read pages between unread ones hold up no later line', DISK_BOUND, async (t) => {
 	const inbox = open(await folder(t));
 	await say(inbox, upTo(40).map(overheard));
@@ -114,7 +145,7 @@ test('read pages between unread ones hold up no later line', DISK_BOUND, async (
 
 /** A small generator, so a failure names its seed and comes back. */
 function dice(seed) { let state = seed; return (n) => { state = (Math.imul(state, 1103515245) + 12345) >>> 0; return (state >>> 8) % n; }; }
-for (const together of [true, false]) test(`random chat, turns, refusals and restarts: with up to 32 unread a turn gets all of them, a wake is always in the next turn, nothing is lost or read twice (${together ? 'saved together' : 'one by one'})`, DISK_BOUND, async (t) => {
+for (const together of [true, false]) test(`random chat, turns, refusals and restarts: with up to 32 unread a turn gets all of them, wakes wait only for older DMs, nothing is lost or read twice (${together ? 'saved together' : 'one by one'})`, DISK_BOUND, async (t) => {
 	let short = 0, long = 0, behind = 0;
 	for (let seed = 1; seed <= 8; seed++) {
 		const directory = await folder(t), roll = dice(seed * 7919), said = [], read = [], held = new Map();
@@ -139,7 +170,13 @@ for (const together of [true, false]) test(`random chat, turns, refusals and res
 				if (unread.length <= 32 && !hole) { assert.deepEqual(got, waiting, where); short++; } else long++;
 				assert.ok(got.length <= 32 && got.every((message) => waiting.some(({ sequence }) => sequence === message.sequence)), where);
 				assert.deepEqual(numbers(got), numbers(got).toSorted((a, b) => a - b), where);
-				if (wake !== undefined) { assert.ok(numbers(got).includes(wake.sequence), `${where}: ${wake.sequence} not in ${numbers(got)}`); if (waiting.indexOf(wake) >= 32) behind++; }
+				if (wake !== undefined) {
+					const direct = (message) => message.scope === 'direct';
+					const heard = got.filter(direct);
+					assert.deepEqual(heard, waiting.filter(direct).slice(0, heard.length), where);
+					assert.ok(heard.some(wakes) || heard.length === 32, `${where}: ${wake.sequence} not in ${numbers(got)}`);
+					if (waiting.indexOf(wake) >= 32) behind++;
+				}
 				if (roll(4) === 0) inbox.trim(token, roll(got.length + 1));
 				held.set(token, numbers(token.entries));
 				assert.equal(await inbox.hasUnreadWake(), free().some(wakes), where);
@@ -216,20 +253,20 @@ for (const together of [true, false]) for (const at of ['the wake that goes firs
 	t.diagnostic(`${calls} places cut`);
 });
 
-test('a wake that went first keeps its place in the bot\'s input when the lines around it are too long', { timeout: 120_000 }, async (t) => {
+for (const count of [31, 32, 100]) test(`a DM after ${count} long public lines fits the first turn even when chat must be trimmed`, { timeout: 120_000 }, async (t) => {
 	const memoryDirectory = await folder(t);
 	const inbox = new PendingConversationInbox({ directory: memoryDirectory, agentId: 'agent-a', storeFactory: (options) => new AtomicAgentStore({ ...options, sync: false }) });
 	const chat = (n) => ({ ...event(n, false), scope: 'public', text: `${n}: ${'x'.repeat(490)}` });
-	for (const n of upTo(100)) await inbox.append('r17-server', chat(n));
+	for (const n of upTo(count)) await inbox.append('r17-server', chat(n));
 	await inbox.close();
 	const f = await fixture({ memoryDirectory });
 	try {
 		await flush();
 		assert.equal(f.calls.length, 0, 'overheard chat starts no turn');
-		await f.bridge.deliver('conversation_event', event(101, false));
+		await f.bridge.deliver('conversation_event', event(count + 1, false));
 		await until(() => f.calls.length > 0, 'a turn');
 		const [{ conversation }] = f.calls, heard = numbers(conversation.entries);
-		assert.deepEqual(heard, upTo(101, 102 - heard.length), 'the message and the lines nearest to it');
+		assert.deepEqual(heard, upTo(count + 1, count + 2 - heard.length), 'the message and the lines nearest to it');
 		assert.ok(heard.length > 1 && heard.length < 32 && conversation.omittedEntries === 32 - heard.length, `${heard}, ${conversation.omittedEntries} left out`);
 		await until(() => f.traces.filter((trace) => trace.event === 'native_turn_completed').length >= f.calls.length, 'turns done');
 		const all = numbers(f.calls.flatMap((call) => call.conversation.entries));
