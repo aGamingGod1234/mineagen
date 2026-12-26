@@ -279,6 +279,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(TravelVerification.class, TravelVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.perception.WalkedRouteVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.RouteMemoryBodyVerification.verify();
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.perception.RoutesOfBotsOnlyVerification.class, dev.agaminggod.mineagen.server.perception.RoutesOfBotsOnlyVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.RetraceArrivalVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.LavaFlowMovementVerification.verify();
 		passedAssertions += runSuite(LavaSpreadVerification.class, LavaSpreadVerification::verify);
