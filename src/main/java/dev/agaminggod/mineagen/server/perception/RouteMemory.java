@@ -16,14 +16,14 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
 
-/** Memories belong to the player's UUID across bodies and dimensions, saved with the world one file per player. */
+/** The ways bots walked. A memory belongs to the bot's UUID across bodies and dimensions, saved with the world one file per bot. Nothing reads a person's way, so none is kept. */
 public final class RouteMemory {
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(RouteMemory.class);
 	private static final String[] RESOURCE_KINDS = { "wood", "planks", "crafting table", "chest" };
 	static final Map<UUID, RouteMemory> PLAYERS = WorldMemory.perWorld(new HashMap<>());
 	/** Players with a route file since before this server start: the only ones there is anything to read for. */
 	private static final Set<UUID> SAVED = WorldMemory.perWorld(new HashSet<>());
-	/** Files of people being read on the writer's thread. */
+	/** Files being read on the writer's thread. */
 	private static final Map<UUID, java.util.concurrent.CompletableFuture<RouteMemory>> ARRIVING = WorldMemory.perWorld(new HashMap<>());
 	/** Where they lie. */
 	private static Path saved;
@@ -86,8 +86,9 @@ public final class RouteMemory {
 		RouteMemory known = PLAYERS.get(id);
 		if (known != null) return known;
 		RouteMemory memory = SAVED.contains(id) ? arrived(id) : new RouteMemory();
-		// Only a person can come here with a file still being read (the bots' are read at the start): until it is there, some
-		// ticks after the join, their steps are not kept, and nothing is written over the file.
+		// The bots' files are read at the start. A bot made since that already has one, or a person named in the setup
+		// command, can come here with it still being read: until it is there, some ticks later, nothing is kept for them and
+		// nothing is written over the file.
 		if (memory == null) return new RouteMemory();
 		PLAYERS.put(id, memory);
 		return memory;
@@ -133,7 +134,7 @@ public final class RouteMemory {
 	public static void register() {
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTING.register(starting -> PLAYERS.clear());
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(ticking -> {
-			for (ServerPlayer p : ticking.getPlayerList().getPlayers()) of(p).observe(p);
+			for (ServerPlayer p : ticking.getPlayerList().getPlayers()) if (p instanceof carpet.patches.EntityPlayerMPFake) of(p).observe(p);
 		});
 		// With every world save, so a crash loses at most the footsteps since the last one and, after an ordinary autosave, the
 		// one tick per changed route it takes to write them; a flushing save waits for the files on disk, as fixtures copy the world next.
