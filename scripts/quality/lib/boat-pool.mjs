@@ -15,7 +15,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { PACK_EXCLUDES } from './room-batch-core.mjs';
+import { diskFull, PACK_EXCLUDES, untar } from './room-batch-core.mjs';
 
 let customBoatRunner = null;
 const boatRunnerStorage = new AsyncLocalStorage();
@@ -249,16 +249,6 @@ export const extendMachine = (id, ttlSeconds, options = {}) => boat(['extend', i
 export const upload = (id, local, remotePath, options = {}) => boat(['scp', local, `${id}:${remotePath}`], { timeoutMs: 15 * 60_000, ...options });
 export const download = (id, remotePath, local, options = {}) => boat(['scp', `${id}:${remotePath}`, local], { timeoutMs: 15 * 60_000, ...options });
 
-function untar(data, dir) {
-	return new Promise((resolve, reject) => {
-		const tar = spawn('tar', ['-xz', '-C', dir], { stdio: ['pipe', 'inherit', 'inherit'] });
-		tar.on('error', reject);
-		tar.on('close', code => code === 0 ? resolve() : reject(new Error(`tar exited ${code}`)));
-		tar.stdin.on('error', () => {});
-		tar.stdin.end(data);
-	});
-}
-
 /**
  * The pool room-batch-run.mjs drives. bundle: buildBundle()'s { file, unpack, jars: [arm], inputs: [{ local, name }] }.
  * The machine comes from the saved image (room-image.mjs): IMAGE/jdk, IMAGE/template-26.3, IMAGE/image.json under its home.
@@ -312,7 +302,9 @@ export function boatPool({ snapshot, type = 'default', ttlSeconds = 7200, namePr
 			try {
 				// The folder normally came back with the poll that saw the end; a cut stream is fetched again on its own.
 				try { if (!stashed) throw new Error('nothing stashed'); await untar(stashed, staging); }
-				catch {
+				catch (error) {
+					// Kept for the next try: with no space here, bringing it over again would end the same way.
+					if (diskFull(error)) { vm.fetched = { room, data: stashed }; throw error; }
 					await rm(staging, { recursive: true, force: true }); await mkdir(staging, { recursive: true });
 					await untar(await remoteBytes(vm.id, packScript({ outDir: vm.outDir, room }), { timeoutMs: 15 * 60_000 }), staging);
 				}

@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { armTotals, formatSummary, mergeArms, parseCommands, plannedOf, repeatGroup, runQueue, splitWords, stageRoom, topUp } from '../../scripts/quality/lib/room-batch-core.mjs';
+import { armTotals, diskFull, formatSummary, mergeArms, parseCommands, plannedOf, repeatGroup, runQueue, splitWords, stageRoom, tarError, topUp } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { interleaveCopies } from '../../scripts/quality/lib/room-card.mjs';
 import { runBatch, serverModsLine } from '../../scripts/quality/lib/room-batch-run.mjs';
 import { regionFiles, slimRoom } from '../../scripts/quality/lib/room-worlds.mjs';
@@ -952,6 +952,46 @@ test('a poll that fails on a live machine is retried after a pause, and a stop c
 			assert.equal(stopped.outcomes[0].reason, 'batch stopped');
 			assert.ok(Date.now() - began < 2000);
 		} finally { await rm(stopOut, { recursive: true, force: true }); }
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
+test('a full disk is told from a broken copy by what tar says', () => {
+	for (const [said, full] of [['tar: server/world: Cannot mkdir: No space left on device', true], ['tar: big: Wrote only 8704 of 10240 bytes', true], ['gzip: stdin: unexpected end of file', false]]) assert.equal(diskFull(tarError(2, said)), full, said);
+	assert.ok(diskFull(Object.assign(new Error('write failed'), { code: 'ENOSPC' })));
+});
+
+test('a full disk here holds the finished room on its machine until there is space, and costs neither', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-full-'));
+	try {
+		const play = async (full, options = {}) => {
+			const starts = [], destroyed = [], lines = [];
+			let copies = 0, made = 0;
+			const dir = path.join(out, `${full}-${options.diskFullWaitMs ?? 'default'}`), pool = {
+				async create() { return { id: `vm${++made}` }; },
+				async prepare() { return { code: '/c', out: '/o', jars: { new: '/j/new.jar', old: '/j/old.jar' }, inputs: {}, javaHome: '/jdk', template: '/t' }; },
+				async start(vm, job) { starts.push(`${job.room} on ${vm.id}`); },
+				async poll() { return 'done'; },
+				async alive() { return true; },
+				async fetch(vm, roomName) {
+					if (++copies <= full) throw copies % 2 ? new Error('tar exited 2: No space left on device') : Object.assign(new Error('write failed'), { code: 'ENOSPC' });
+					for (const arm of ['new', 'old']) await writeRoom(dir, roomName, arm, [row(`spot-${roomName}`)]);
+					return { seconds: 5, arms: { new: { exit: 0 }, old: { exit: 0 } }, machine: {} };
+				},
+				async keepAlive() {},
+				async usage() { return { seconds: 1 }; },
+				async destroy(vm) { destroyed.push(vm.id); },
+			};
+			const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms: parseCommands(`@a ${LINE}\n@b ${LINE}`, ['new', 'old']), arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, out: dir, retryMs: 5, log: line => lines.push(line), ...options });
+			return { result, starts, copies, made, lines };
+		};
+		const waited = await play(3);
+		assert.deepEqual(waited.starts, ['a on vm1', 'b on vm1'], 'no room is played twice, and the machine stays in the batch');
+		assert.deepEqual([waited.copies, waited.made, waited.result.outcomes.filter(room => room.lost).length], [5, 1, 0]);
+		assert.equal(waited.lines.filter(line => /disk here is full: room a waits on vm1/.test(line)).length, 3);
+		// Never for ever: after the wait the room is lost as before, and says why.
+		const gaveUp = await play(Infinity, { diskFullWaitMs: 20, replacements: 0 });
+		assert.ok(gaveUp.result.outcomes.every(room => room.lost));
+		assert.match(gaveUp.result.outcomes[0].reason, /copy failed: .*(No space left|write failed)|no other machine left/);
 	} finally { await rm(out, { recursive: true, force: true }); }
 });
 
