@@ -1,0 +1,8 @@
+side: server
+default: off
+status: experimental
+env: MINEAGEN_HOLD_IN_WATER
+why: A body that stands in flowing water with no keys held walks up the current, and crouches near the lip, while a deadly drop or a fall that costs half its health lies down the current. The edge guard let go of a body the moment it touched water, also of a crouch it already held. Water that already falls far enough down is ridden as before. In 36 full games water the bot had poured at its feet or dug into carried it over an edge five times: three deaths, two long falls.
+reader: HoldInWater.java ON (class load)
+retire by: 2027-01-31
+retire test: Water poured or let in beside deep drops at places nobody picked, on against off on one build: fewer bodies over the edge, rides down water that reaches the ground still work, orders no fewer and minutes at most 5% more; then default on and drop the switch.

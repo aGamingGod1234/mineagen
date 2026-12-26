@@ -551,6 +551,7 @@ public final class VerificationMain {
 		passedAssertions += PovContractsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.pov.PovRelayVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.pov.input.PovOutgoingRelayVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.HoldInWaterVerification.verify();
 		for (java.util.concurrent.Future<Integer> future : pendingChecks) {
 			try {
 				passedAssertions += future.get();
