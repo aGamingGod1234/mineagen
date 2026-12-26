@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: Out of breath under water with no way to air known, the bot looks round once and swims on through the water it sees toward places it has not seen. Before, it rose against the roof and stood there until it drowned, with open water beside it: 5 times in 48 recorded games, 3 deaths.
+reader: AirSwimOn.java ON (process start)
+retire by: 2027-01-31
+retire test: The same flooded places with it on against off: more bodies reach air, no more deaths; then default on and drop the switch.
