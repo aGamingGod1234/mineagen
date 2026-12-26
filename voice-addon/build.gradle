@@ -89,6 +89,7 @@ tasks.register('verifyVoiceAddon', JavaExec) {
 	dependsOn tasks.named('testClasses'), tasks.named('legacyCoreTestClasses')
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass.set(voiceAddonVerificationMainClass)
+	maxHeapSize = '512m'
 	jvmArgs '-XX:TieredStopAtLevel=1', '--add-modules', 'jdk.httpserver'
 	workingDir rootProject.projectDir
 
