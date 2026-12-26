@@ -186,10 +186,6 @@ public final class ThreatAttentionVerification {
 				"targeting crossbow holder visibly aiming raises aiming");
 		check(Double.isNaN(ThreatPerception.trend(8, 4, false, true).etaSeconds()),
 				"innate ghast and blaze attacks have no melee ETA");
-		check(Double.isNaN(ThreatPerception.trend(8, 4, false, true).etaSeconds()),
-				"agent movement toward stationary ranged weapon user cannot raise imminent");
-		check(Double.isNaN(ThreatPerception.trend(8, 4, false, true).etaSeconds()),
-				"crossbow approach has no melee contact ETA");
 		var drifting = ThreatPerception.trend(15, ThreatPerception.closingSpeed(0, 0, 0.215, 0, 15, 0, -0.015, 0), false, true);
 		check(Double.isNaN(drifting.etaSeconds()) && !ThreatPerception.signals(false, true, false, false, true, true, 15, false, drifting.etaSeconds()).contains("imminent"),
 				"walking toward a slowly drifting skeleton never raises imminent");

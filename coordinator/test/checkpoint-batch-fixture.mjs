@@ -116,10 +116,11 @@ echo '{"event":"native_token_usage"}' > "$raw/coordinator.jsonl"
 # Model journals for the health rule: five 2.5 s answers after the reports' goal start; a SLOW_MODEL file makes them 10 s.
 ms=2500; [ -f "$FAKE_BOAT_ROOT/SLOW_MODEL" ] && ms=10000
 for n in 1 2 3 4 5; do printf '%s\\n' "{\\"event\\":\\"native_model_call\\",\\"agentId\\":\\"a\\",\\"goalRevision\\":1,\\"totalMs\\":$ms,\\"at\\":$((1795290758148 + 1000 * n))}" >> "$raw/quality-usage.jsonl"; done
-echo "Running q: $raw" > "$dir/run.log"; echo '{}' > "$dir/ledger.json"
+echo '{}' > "$dir/ledger.json"
 # A STALL file makes each game's first launch start its goal 2 minutes ago and finish no action, then play on as a process
 # named like run-long until the batch stops it, writing its report with the operator stop it found. A TIMEOUTS file does
 # the same, except the game finishes 20 actions and 3 of its 4 model turns time out, as on a slow sign-in.
+# run.log names the run folder only once its journals are whole: a check every 20 ms would otherwise judge half a journal.
 if { [ -f "$FAKE_BOAT_ROOT/STALL" ] || [ -f "$FAKE_BOAT_ROOT/TIMEOUTS" ]; } && [ ! -f "$FAKE_BOAT_ROOT/stalled-$id" ]; then
   touch "$FAKE_BOAT_ROOT/stalled-$id"; t=$(( $(date +%s%3N) - 120000 ))
   printf '%s\n' "{\\"envelope\\":{\\"type\\":\\"goal_control\\",\\"agentId\\":\\"a\\",\\"payload\\":{\\"operation\\":\\"start\\",\\"updatedAtEpochMs\\":$t}}}" > "$raw/quality-protocol.jsonl"
@@ -128,11 +129,13 @@ if { [ -f "$FAKE_BOAT_ROOT/STALL" ] || [ -f "$FAKE_BOAT_ROOT/TIMEOUTS" ]; } && [
     for n in 1 2 3; do printf '%s\n' "{\\"outcome\\":\\"error\\",\\"error\\":{\\"code\\":\\"PLANNING_TIMEOUT\\",\\"category\\":\\"timeout\\"},\\"observedAtMs\\":$((t + 10000 * n))}" >> "$raw/quality-provider-usage.jsonl"; done
     printf '%s\n' "{\\"outcome\\":\\"success\\",\\"observedAtMs\\":$((t + 40000))}" >> "$raw/quality-provider-usage.jsonl"
   fi
+  echo "Running q: $raw" > "$dir/run.log"
   bash -c ": scripts/quality/run-long.mjs --out $dir/report; sleep 60; true"
   stop=$(node -e 'try{console.log(JSON.stringify(require(process.argv[1])))}catch{console.log("null")}' "$dir/report/operator-stop.json")
   echo "{\\"measurementStatus\\":\\"INCOMPLETE\\",\\"operatorStop\\":$stop,\\"timeline\\":{\\"startedAt\\":1795290758148,\\"playedMs\\":60000,\\"stopReason\\":\\"ENDED_EARLY:INTERRUPTED_SIGTERM\\",\\"milestones\\":[{\\"id\\":\\"fortress\\",\\"reached\\":false}],\\"deaths\\":[]}}" > "$dir/report/long-run.json"
   echo "exit 0 $(date -Is)" > "$dir/done"; exit 0
 fi
+echo "Running q: $raw" > "$dir/run.log"
 # An EARLY file makes the game earn a blaze rod at once and then play on for a minute as a process named like run-long,
 # writing its report when that ends (as run-long does on a SIGTERM), with the operator stop it found.
 if [ -f "$FAKE_BOAT_ROOT/EARLY" ]; then

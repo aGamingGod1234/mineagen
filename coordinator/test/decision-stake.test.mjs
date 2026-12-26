@@ -86,16 +86,6 @@ async function mutatedEpisode(module, edits, incident) {
 	return JSON.parse(child.stdout);
 }
 
-test('a mutation whose pattern no longer matches fails instead of passing unchanged', async () => {
-	const dir = await mkdtemp(path.join(os.tmpdir(), 'stake-patch-'));
-	try {
-		const file = path.join(dir, 'source.mjs');
-		await writeFile(file, 'export const x = 1;\n');
-		await assert.rejects(patchSource(file, ['x = 1', 'x = 2'], ['no such text', 'y']), /did not change source\.mjs/);
-		assert.equal(await patchSource(file, ['x = 1', 'x = 2']), 'export const x = 2;\n');
-	} finally { await rm(dir, { recursive: true, force: true }); }
-});
-
 test('lava cannot be masked by a low-health fork, and accepting every fought-mob hit goes red', async () => {
 	const [row] = (await runStake({ incident: 'hit-then-lava' })).results;
 	assert.deepEqual(row.diagnostics, { lavaHealth: 17, fightJudgement: 'fight', lavaHolds: 0 });

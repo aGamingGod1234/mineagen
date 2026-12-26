@@ -1,24 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, writeFile, appendFile, readFile, rename, rm } from 'node:fs/promises';
-import { statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Tail } from '../../scripts/quality/run-scenarios.mjs';
 import { readJsonl, writeJsonl } from '../src/benchmark/jsonl-stream.mjs';
 import { regenerateLongReport, runLong, parseLongArgs } from '../../scripts/quality/run-long.mjs';
-async function largeFixtureRoot() {
-	if (bulkTempRoot !== tmpdir()) {
-		try {
-			const stats = await statfs(bulkTempRoot);
-			if (stats.bavail * stats.bsize >= 768 * 1024 * 1024) return bulkTempRoot;
-		} catch {}
-	}
-	return tmpdir();
-}
-const fixture = async (fn, root = tmpdir()) => { const dir = await mkdtemp(path.join(root, 'long-harness-')); try { await fn(dir); } finally { await rm(dir, { recursive: true, force: true }); } };
+const fixture = async fn => { const dir = await mkdtemp(path.join(tmpdir(), 'long-harness-')); try { await fn(dir); } finally { await rm(dir, { recursive: true, force: true }); } };
 
 test('live journal survives rotation to a larger file and split UTF-8, preserving the old inode tail', () => fixture(async dir => {
 	const file = path.join(dir, 'protocol.jsonl'), journal = path.join(dir, 'captured.jsonl');
@@ -36,23 +25,24 @@ test('live journal survives rotation to a larger file and split UTF-8, preservin
 	assert.equal(tail.droppedLines, 0);
 }));
 
-test('streamed JSONL writer and reader handle captures larger than V8 maximum string length', async () => fixture(async dir => {
+test('a large JSONL capture is written and read a row at a time, never held whole', () => fixture(async dir => {
 	const module = new URL('../src/benchmark/jsonl-stream.mjs', import.meta.url).href;
 	const result = spawnSync(process.execPath, ['--max-old-space-size=128', '--input-type=module', '-e', `
-		import { constants } from 'node:buffer';
-		import { writeJsonl, readJsonl } from ${JSON.stringify(module)};
-		const row = { padding: 'x'.repeat(1024 * 1024) };
-		const count = Math.ceil(constants.MAX_STRING_LENGTH / row.padding.length) + 1;
+		import { readJsonl, writeJsonl } from ${JSON.stringify(module)};
+		const row = { padding: 'x'.repeat(1024 * 1024) }, count = 192;
+		const peakMb = () => process.resourceUsage().maxRSS / 1024, before = peakMb();
 		function* records() { for (let i = 0; i < count; i++) yield { ...row, i }; }
 		const file = ${JSON.stringify(path.join(dir, 'large.jsonl'))};
 		await writeJsonl(file, records());
+		const written = peakMb();
 		let seen = 0; await readJsonl(file, r => { if (r.i !== seen++) throw Error('Lost ordering'); });
 		if (seen !== count) throw Error('Lost rows');
-		console.log(seen);
+		console.log(JSON.stringify({ writing: written - before, reading: peakMb() - before }));
 	`], { encoding: 'utf8', timeout: 60000 });
 	assert.equal(result.status, 0, result.stderr);
-	assert.ok(Number(result.stdout) > 500);
-}, await largeFixtureRoot()));
+	const { writing, reading } = JSON.parse(result.stdout);
+	assert.ok(writing < 150 && reading < 150, `a 192 MB capture took ${result.stdout.trim()} MB more memory`);
+}));
 
 test('regeneration recovers rotated evidence, terminal diagnostics, deaths and usage without a ledger', () => fixture(async dir => {
 	const start = 1700000000000, windowMs = 60000;

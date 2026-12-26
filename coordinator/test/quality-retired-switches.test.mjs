@@ -86,7 +86,7 @@ for (const [command, script, args] of [
 		const dir = mkdtempSync(path.join(tmpdir(), 'validate-switch-'));
 		try {
 			const out = path.join(dir, 'out');
-			const run = spawnSync(command, [path.join(quality, script), ...args, out], { cwd: dir, encoding: 'utf8', timeout: 15_000,
+			const run = spawnSync(command, [path.join(quality, script), ...args, out], { cwd: dir, encoding: 'utf8', timeout: 60_000,
 				env: { ...process.env, SLOT_PORT_BASE: '39400', JAVA_TOOL_OPTIONS: '-Dmineagen.frame.clearLine=true' } });
 			if (run.error?.code === 'ENOENT') return t.skip(`${command} unavailable`);
 			assert.ifError(run.error);

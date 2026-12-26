@@ -80,6 +80,8 @@ export const WINDOWS_HEAVY_TEST_WEIGHTS = Object.freeze({
 	'test/coordinator-codex-route.test.mjs': 2,
 });
 
+// No test waits for the physical disk (see the file). A path from the coordinator folder, where every test process starts.
+const QUICK_FLUSH = '--import=./test/fixtures/quick-flush.mjs';
 // How long a job over its limit has to deliver its last output.
 const PIPE_GRACE_MS = 500;
 // The longest job takes under 100 s on CI's slowest machine. A stuck one must end well inside CI's 30-minute job limit.
@@ -285,11 +287,11 @@ async function runSuite() {
 		|| hasFlag(extraArgs, '--experimental-test-isolation')
 		|| hasFlag(extraArgs, '--test-reporter')
 		|| hasFlag(extraArgs, '--watch');
-	const commonArgs = ['--test', '--test-reporter=tap'];
+	const commonArgs = [QUICK_FLUSH, '--test', '--test-reporter=tap'];
 	if (!hasFlag(extraArgs, '--test-timeout')) commonArgs.push('--test-timeout=900000');
 	if (titles.length) commonArgs.push('--test-skip-pattern', '^(?:' + titles.map(escape).join('|') + ')$');
 	if (direct) {
-		const directArgs = ['--test'];
+		const directArgs = [QUICK_FLUSH, '--test'];
 		if (!hasFlag(extraArgs, '--test-reporter')) directArgs.push('--test-reporter=tap');
 		if (!hasFlag(extraArgs, '--test-timeout')) directArgs.push('--test-timeout=900000');
 		directArgs.push(`--test-concurrency=${concurrency}`);

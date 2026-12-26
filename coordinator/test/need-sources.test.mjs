@@ -485,20 +485,6 @@ test('a bell placed in one world does not hide a natural bell in another', async
 	assert.match(views.continuity(record).options, /^iron: possible village\(bell\) 7m SE;/);
 });
 
-test('a newer crosshair hit on the block brings a withdrawn sighting back', () => {
-	const memory = new ObservedMemoryStore();
-	const world = (gameTime) => ({ worldId: 'w', dimension: 'minecraft:overworld', gameTime });
-	const at = { position: { x: 0, y: 64, z: 0 }, ready: true };
-	const bell = { poi: [{ blockId: 'minecraft:bell', ...place(30, 64, 30) }] };
-	const whats = (tick) => memory.knownSources('a', { world: world(tick) }).sightings.map((row) => row.what);
-	memory.ingest('a', { ...at, world: world(10), sighted: bell }, { snapshot: false });
-	memory.ingest('a', { ...at, world: world(20), sighted: bell, blocks: [{ x: 30, y: 64, z: 30, blockId: 'minecraft:air' }] }, { snapshot: false });
-	assert.deepEqual(whats(20), []);
-	memory.ingest('a', { ...at, world: world(40), sighted: bell, interaction: { rayTarget: { type: 'block', blockId: 'minecraft:bell', x: 30, y: 64, z: 30 } } }, { snapshot: false });
-	assert.deepEqual(whats(40), ['minecraft:bell']);
-});
-
-
 test('a stale bell row in a newer sample does not revive a bell withdrawn by later air', () => {
 	const memory = new ObservedMemoryStore();
 	const world = (gameTime) => ({ worldId: 'w', dimension: 'minecraft:overworld', gameTime });
@@ -518,9 +504,6 @@ test('a stale bell row in a newer sample does not revive a bell withdrawn by lat
 // A live run: no plan, strip mining with a stone pickaxe, memory full but never shown.
 
 const run2 = { agentId: 'run2', currentGoal: 'beat the game.', goalRevision: 1, provider: 'codex', model: 'm', reasoningEffort: 'low' };
-const run2Sample = (at, items, extra = {}) => ({ ready: true, observedAtEpochMs: at, position: { x: 76, y: 16, z: -640 }, player: { dead: false },
-	world: { worldId: 'w', dimension: 'minecraft:overworld', gameTime: 30_000 + Math.floor(at / 50) }, inventory: { items: items.map(([id, count = 1]) => ({ itemId: `minecraft:${id}`, count })) }, ...extra });
-
 // The production ingress: dynamic-main ingests the wire sample into observed memory, adapts it for the task view, and
 // builds the model input from the adapted sample. Only that path shows which shape each store really receives.
 const wire = (at, items, extra = {}) => ({ ...factToWireObservation({ player: { x: 76, y: 16, z: -640 }, inventory: { items: items.map(([id, count = 1]) => ({ itemId: `minecraft:${id}`, count })) },

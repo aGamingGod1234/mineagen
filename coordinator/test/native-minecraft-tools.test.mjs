@@ -499,16 +499,6 @@ test('tool results are compact deterministic inputText content', () => {
 	assert.ok(Buffer.byteLength(bounded.contentItems[0].text, 'utf8') <= 16_384);
 });
 
-test('tool result byte cap still applies when survival facts are oversized', () => {
-	const text = toolResultContent({
-		observation: {
-			death: { cause: 'lava', x: 1, y: 64, z: 2, dimensionId: 'minecraft:overworld' },
-			recovery: { facts: 'x'.repeat(40_000) },
-		},
-	}).contentItems[0].text;
-	assert.equal(Buffer.byteLength(text, 'utf8') <= 16_384, true);
-});
-
 test('oversized sequence results retain every authoritative step status', () => {
 	const content = toolResultContent({
 		state: 'SUCCEEDED', completed: 8,

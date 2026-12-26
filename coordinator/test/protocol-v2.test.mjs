@@ -3952,24 +3952,6 @@ test('far-sight lava rows marked flowing or small pass wire validation and reach
 	assert.throws(() => validateProtocolV2Payload('observation', observation), /flowing/);
 });
 
-test('a far-sight block row marked flowing or small passes the wire schema and reaches find', () => {
-	// An unknown key drops the whole observation as schema drift, right while the body is near it.
-	const observation = readyServerObservation();
-	observation.sighted = { blocks: [
-		{ blockId: 'minecraft:lava', count: 3, flowing: true, x: 4, y: -40, z: 9, distance: 12, bearing: 30 },
-		{ blockId: 'minecraft:lava', small: true, x: -6, y: -52, z: 2, distance: 15, bearing: -90 },
-	] };
-	const normalized = validateProtocolV2Payload('observation', observation);
-	assert.equal(normalized.sighted.blocks[0].flowing, true);
-	assert.equal(normalized.sighted.blocks[1].small, true);
-	const adapted = adaptObservation(normalized);
-	assert.equal(adapted.sighted.blocks[0].flowing, true, 'find walks to a spill instead of taking it as a pool');
-	assert.equal(adapted.sighted.blocks[1].small, true, 'find skips a pocket too small for the cast');
-	observation.sighted.blocks[0].flowing = 'yes';
-	assert.throws(() => validateProtocolV2Payload('observation', observation), /flowing/);
-});
-
-
 test('retired director script messages are rejected at the protocol boundary', () => {
 	for (const type of ['director_script_request', 'director_script_result']) {
 		assert.throws(() => validateProtocolV2Payload(type, {}), { code: 'INVALID_MESSAGE_TYPE' });
