@@ -26,7 +26,7 @@ final class RealGroundBlocks {
 	private static final int SIDE = 2 * REACH + 1;
 	private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 	/** A cave mouth the bot has not looked into. */
-	private static final BlockState MOUTH = BuiltInRegistries.BLOCK.getOptional(Identifier.withDefaultNamespace("black_concrete")).orElse(Blocks.COAL_BLOCK).defaultBlockState();
+	static final BlockState MOUTH = BuiltInRegistries.BLOCK.getOptional(Identifier.withDefaultNamespace("black_concrete")).orElse(Blocks.COAL_BLOCK).defaultBlockState();
 	/** Sky light on what the cut lays bare outdoors, at least; the game has none there. Under the ground none is needed. */
 	private static final int CUT_LIGHT = 6;
 
@@ -46,15 +46,12 @@ final class RealGroundBlocks {
 	private final byte[] block = new byte[states.length];
 	/** Chests, beds, signs and the like that show: the game draws these apart from the blocks. */
 	final List<BlockPos> things = new ArrayList<>();
-	/** Where smoke, flames and sparks rise. */
-	final List<RealGroundSmoke.Source> smoke;
 
 	RealGroundBlocks(GroundBuilder builder, GroundCells cells, GroundCamera camera, GroundFar far) {
 		this.cells = cells;
 		this.camera = camera;
 		this.far = far;
 		Arrays.fill(states, AIR);
-		List<RealGroundSmoke.Source> smoking = new ArrayList<>();
 		for (int dy = LOW; dy <= HIGH; dy++) for (int a = -REACH; a <= REACH; a++) for (int b = -REACH; b <= REACH; b++) {
 			int dx = camera.x(a, b), dz = camera.z(a, b), at = index(dx, dy, dz);
 			boolean open = cells.open(dx, dy, dz);
@@ -64,9 +61,7 @@ final class RealGroundBlocks {
 			states[at] = open ? real : !cells.indoors && builder.hole(dx, dy, dz) ? MOUTH : builder.shown(real, dx, dy, dz);
 			if (!open) kinds[at] = ROCK;
 			if (GroundSight.thing(cells, dx, dy, dz)) things.add(new BlockPos(cells.x + dx, cells.y + dy, cells.z + dz));
-			if (states[at] == real && !real.isAir()) RealGroundSmoke.sources(smoking, cells, real, dx, dy, dz);
 		}
-		smoke = RealGroundSmoke.nearest(smoking);
 		for (int a = -REACH; a <= REACH; a++) for (int b = -REACH; b <= REACH; b++) {
 			end(a, b, LOW, a, b, LOW - 1);
 			if (a > -REACH && b > -REACH) continue;
@@ -90,7 +85,7 @@ final class RealGroundBlocks {
 
 	/** Closes the last cell of a hollow towards the place next to it, unless the land has its open surface there. */
 	private void end(int a, int b, int dy, int toA, int toB, int toY) {
-		if (!GroundBuilder.onScreen(toA + toB, toY, toY) || !cells.hollow(camera.x(a, b), dy, camera.z(a, b))) return;
+		if (far != null && far.roofed || !GroundBuilder.onScreen(toA + toB, toY, toY) || !cells.hollow(camera.x(a, b), dy, camera.z(a, b))) return;
 		if (toY == dy && far != null && far.ground(toA, toB) < toY) return;
 		ends.add(BlockPos.asLong(camera.x(toA, toB), toY, camera.z(toA, toB)));
 	}

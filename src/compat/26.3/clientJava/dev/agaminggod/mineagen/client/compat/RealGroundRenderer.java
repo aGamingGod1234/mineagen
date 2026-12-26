@@ -17,8 +17,9 @@ import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundMesh;
+import dev.agaminggod.mineagen.client.gui.ground.RealGroundRain;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundSky;
-import dev.agaminggod.mineagen.client.gui.ground.RealGroundSmoke;
+import dev.agaminggod.mineagen.client.gui.ground.RealGroundSpecks;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundState;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
@@ -43,6 +44,7 @@ import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.WeatherEffectRenderer;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
@@ -56,6 +58,7 @@ import net.minecraft.client.renderer.state.LightmapRenderState;
 import net.minecraft.client.renderer.state.gui.BlitRenderState;
 import net.minecraft.client.renderer.state.gui.GuiRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.state.level.WeatherRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
@@ -87,6 +90,8 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	private final ProjectionMatrixBuffer projection = new ProjectionMatrixBuffer("mineagen window");
 	private final Map<ChunkSectionLayer, GpuBuffer> vertices = new EnumMap<>(ChunkSectionLayer.class);
 	private SubmitNodeStorage bodies = new SubmitNodeStorage();
+	/** The see-through specks, which come after the water. */
+	private SubmitNodeStorage air = new SubmitNodeStorage();
 	/**
 	 * Makers of mobs with buffers of their own. A mod's mob that throws halfway leaves these unusable: with the game's own ones
 	 * the next frame of the player's world would crash on that, with ours they are thrown away.
@@ -99,6 +104,8 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	private GpuBuffer indices;
 	private GlobalSettingsUniform globals;
 	private Lightmap cave;
+	/** The game's own drawing of rain and snow, with strips of our own. */
+	private WeatherEffectRenderer weather;
 	private GpuBuffer fog;
 	private GpuBuffer place;
 	private GpuSampler sampler;
@@ -212,15 +219,29 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 
 			GpuTextureView atlas = minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
 			ChunkSectionsToRender ground = ground(state, atlas);
+			WeatherRenderState rain = rain(state, minecraft);
+			if (weather != null) weather.prepare(state.camera(), rain);
 			try (FeatureRenderDispatcher.PreparedFrame frame = features(minecraft).prepareFrame(bodies)) {
 				RenderSystem.resizeAllAutoStorageIndexBuffers();
-				try (RenderPass pass = device.createCommandEncoder().createRenderPass(() -> "mineagen window", colourView, Optional.empty(), depthView, OptionalDouble.empty())) {
-					RenderSystem.bindDefaultUniforms(pass);
+				try (RenderPass pass = pass(device)) {
 					ground.renderGroup(ChunkSectionLayerGroup.OPAQUE, pass, sampler, atlas, false);
 					frame.executeSolid(pass);
 					frame.executeTranslucent(pass);
 					ground.renderGroup(ChunkSectionLayerGroup.TRANSLUCENT, pass, sampler, atlas, false);
 					frame.executeTranslucentAfterTerrain(pass);
+				}
+			}
+			if (RealGroundSpecks.submit(state, new PoseStack(), air, true)) {
+				try (FeatureRenderDispatcher.PreparedFrame frame = features.prepareFrame(air)) {
+					RenderSystem.resizeAllAutoStorageIndexBuffers();
+					try (RenderPass pass = pass(device)) {
+						frame.executeTranslucent(pass);
+					}
+				}
+			}
+			if (weather != null) {
+				try (RenderPass pass = pass(device)) {
+					weather.render(rain, pass);
 				}
 			}
 			buffers.endFrame();
@@ -232,6 +253,23 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			RenderSystem.setShaderLights(oldLights);
 			RenderSystem.setGlobalSettingsUniform(oldGlobals);
 		}
+	}
+
+	/** Draws on over what the picture has so far. */
+	private RenderPass pass(GpuDevice device) {
+		RenderPass pass = device.createCommandEncoder().createRenderPass(() -> "mineagen window", colourView, Optional.empty(), depthView, OptionalDouble.empty());
+		RenderSystem.bindDefaultUniforms(pass);
+		return pass;
+	}
+
+	/** The strips of rain and snow round the window's camera; none while it is dry. */
+	private WeatherRenderState rain(RealGroundState state, Minecraft minecraft) {
+		WeatherRenderState rain = new WeatherRenderState();
+		if (minecraft.level == null || minecraft.level.getRainLevel(state.partial()) <= 0) return rain;
+		if (weather == null) weather = new WeatherEffectRenderer();
+		weather.extractRenderState(minecraft.level, state.partial(), RealGroundRain.eyes(state), rain);
+		RealGroundRain.fit(state, rain);
+		return rain;
 	}
 
 	private FeatureRenderDispatcher features(Minecraft minecraft) {
@@ -319,7 +357,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			minecraft.getBlockEntityRenderDispatcher().submit(chest, pose, bodies, eye);
 			pose.popPose();
 		}
-		RealGroundSmoke.submit(state, eye, pose, bodies);
+		RealGroundSpecks.submit(state, pose, bodies, false);
 		if (state.cracked() == null) return;
 		BlockStateModel model = minecraft.getModelManager().getBlockStateModelSet().get(state.crackedBlock());
 		List<BlockStateModelPart> parts = new ArrayList<>();
@@ -400,12 +438,15 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		dropGround();
 		dropPicture();
 		bodies = new SubmitNodeStorage();
+		air = new SubmitNodeStorage();
 		FeatureRenderDispatcher makers = features;
 		RenderBuffers memory = buffers;
 		features = null;
 		buffers = null;
 		if (makers != null) makers.close();
 		if (memory != null) memory.close();
+		if (weather != null) weather.close();
+		weather = null;
 		staging = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
 	}
 
