@@ -1,12 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
-import { answer, answerLines, deathsLogged, dueLook, firstTries, heldToLog, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from '../../scripts/quality/lib/places-queue.mjs';
+import { answer, answerLines, deathsLogged, dueLook, firstTries, heldToLog, keptCopy, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from '../../scripts/quality/lib/places-queue.mjs';
 import { switchesIn } from '../../scripts/quality/lib/places-side.mjs';
 
 const good = { name: 'fights-1', lane: 'fights', switch: 'body.closeIn', ref: 'a'.repeat(40), jar: '/x/a.jar', places: '/x/places.json' };
@@ -189,22 +184,12 @@ test('one side alone may be the base just as it is', () => {
 	assert.match(requestProblem({ ...bare, alone: true, switch: [] }), /switch must be/);
 });
 
-test('a request that has its answer costs the waiting queue no read of its kept copy', { skip: process.platform === 'win32' && 'needs a named pipe' }, async () => {
-	const dir = await mkdtemp(path.join(os.tmpdir(), 'places-queue-')), at = (...parts) => path.join(dir, ...parts), raw = '{"lane":"a"}';
-	let run;
-	try {
-		for (const folder of ['queue/in', 'queue/out/old', 'store/accepted']) await mkdir(at(folder), { recursive: true });
-		await writeFile(at('queue/in/old.json'), raw);
-		await writeFile(at('queue/out/old/request.json'), raw);
-		await writeFile(at('queue/out/old/result.txt'), 'answered\n');
-		// Nobody writes to this pipe, so a queue that reads the kept copy never gets as far as saying it started.
-		execFileSync('mkfifo', [at('store/accepted/old.json')]);
-		run = spawn(process.execPath, [fileURLToPath(new URL('../../scripts/quality/places-queue.mjs', import.meta.url)), 'run', at('queue'), '--store', at('store')], { stdio: ['ignore', 'pipe', 'inherit'] });
-		let said = '';
-		const started = new Promise(done => { run.stdout.on('data', data => { said += data; if (/started: .* 0 requests open/.test(said)) done(true); }); run.on('exit', () => done(false)); });
-		assert.ok(await Promise.race([started, pause(15_000, false, { ref: false })]), `the queue did not start: ${said}`);
-	} finally {
-		run?.kill('SIGKILL');
-		await rm(dir, { recursive: true, force: true });
-	}
+test('a request that has its answer costs the waiting queue no read of its kept copy', async () => {
+	let reads = 0;
+	const look = (raw, answered, answeredTo, copy = { raw: 'a' }) => keptCopy(raw, { answered, answeredTo: async () => answeredTo ?? Promise.reject(new Error('no file')), read: async () => { reads++; return copy ?? Promise.reject(new Error('no file')); } });
+	assert.deepEqual(await look('a', true, 'a'), { settled: true });
+	assert.equal(reads, 0);
+	// Handed in again changed, answered with no word of what was asked, or not answered: open, with the copy there is.
+	assert.deepEqual([await look('b', true, 'a'), await look('a', true, null), await look('a', false, 'a'), await look('a', false, null, null)], [...Array(3).fill({ settled: false, kept: { raw: 'a' } }), { settled: false, kept: null }]);
+	assert.equal(reads, 4);
 });

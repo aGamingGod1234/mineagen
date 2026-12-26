@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { boatPool, buildBundle, createMachine, destroyMachine, machineState, remote, upload, waitHydrated } from './lib/boat-pool.mjs';
 import { LIVE } from './lib/boat-warm.mjs';
-import { answer, answerLines, dueLook, firstTries, heldToLog, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from './lib/places-queue.mjs';
+import { answer, answerLines, dueLook, firstTries, heldToLog, keptCopy, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from './lib/places-queue.mjs';
 import { withHiddenDeath } from './lib/random-places.mjs';
 import { packCode, scriptsOf, switchesIn, TOOL } from './lib/places-side.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
@@ -144,10 +144,8 @@ async function readRequests() {
 	for (const [name, raw] of text) {
 		if (requests.has(name)) continue;
 		const done = ['result.txt', 'refused.txt'].find(answer => existsSync(at('out', name, answer)));
-		// An answer stands for the file it was given to, word for word. Asked first: this runs every few seconds over every request ever
-		// answered, and the kept copy of one is up to megabytes.
-		if (done && await readFile(at('out', name, 'request.json'), 'utf8').catch(() => null) === raw) continue;
-		const file = path.join(store, 'accepted', `${name}.json`), kept = await json(file).catch(() => null);
+		const file = path.join(store, 'accepted', `${name}.json`), { settled, kept } = await keptCopy(raw, { answered: Boolean(done), answeredTo: () => readFile(at('out', name, 'request.json'), 'utf8'), read: () => json(file) });
+		if (settled) continue;
 		try {
 			let asked = null;
 			// Perhaps still being written.
