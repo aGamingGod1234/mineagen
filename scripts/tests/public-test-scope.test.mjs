@@ -9,8 +9,9 @@ test('shared runner omits only unavailable private selections and fails an undec
  const dir = await mkdtemp(path.join(root, '.public-scope-test-'));
  try {
   await mkdir(path.join(dir, 'scripts'));
-  await mkdir(path.join(dir, 'test'));
+  await mkdir(path.join(dir, 'test/fixtures'), { recursive: true });
   for (const name of ['run-public-suite.mjs', 'private-inputs.mjs']) await copyFile(path.join(root, 'coordinator/scripts', name), path.join(dir, 'scripts', name));
+  await copyFile(path.join(root, 'coordinator/test/fixtures/quick-flush.mjs'), path.join(dir, 'test/fixtures/quick-flush.mjs'));
   await writeFile(path.join(dir, 'test/private-inputs.json'), JSON.stringify({ tests: [
    { file: 'test/missing.test.mjs', test: '*', inputs: ['private-recording.json'] },
    { file: 'test/mixed.test.mjs', test: 'private sample 1', inputs: ['private-recording.json'] },

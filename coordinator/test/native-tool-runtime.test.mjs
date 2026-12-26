@@ -993,6 +993,26 @@ test('exploreFrontier reports missing position without inventing a route', async
 	assert.deepEqual(result.candidates, []);
 });
 
+test('action results omit recovery until a fresh observation arrives', async () => {
+	const sent = [];
+	const runtime = new NativeToolRuntime({ registry: testRegistry, bridge: { send: async (...args) => sent.push(args) } });
+	runtime.updateObservation(record(), {
+		player: { x: 0, y: 64, z: 0, dead: false },
+		inventory: { items: [{ itemId: 'minecraft:oak_log', count: 4 }] },
+		world: { dimension: 'minecraft:overworld' },
+	}, { eventSequence: 2 });
+	const pending = runtime.execute({
+		agentId: 'agent-a', goalRevision: 3, turnId: 'turn-craft', callId: 'craft-1',
+		tool: { kind: 'action', actionType: 'wait', arguments: { durationMs: 1 } },
+	}, record());
+	await Promise.resolve();
+	runtime.onActionResult(record(), {
+		goalRevision: 3, actionId: sent[0][2].actionId, state: 'SUCCEEDED', reasonCode: '', executionStarted: true,
+	});
+	const result = await pending;
+	assert.equal(result.recovery, undefined);
+});
+
 test('unavailable observations preserve live inventory for death recovery and resume live updates when ready', async () => {
 	const runtime = new NativeToolRuntime({ registry: testRegistry, bridge: { send: async () => {} } });
 	const current = record();
