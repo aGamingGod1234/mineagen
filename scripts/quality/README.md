@@ -151,7 +151,7 @@ Run from the repository root with:
 
 - Node 22 or newer, with the packages in `coordinator/node_modules` (`node scripts/doctor.mjs --fix` or `npm ci` in `coordinator/`; the Gradle build does not install them)
 - Java 25
-- a built mod JAR (`./gradlew assemble`; `.\gradlew.bat assemble` on Windows; `build` also runs every check, which a JAR does not need)
+- a built mod JAR (run `./gradlew assemble` or `.\gradlew.bat assemble` on Windows)
 - a prepared Fabric server template: `node scripts/prepare-server-template.mjs --accept-minecraft-eula` on any OS (`scripts/prepare-headless-server-template.ps1` on Windows), then `export ARENA_HEADLESS_SERVER_TEMPLATE=<the folder it prints>`. `node scripts/doctor.mjs` checks all of these.
 - a signed-in Claude or Codex CLI
 
