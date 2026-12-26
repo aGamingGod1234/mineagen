@@ -45,6 +45,7 @@ import dev.agaminggod.mineagen.server.perception.ObservationBlockTags;
 import dev.agaminggod.mineagen.server.perception.ObservationDispatchQueue;
 import dev.agaminggod.mineagen.server.perception.AttentionFactDelta;
 import dev.agaminggod.mineagen.server.perception.AttentionSignalPolicy;
+import dev.agaminggod.mineagen.server.perception.IdleStillness;
 import dev.agaminggod.mineagen.server.perception.ServerObservationCollector;
 import dev.agaminggod.mineagen.server.perception.ServerObservationWireBudget;
 import dev.agaminggod.mineagen.server.runtime.ActionTimelines;
@@ -110,6 +111,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	public static final int AGENT_QUEUE_CAP = 32;
 	/** Default idle heartbeat spacing; urgent and explicitly requested observations are unaffected. */
 	public static final int DEFAULT_HEARTBEAT_MIN_INTERVAL_TICKS = 10;
+	/** Between two looks at a bot with nothing to do that is safe and has not changed for a while. */
+	static final int RESTING_HEARTBEAT_INTERVAL_TICKS = 40;
 	/** planning_state's optional step status; coordinator/src/protocol-v2.mjs exports the same name and bound. */
 	public static final String STEP_STATUS_FIELD = "stepStatus";
 	public static final int STEP_STATUS_MAX_LENGTH = 80;
@@ -462,8 +465,28 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				queueObservation(agentId);
 			}
 		}
-		observationPublication.scheduleIdleHeartbeat(observationAgents);
+		observationPublication.scheduleIdleHeartbeat(observationAgents, restingAgents());
 		observationPublication.drain(this::sendObservation);
+	}
+
+	/**
+	 * Bots that may be looked at less often: no task, no action, no reflex running, nobody steering them, and a body that is
+	 * safe and still. Decided again every tick, so whatever ends it makes the next look due at once.
+	 */
+	private Set<AgentId> restingAgents() {
+		Set<AgentId> still = observations.stillness().still();
+		if (still.isEmpty()) return Set.of();
+		Set<AgentId> resting = new HashSet<>();
+		for (AgentId agentId : still) {
+			if (actionExecutor.activeRequest(agentId) == null && (reflexes == null || reflexes.firingRule(agentId) == null)
+					&& !dev.agaminggod.mineagen.server.pov.AgentControlReservations.isReserved(manager.server(), agentId)) resting.add(agentId);
+		}
+		return resting;
+	}
+
+	/** Something was said to, asked of or done to this bot: it is looked at as often as a busy one for a while. */
+	private void stir(AgentId agentId, int ticks) {
+		if (observations != null) observations.stillness().stir(agentId, ticks);
 	}
 
 	/** Compatibility entry point for verification and embedders that do not expose tick phases. */
@@ -1308,6 +1331,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			case "heartbeat" -> send("heartbeat", "server", session != null && session.tickClock ? heartbeatPayload() : new JsonObject());
 			default -> throw new BridgeProtocolException("UNKNOWN_MESSAGE_TYPE", envelope.type());
 		}
+		if (!"server".equals(envelope.agentId())) stir(AgentId.parse(envelope.agentId()), IdleStillness.STILL_TICKS);
 	}
 
 	/** The coordinator's complete reflex rule set for one agent; rules are not tied to a goal revision. */
@@ -1937,6 +1961,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 
 	public boolean requestTaskView(AgentId agentId) {
 		if (!authenticated()) return false;
+		// Asked every half second while somebody has this bot's page open.
+		stir(agentId, IdleStillness.STILL_TICKS);
 		JsonObject payload = new JsonObject();
 		payload.addProperty("goalRevision", manager.registry().require(agentId).goalRevision());
 		send("task_view_request", agentId.toString(), payload);
@@ -2824,6 +2850,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	void publishConversationEvent(ConversationEvent event, Optional<dev.agaminggod.mineagen.agent.goal.GoalSpec> wakeGoal) {
 		Objects.requireNonNull(event, "event must not be null");
 		Optional<dev.agaminggod.mineagen.agent.goal.GoalSpec> checkedWakeGoal = Objects.requireNonNull(wakeGoal, "wakeGoal must not be null");
+		stir(event.agentId(), IdleStillness.TALK_TICKS);
 		try {
 			if (checkedWakeGoal.isEmpty()) {
 				synchronized (publicationLock) {
@@ -2989,6 +3016,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		Objects.requireNonNull(draft, "draft must not be null");
 		// A draft staged after handshake capture must either invalidate that snapshot or use the live session.
 		bumpRegistryPublicationRevision();
+		// An order given while the bot rests: it starts only once the coordinator has read it.
+		stir(draft.agentId(), IdleStillness.TALK_TICKS);
 		synchronized (publicationLock) {
 			Session active = session;
 			if (active == null || !active.open.get() || !active.authenticated.get()
@@ -3321,6 +3350,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	}
 
 	private void queueUrgentObservation(AgentId agentId) {
+		stir(agentId, IdleStillness.STILL_TICKS);
 		if (!manager.isCoordinatorVisible(agentId)) return;
 		if (!observationPublication.offerUrgent(agentId)) {
 			LOGGER.debug("Urgent observation request deferred for {}", agentId);
@@ -3985,7 +4015,14 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 
 		void scheduleIdleHeartbeat(List<AgentId> agents) {
+			scheduleIdleHeartbeat(agents, Set.of());
+		}
+
+		/** {@code resting} agents wait the longer interval since their last delivery; the set is read anew every tick. */
+		void scheduleIdleHeartbeat(List<AgentId> agents, Set<AgentId> resting) {
 			Objects.requireNonNull(agents, "agents must not be null");
+			Objects.requireNonNull(resting, "resting must not be null");
+			int restingExtra = Math.max(0, RESTING_HEARTBEAT_INTERVAL_TICKS - heartbeatMinimumIntervalTicks);
 			List<AgentId> roster = agents.stream()
 					.map(Objects::requireNonNull)
 					.distinct()
@@ -4002,7 +4039,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				for (int offset = 0; offset < roster.size(); offset++) {
 					int index = (start + offset) % roster.size();
 					AgentId agentId = roster.get(index);
-					if (urgent.contains(agentId) || !heartbeatDue(agentId)) continue;
+					if (urgent.contains(agentId) || !heartbeatDue(agentId, resting.contains(agentId) ? restingExtra : 0)) continue;
 					try {
 						boolean queued = queue.offer(agentId) || queue.contains(agentId);
 						if (queued) {
@@ -4020,15 +4057,15 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			}
 		}
 
-		private boolean heartbeatDue(AgentId agentId) {
+		private boolean heartbeatDue(AgentId agentId, int extraTicks) {
 			Long due = nextHeartbeatTick.get(agentId);
-			return due == null || due <= heartbeatTick;
+			return due == null || due <= heartbeatTick - extraTicks;
 		}
 
 		/** Whether the agent's last delivery is younger than the heartbeat interval, so a heartbeat is still to come. */
 		boolean heartbeatWindowOpen(AgentId agentId) {
 			synchronized (lifecycleLock) {
-				return published.hasDelivered(agentId) && !heartbeatDue(agentId);
+				return published.hasDelivered(agentId) && !heartbeatDue(agentId, 0);
 			}
 		}
 

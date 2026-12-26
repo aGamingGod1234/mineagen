@@ -92,6 +92,7 @@ import dev.agaminggod.mineagen.server.runtime.ActionSuccessLedgerVerification;
 import dev.agaminggod.mineagen.server.runtime.input.InputStateVerification;
 import dev.agaminggod.mineagen.server.runtime.input.UseTickPhaseVerification;
 import dev.agaminggod.mineagen.server.perception.AttentionHazardVerification;
+import dev.agaminggod.mineagen.server.perception.IdleStillnessVerification;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuCapabilityRegistryVerification;
 import dev.agaminggod.mineagen.server.voice.VoiceSubsystemVerification;
 import dev.agaminggod.mineagen.server.voice.VoiceDirectorVerification;
@@ -467,6 +468,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(ActionSuccessLedgerVerification.class, ActionSuccessLedgerVerification::verify);
 		passedAssertions += runSuite(InputStateVerification.class, InputStateVerification::verify);
 		passedAssertions += runSuite(AttentionHazardVerification.class, AttentionHazardVerification::verify);
+		passedAssertions += runSuite(IdleStillnessVerification.class, IdleStillnessVerification::verify);
 		passedAssertions += runSuite(WaterAirFactsVerification.class, WaterAirFactsVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.NavigationBreathingVerification.verify();
 		passedAssertions += runSuite(EscapeVerification.class, EscapeVerification::verify);

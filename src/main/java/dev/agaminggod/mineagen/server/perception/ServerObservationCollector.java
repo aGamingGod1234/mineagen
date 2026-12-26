@@ -118,6 +118,7 @@ public final class ServerObservationCollector {
 	private final PerceivedHarm perceivedHarm = new PerceivedHarm();
 	private final HazardFacts hazardFacts = new HazardFacts(perceivedHarm);
 	private final ThreatPerception threats = new ThreatPerception();
+	private final IdleStillness stillness = new IdleStillness();
 	// The full latched threat set each agent's last collected observation was built from; the JSON carries at most 8 rows.
 	private final Map<AgentId, Set<String>> collectedThreatSignalKeys = new java.util.concurrent.ConcurrentHashMap<>();
 	private final ProjectilePerception projectiles = new ProjectilePerception();
@@ -633,6 +634,7 @@ public final class ServerObservationCollector {
 			tracked.add(agentId);
 			ServerPlayer agent = manager.findAgentPlayer(agentId).orElse(null);
 			if (agent == null || !agent.isAlive()) {
+				stillness.sample(agentId, null, 0L, manager.server().getTickCount());
 				perceivedHarm.reset(agentId);
 				survival.reset(agentId);
 				synchronized (lastRawStates) {
@@ -674,9 +676,15 @@ public final class ServerObservationCollector {
 					else if (current.dropAheadChanged(previous) || current.airSampleChanged(previous)) changed.add(new RawPlayerChange(agentId, false, true));
 				}
 			}
+			boolean quiet = record.state().isParked() && threatSnapshot.entries().isEmpty() && threatKeys.isEmpty() && projKeys.isEmpty()
+					&& cloudKeys.isEmpty() && survSignals.isEmpty() && !threats.hostileInSight(agentId, agent);
+			IdleStillness.Body body = quiet ? IdleStillness.body(agent, current) : null;
+			stillness.sample(agentId, body, body == null ? 0L : worldMutationRevision(agent.level(), agent.blockPosition(), IdleStillness.GROUND_RADIUS),
+					manager.server().getTickCount());
 		}
 		synchronized (lastRawStates) {
 			lastRawStates.keySet().removeIf(agentId -> !tracked.contains(agentId));
+			stillness.retain(tracked);
 			threats.retain(tracked);
 			collectedThreatSignalKeys.keySet().retainAll(tracked);
 			projectiles.retain(tracked);
@@ -694,6 +702,11 @@ public final class ServerObservationCollector {
 			lastInventories.keySet().removeIf(agentId -> !tracked.contains(agentId));
 		}
 		return List.copyOf(changed);
+	}
+
+	/** As of the last {@link #changedActiveAgentSamples}: bots with nothing to do whose body is safe and has not changed for a while. */
+	public IdleStillness stillness() {
+		return stillness;
 	}
 
 	public record RawPlayerChange(AgentId agentId, boolean forceAttention, boolean sampleNow) {
