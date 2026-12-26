@@ -87,7 +87,14 @@ jobs:
         env:
           # Prints the slowest files, to keep WINDOWS_HEAVY_TEST_WEIGHTS right.
           ARENA_TEST_PROFILE: 1
-        run: node scripts/run-public-suite.mjs --test-timeout=120000 --test-shard=${{ matrix.shard }}/4
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            # The tests write many small files, and the runner's own temp folder is on the faster disk. Pushes to main keep
+            # the user's folder, which is on another drive than the checkout. The package job below does the same.
+            $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'AppData-Local-Temp-of-runner')).FullName
+          }
+          node scripts/run-public-suite.mjs --test-timeout=120000 --test-shard=${{ matrix.shard }}/4
 
   java-and-package:
     name: Java and package (Windows)
