@@ -82,6 +82,10 @@ Write a test card before a test runs, run the zero-call checks first, start at t
 - On boat, starts are scarce and idle machines bill in full. Reuse the warm pool, keep it to its warm set by draining idle extras, and delete any extra machine you created when your work is done.
 - Judge an A/B by the card's verdict, counting only valid runs. INVALID, lost and unknown are never a pass.
 
+## Waiting for a job
+
+Never wait with a fixed `sleep`. `node scripts/wait-for.mjs LOG --match 'passed|finished' --fail 'FAILED|Error' --pid PID` returns within about a second of the job's end, also when it crashes, and prints the last lines of its log. Add `--boat ID` when the log is on a boat machine. Exit code 3 means still running: call it again.
+
 ## Debugging gameplay
 
 After the final edit, await checks and read their exit status before committing or marking a PR ready. Stop command sequences on the first failed check.
