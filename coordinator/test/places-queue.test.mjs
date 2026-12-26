@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as pause } from 'node:timers/promises';
-import { answer, answerLines, deathsLogged, dueLook, firstTries, heldToLog, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from '../../scripts/quality/lib/places-queue.mjs';
+import { answer, answerLines, deathsLogged, dueLook, firstTries, heldToLog, keptCopy, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from '../../scripts/quality/lib/places-queue.mjs';
 import { switchesIn } from '../../scripts/quality/lib/places-side.mjs';
 
 const good = { name: 'fights-1', lane: 'fights', switch: 'body.closeIn', ref: 'a'.repeat(40), jar: '/x/a.jar', places: '/x/places.json' };
@@ -182,4 +182,14 @@ test('one side alone may be the base just as it is', () => {
 	assert.equal(requestProblem({ ...bare, alone: true }), null);
 	assert.match(requestProblem(bare), /switch must be/);
 	assert.match(requestProblem({ ...bare, alone: true, switch: [] }), /switch must be/);
+});
+
+test('a request that has its answer costs the waiting queue no read of its kept copy', async () => {
+	let reads = 0;
+	const look = (raw, answered, answeredTo, copy = { raw: 'a' }) => keptCopy(raw, { answered, answeredTo: async () => answeredTo ?? Promise.reject(new Error('no file')), read: async () => { reads++; return copy ?? Promise.reject(new Error('no file')); } });
+	assert.deepEqual(await look('a', true, 'a'), { settled: true });
+	assert.equal(reads, 0);
+	// Handed in again changed, answered with no word of what was asked, or not answered: open, with the copy there is.
+	assert.deepEqual([await look('b', true, 'a'), await look('a', true, null), await look('a', false, 'a'), await look('a', false, null, null)], [...Array(3).fill({ settled: false, kept: { raw: 'a' } }), { settled: false, kept: null }]);
+	assert.equal(reads, 4);
 });

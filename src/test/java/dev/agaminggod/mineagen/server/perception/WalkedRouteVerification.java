@@ -1,5 +1,9 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import java.lang.reflect.Field;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.LevelStorageSource;
+
 public final class WalkedRouteVerification {
  public static int verify() {
   WalkedRoute r=new WalkedRoute();
@@ -175,7 +179,8 @@ public final class WalkedRouteVerification {
   check(proven.floors().contains(p("ow",5,22,0)) && proven.floors().contains(p("ow",6,21,0)) && !proven.open().contains(p("ow",6,21,0)),"each footstep proves its floor, never an open cell under it");
   check(!stairs.provenAround(p("ow",40,21,0),8).open().contains(p("ow",7,23,0)),"only footsteps within the radius count");
   savedRoutesAreReadAhead(memory.text());
-  return 52;
+  autosaveWritesOneRouteATick();
+  return 77;
  }
  /** A bot knows its saved ways from its first look; a file not read at the start is read beside the game, and nothing is kept for its owner until then. */
  private static void savedRoutesAreReadAhead(String text) {
@@ -206,6 +211,123 @@ public final class WalkedRouteVerification {
     java.nio.file.Files.delete(folder);
    } catch(java.io.IOException left) {throw new AssertionError("the test folder could not be removed",left);}
   }
+ }
+ /** An autosave with 16 far-walked bots held one tick for tens of milliseconds: it builds one route's text a tick. Every other save writes all at once. */
+ private static void autosaveWritesOneRouteATick() {
+  java.nio.file.Path root=null;
+  LevelStorageSource.LevelStorageAccess world=null;
+  try {
+   root=java.nio.file.Files.createTempDirectory("mineagen-routes-");
+   world=LevelStorageSource.createDefault(root).createAccess("world");
+   MinecraftServer server=server(world);
+   java.nio.file.Path folder=RouteMemory.folder(server),blocked=java.nio.file.Files.writeString(root.resolve("full"),"").resolve("routes");
+   RouteMemory.PLAYERS.clear();
+   java.util.List<java.util.UUID> bots=new java.util.ArrayList<>();
+   for(int i=0;i<4;i++) {bots.add(java.util.UUID.randomUUID());walk(bots.get(i),i);}
+   RouteMemory.worldSaved(server,false,false);
+   check(unsaved(bots).size()==4,"the tick that saves the world builds no route's text");
+   for(int left=3;left>=0;left--) {RouteMemory.saveNext(folder);check(unsaved(bots).size()==left,"each tick after it builds one");}
+   RouteMemory.finishWrites();
+   for(java.util.UUID bot:bots) check(java.nio.file.Files.readString(folder.resolve(bot+".json")).equals(RouteMemory.memory(bot).text()),"and each file holds its whole route");
+
+   int z=100;
+   for(String save:java.util.List.of("flushing","asked for","before the pause behind the menu","before the pause with nobody on","of a server that did not start")) {
+    for(java.util.UUID bot:bots) walk(bot,z);
+    z++;
+    paused(server,save.endsWith("menu"));players(server,save.endsWith("start")?null:save.endsWith("nobody on")?java.util.List.of():onlyABot());
+    RouteMemory.worldSaved(server,save.equals("flushing"),save.equals("asked for"));
+    check(unsaved(bots).isEmpty(),"a save "+save+" writes every route at once");
+   }
+   paused(server,false);players(server,onlyABot());
+
+   for(java.util.UUID bot:bots) walk(bot,10);
+   RouteMemory.saveSoon();RouteMemory.saveNext(folder);
+   java.util.UUID first=bots.stream().filter(bot->!unsaved(bots).contains(bot)).findFirst().orElseThrow();
+   walk(first,20);RouteMemory.saveSoon();
+   for(int i=0;i<3;i++) RouteMemory.saveNext(folder);
+   check(unsaved(bots).equals(java.util.List.of(first)),"a second save during the wait puts a bot already written behind those still waiting");
+   RouteMemory.saveNext(folder);
+   check(unsaved(bots).isEmpty(),"and writes it in its turn");
+
+   for(java.util.UUID bot:bots) walk(bot,30);
+   RouteMemory.saveSoon();
+   RouteMemory.PLAYERS.remove(bots.get(0));
+   RouteMemory replaced=RouteMemory.PLAYERS.put(bots.get(1),RouteMemory.blank());
+   walk(bots.get(1),40);
+   java.util.List<java.util.UUID> there=bots.subList(1,4);
+   for(int left=2;left>=0;left--) {RouteMemory.saveNext(folder);check(unsaved(there).size()==left,"a bot that is gone takes no tick");}
+   RouteMemory.finishWrites();
+   String now=RouteMemory.memory(bots.get(1)).text();
+   check(!now.equals(replaced.text()) && java.nio.file.Files.readString(folder.resolve(bots.get(1)+".json")).equals(now),"a memory replaced during the wait is written as it is now");
+
+   for(java.util.UUID bot:there) walk(bot,50);
+   RouteMemory.saveSoon();RouteMemory.saveNext(blocked);RouteMemory.finishWrites();
+   check(unsaved(there).size()==3,"a route whose file could not be written is still unsaved");
+   RouteMemory.saveSoon();for(int i=0;i<3;i++) RouteMemory.saveNext(folder);
+   check(unsaved(there).isEmpty(),"and the next save tries it again");
+
+   for(java.util.UUID bot:there) walk(bot,60);
+   RouteMemory.saveSoon();RouteMemory.saveNext(folder);RouteMemory.saveAll(folder);
+   check(unsaved(there).isEmpty(),"a stop during the wait writes the rest at once");
+   for(java.util.UUID bot:there) walk(bot,70);
+   RouteMemory.saveNext(folder);
+   check(unsaved(there).size()==3,"and leaves nothing waiting");
+   RouteMemory.saveAll(folder);RouteMemory.finishWrites();
+   java.util.List<Object> before=there.stream().map(WalkedRouteVerification::kept).toList();
+   RouteMemory.PLAYERS.clear();RouteMemory.readBots(folder,there);
+   check(there.stream().map(WalkedRouteVerification::kept).toList().equals(before),"a restart in the same game reads every route back whole");
+  } catch(java.io.IOException failure) {throw new AssertionError("the routes could not be saved",failure);}
+  finally {
+   RouteMemory.PLAYERS.clear();
+   RouteMemory.finishWrites();
+   // Windows does not delete the world's lock file while it is open.
+   if(world!=null) world.safeClose();
+   if(root!=null) try(var files=java.nio.file.Files.walk(root)) {
+    for(java.nio.file.Path file:files.sorted(java.util.Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(file);
+   } catch(java.io.IOException left) {throw new AssertionError("the test folder could not be removed",left);}
+  }
+ }
+ /** Only a bot is on, and nobody else: the game's ticks go on. */
+ private static java.util.List<Object> onlyABot() {return java.util.List.of(blank(carpet.patches.EntityPlayerMPFake.class));}
+ /** A single-player server, of which only its folder, its pause and its player list are asked. */
+ private static MinecraftServer server(LevelStorageSource.LevelStorageAccess world) {
+  MinecraftServer server=(MinecraftServer)blank(net.minecraft.client.server.IntegratedServer.class);
+  set(MinecraftServer.class,server,"storageSource",world);
+  players(server,onlyABot());
+  return server;
+ }
+ private static void players(MinecraftServer server,java.util.List<?> on) {
+  Object list=null;
+  if(on!=null) {list=blank(net.minecraft.client.server.IntegratedPlayerList.class);set(net.minecraft.server.players.PlayerList.class,list,"players",on);}
+  set(MinecraftServer.class,server,"playerList",list);
+ }
+ private static void paused(MinecraftServer server,boolean paused) {
+  try {Field field=net.minecraft.client.server.IntegratedServer.class.getDeclaredField("paused");field.setAccessible(true);field.setBoolean(server,paused);}
+  catch(ReflectiveOperationException moved) {throw new AssertionError(moved);}
+ }
+ private static Object blank(Class<?> type) {
+  try {return unsafe().allocateInstance(type);}
+  catch(ReflectiveOperationException refused) {throw new AssertionError(refused);}
+ }
+ private static void set(Class<?> owner,Object target,String name,Object value) {
+  try {unsafe().putObject(target,unsafe().objectFieldOffset(owner.getDeclaredField(name)),value);}
+  catch(ReflectiveOperationException moved) {throw new AssertionError(moved);}
+ }
+ private static sun.misc.Unsafe unsafe() throws ReflectiveOperationException {
+  Field field=sun.misc.Unsafe.class.getDeclaredField("theUnsafe");field.setAccessible(true);
+  return (sun.misc.Unsafe)field.get(null);
+ }
+ private static void walk(java.util.UUID bot,int z) {RouteMemory.remember(bot,"minecraft:overworld",java.util.List.of(new int[]{0,64,z},new int[]{1,64,z},new int[]{2,64,z}));}
+ /** The footsteps in order and the links between them, whose order a restart may turn round. */
+ private static Object kept(java.util.UUID bot) {
+  com.google.gson.JsonObject saved=RouteMemory.memory(bot).write();
+  com.google.gson.JsonArray links=saved.getAsJsonArray("links");
+  java.util.Set<java.util.List<Integer>> pairs=new java.util.HashSet<>();
+  for(int i=0;i<links.size();i+=2) pairs.add(java.util.List.of(links.get(i).getAsInt(),links.get(i+1).getAsInt()));
+  return java.util.List.of(saved.get("footsteps"),pairs);
+ }
+ private static java.util.List<java.util.UUID> unsaved(java.util.List<java.util.UUID> bots) {
+  return bots.stream().filter(bot->!RouteMemory.memory(bot).stamp().equals(RouteMemory.memory(bot).savedStamp())).toList();
  }
  private static WalkedRoute.Point p(String d,int x,int y,int z) {return new WalkedRoute.Point(d,x,y,z);}
  private static void check(boolean condition,String message) {if(!condition) throw new AssertionError(message);}
