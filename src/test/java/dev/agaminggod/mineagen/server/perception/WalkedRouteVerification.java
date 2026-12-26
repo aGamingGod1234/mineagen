@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.perception;
 
 import java.lang.reflect.Field;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.LevelStorageSource;
 
 public final class WalkedRouteVerification {
  public static int verify() {
@@ -214,9 +215,11 @@ public final class WalkedRouteVerification {
  /** An autosave with 16 far-walked bots held one tick for tens of milliseconds: it builds one route's text a tick. Every other save writes all at once. */
  private static void autosaveWritesOneRouteATick() {
   java.nio.file.Path root=null;
+  LevelStorageSource.LevelStorageAccess world=null;
   try {
    root=java.nio.file.Files.createTempDirectory("mineagen-routes-");
-   MinecraftServer server=server(root);
+   world=LevelStorageSource.createDefault(root).createAccess("world");
+   MinecraftServer server=server(world);
    java.nio.file.Path folder=RouteMemory.folder(server),blocked=java.nio.file.Files.writeString(root.resolve("full"),"").resolve("routes");
    RouteMemory.PLAYERS.clear();
    java.util.List<java.util.UUID> bots=new java.util.ArrayList<>();
@@ -277,6 +280,8 @@ public final class WalkedRouteVerification {
   finally {
    RouteMemory.PLAYERS.clear();
    RouteMemory.finishWrites();
+   // Windows does not delete the world's lock file while it is open.
+   if(world!=null) world.safeClose();
    if(root!=null) try(var files=java.nio.file.Files.walk(root)) {
     for(java.nio.file.Path file:files.sorted(java.util.Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(file);
    } catch(java.io.IOException left) {throw new AssertionError("the test folder could not be removed",left);}
@@ -284,9 +289,9 @@ public final class WalkedRouteVerification {
  }
  private static final java.util.List<Object> ONE_ON=java.util.Collections.singletonList(null);
  /** A single-player server, of which only its folder, its pause and its player list are asked. */
- private static MinecraftServer server(java.nio.file.Path root) throws java.io.IOException {
+ private static MinecraftServer server(LevelStorageSource.LevelStorageAccess world) {
   MinecraftServer server=(MinecraftServer)blank(net.minecraft.client.server.IntegratedServer.class);
-  set(MinecraftServer.class,server,"storageSource",net.minecraft.world.level.storage.LevelStorageSource.createDefault(root).createAccess("world"));
+  set(MinecraftServer.class,server,"storageSource",world);
   players(server,ONE_ON);
   return server;
  }
