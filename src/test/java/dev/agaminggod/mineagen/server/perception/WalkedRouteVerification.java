@@ -234,11 +234,11 @@ public final class WalkedRouteVerification {
    for(String save:java.util.List.of("flushing","asked for","before the pause behind the menu","before the pause with nobody on","of a server that did not start")) {
     for(java.util.UUID bot:bots) walk(bot,z);
     z++;
-    paused(server,save.endsWith("menu"));players(server,save.endsWith("start")?null:save.endsWith("nobody on")?java.util.List.of():ONE_ON);
+    paused(server,save.endsWith("menu"));players(server,save.endsWith("start")?null:save.endsWith("nobody on")?java.util.List.of():onlyABot());
     RouteMemory.worldSaved(server,save.equals("flushing"),save.equals("asked for"));
     check(unsaved(bots).isEmpty(),"a save "+save+" writes every route at once");
    }
-   paused(server,false);players(server,ONE_ON);
+   paused(server,false);players(server,onlyABot());
 
    for(java.util.UUID bot:bots) walk(bot,10);
    RouteMemory.saveSoon();RouteMemory.saveNext(folder);
@@ -287,12 +287,13 @@ public final class WalkedRouteVerification {
    } catch(java.io.IOException left) {throw new AssertionError("the test folder could not be removed",left);}
   }
  }
- private static final java.util.List<Object> ONE_ON=java.util.Collections.singletonList(null);
+ /** Only a bot is on, and nobody else: the game's ticks go on. */
+ private static java.util.List<Object> onlyABot() {return java.util.List.of(blank(carpet.patches.EntityPlayerMPFake.class));}
  /** A single-player server, of which only its folder, its pause and its player list are asked. */
  private static MinecraftServer server(LevelStorageSource.LevelStorageAccess world) {
   MinecraftServer server=(MinecraftServer)blank(net.minecraft.client.server.IntegratedServer.class);
   set(MinecraftServer.class,server,"storageSource",world);
-  players(server,ONE_ON);
+  players(server,onlyABot());
   return server;
  }
  private static void players(MinecraftServer server,java.util.List<?> on) {

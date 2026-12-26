@@ -27,7 +27,7 @@ public final class RouteMemory {
 	private static final Map<UUID, java.util.concurrent.CompletableFuture<RouteMemory>> ARRIVING = WorldMemory.perWorld(new HashMap<>());
 	/** Where they lie. */
 	private static Path saved;
-	/** Players whose changed route the last ordinary autosave left for the next ticks, one each, oldest first. */
+	/** Bots whose changed route the last ordinary autosave left for the next ticks, one each, oldest first. */
 	private static final LinkedHashSet<UUID> WAITING = WorldMemory.perWorld(new LinkedHashSet<>());
 	static final int FILE_FORMAT = 1;
 	/** Saved footsteps: the newest this many, about twice what a long game walks. */
@@ -146,7 +146,8 @@ public final class RouteMemory {
 
 	/**
 	 * An ordinary autosave leaves the routes to the ticks that follow. All at once goes a save somebody asked for (forced or
-	 * flushing), and the one Minecraft makes as its ticks stop: a single-player world behind its menu, a server nobody is on.
+	 * flushing), and the one Minecraft makes as its ticks stop: a single-player world behind its menu, a server with
+	 * nobody on. A bot counts as on: with only bots the ticks go on, and so does the queue.
 	 */
 	static void worldSaved(MinecraftServer server, boolean flush, boolean force) {
 		// No player list yet when the server failed to start.
