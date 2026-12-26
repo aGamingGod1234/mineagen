@@ -82,6 +82,28 @@ Write a test card before a test runs, run the zero-call checks first, start at t
 - On boat, starts are scarce and idle machines bill in full. Reuse the warm pool, keep it to its warm set by draining idle extras, and delete any extra machine you created when your work is done.
 - Judge an A/B by the card's verdict, counting only valid runs. INVALID, lost and unknown are never a pass.
 
+## Waiting for a job
+
+Never wait with a fixed `sleep`. For a background job, use a fresh log and have the wrapper record the command's exit code. A build can print “passed” for one check and fail later. Run this in the launching shell, substituting your command for the example.
+
+```sh
+dir=$(mktemp -d) || exit 1
+job=${dir##*/}
+log="$dir/job.log"
+(
+  status=0
+  node --test scripts/tests/wait-for.test.mjs || status=$?
+  printf '\nwait-for-exit %s %s\n' "$job" "$status"
+  exit "$status"
+) >"$log" 2>&1 &
+pid=$!
+node scripts/wait-for.mjs "$log" --job "$job" --pid "$pid"
+```
+
+The waiter checks the last line after the wrapper ends. Only the exact job ID and exit code 0 count as success. Exit 1 means failure or missing evidence. On 3, repeat only the last command. On 4 the wait itself failed and the result is unknown. Add `--boat ID` to watch a remote job using its remote log path, job ID and wrapper PID. Use the shell's `wait "$pid"` in the launching shell when you need the original exit code.
+
+For readiness, use `--match '^Server ready$'` alone or add `--pid "$pid" --signal` to detect an early crash. With a PID and no `--signal`, a match must be on the last line after exit. An optional `--fail REGEX` takes priority anywhere in the log. Patterns only confirm log text and cannot prove a successful exit.
+
 ## Debugging gameplay
 
 After the final edit, await checks and read their exit status before committing or marking a PR ready. Stop command sequences on the first failed check.
