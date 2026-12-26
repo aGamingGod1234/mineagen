@@ -45,7 +45,7 @@ const hosts = ['mini' + 'pc', 'desktop' + '-lan', 'SAN' + 'PEDRO', 'lucas' + 'to
 const rules = [
  ['personal path', new RegExp('/home/' + personal[0] + '|C:[\\\\/]+Users[\\\\/]+(?:' + personal.join('|') + ')', 'i')],
  ['private host', new RegExp(hosts.join('|'), 'i')],
- ['private network', /\b(?:100|192\.168)\.\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b|[\w.-]+\.ts\.net\b|\btailscale\b/i],
+ ['private network', /\b(?:100|192\.168)\.\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b|[\w.-]\.ts\.net\b|\btailscale\b/i],
  ['private link', new RegExp('postplan' + '\\.dev|claude' + '\\.ai/artifact', 'i')],
  // Token and key shapes, assembled so this file does not match itself.
  ['credential', new RegExp([
@@ -60,21 +60,38 @@ const publicEmail = /@(?:example\.(?:com|org|net|invalid|test)|localhost\.locald
 // Boat takes only runs started by the owner, so a pull request from a fork must name GitHub's runner instead.
 const forkAwareRunner = "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boat' || 'ubuntu-latest' }}";
 const publicRunners = ['ubuntu-latest', 'windows-latest', 'boat', forkAwareRunner];
+// Checked after the email and runner rules. The device words are reviewed wherever they are capitalized; context may be
+// ordinary UI/platform terminology.
+const lateRules = [
+ ['private marker', new RegExp('<!-- /?' + 'private -->|# ' + 'Private:')],
+ ['device-word context', new RegExp('\\b(?:Mini' + ' PC|Lap' + 'top|Desk' + 'top)\\b')],
+ ['personal name', new RegExp('\\bluc' + 'as\\b', 'i')],
+];
+const reviewRules = new Set(['device-word context', 'personal name']);
+// An address in a link's login part (scheme://user:password@host) is not an email.
+const privateEmail = text => /[\w.+-]@[\w.-]+\.[a-z]{2,}/i.test(text)
+ && (text.replace(/:\/\/[^/\s@]+:[^/\s@]+@/g, '://').match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi) ?? []).some(e => !publicEmail.test(e));
+// Every rule above in one pattern for each set of flags, built from the rules so that a new one is never left out.
+const anyRule = Object.entries(Object.groupBy([...rules, ...lateRules], ([, pattern]) => pattern.flags))
+ .map(([flags, group]) => new RegExp(group.map(([, pattern]) => pattern.source).join('|'), flags));
 function scanLines(rel, text, { workflow = false, exempt = true } = {}) {
+ // One look at the whole text first: nearly every file is clean, and only the rules that match it somewhere go through
+ // it line by line. No line is missed, as long as no rule is anchored to the start or end of a line (^, $): then a rule
+ // that matches a line matches the whole text too.
+ const possible = list => list.filter(([, pattern]) => pattern.test(text));
+ const [early, late] = anyRule.some(pattern => pattern.test(text)) ? [possible(rules), possible(lateRules)] : [[], []];
+ const email = privateEmail(text);
+ if (!early.length && !late.length && !email && !workflow) return;
  text.split(/\r?\n/).forEach((line, i) => {
-  const flag = (rule, review = false) => finding(rel, i + 1, rule, line, review, exempt);
-  for (const [reason, pattern] of rules) if (pattern.test(line)) flag(reason);
-  const emails = line.replace(/:\/\/[^/\s@]+:[^/\s@]+@/g, '://').match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi) ?? [];
-  if (emails.some(e => !publicEmail.test(e))) flag('email');
+  const flag = rule => finding(rel, i + 1, rule, line, reviewRules.has(rule), exempt);
+  for (const [rule, pattern] of early) if (pattern.test(line)) flag(rule);
+  if (email && privateEmail(line)) flag('email');
   // A public workflow names its runner on one `runs-on: <value>` line per job, and the value is one of the public
   // runners exactly: no variable, other expression, list, inline mapping or self-hosted label. Any other mention of
   // the key or of a self-hosted runner fails, so a form this line check cannot read is rejected instead of passed.
   const runner = line.match(/^ +runs-on: (.*?) *$/)?.[1];
   if (workflow && /runs-on|self-hosted/i.test(line.replace(/^\s*#.*$/, '')) && !publicRunners.includes(runner)) flag('runner not GitHub-hosted');
-  if (new RegExp('<!-- /?' + 'private -->|# ' + 'Private:').test(line)) flag('private marker');
-  // Review all capitalized device words; context may be ordinary UI/platform terminology.
-  if (/\b(?:Mini PC|Laptop|Desktop)\b/.test(line)) flag('device-word context', true);
-  if (rel !== 'LICENSE' && new RegExp('\\bluc' + 'as\\b', 'i').test(line)) flag('personal name', true);
+  for (const [rule, pattern] of late) if (pattern.test(line) && !(rule === 'personal name' && rel === 'LICENSE')) flag(rule);
  });
 }
 function scanFile(rel, data) {
