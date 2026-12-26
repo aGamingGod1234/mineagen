@@ -84,8 +84,11 @@ public final class AgentFeedVerification {
 		check(AgentChatReporter.failureMessage("PROVIDER_FAILED", "Sensitive details redacted.").equals("Can't continue: provider failed."), "fatal reason survives privacy redaction");
 		check(AgentChatReporter.noticeForOthers("MESSAGES_NOT_TAKEN", "A message to me was lost.").equals("A message to me was lost."), "whoever spoke reads that the bot missed it");
 		check(AgentChatReporter.noticeFor(false, false, "Ada", "codex", "warning", "MESSAGES_NOT_TAKEN", "A message to me was lost.").getString().equals("[Ada] A message to me was lost."), "a player reads what was lost, not that the bot can't think");
+		for (String lost : new String[] {"ORDER_UNREADABLE", "QUEUE_UNREADABLE"})
+			for (boolean operator : new boolean[] {false, true})
+				check(AgentChatReporter.noticeFor(false, operator, "Ada", "codex", "error", lost, "Give me a new order.").getString().equals("[Ada] Give me a new order."), "a lost order isn't told as Codex not working: " + lost);
 		check(!AgentChatReporter.noticeForOthers("PROVIDER_ACCOUNT_PROBLEM", "Account closed.").contains("Account"), "other notices keep their reason to operators");
-		return 64 + verifyProgressAndStepLine() + verifyServerThreadHop() + verifyReplay();
+		return 68 + verifyProgressAndStepLine() + verifyServerThreadHop() + verifyReplay();
 	}
 
 	/** Uses the reporter entry points and Minecraft's real task queue, with no live world or network. */

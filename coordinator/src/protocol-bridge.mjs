@@ -39,6 +39,7 @@ import {
 	normalizeActionResult,
 	validateProtocolV2Payload,
 } from './protocol-payloads.mjs';
+import { readableConversationWake, readableGoalControl, readableRegisteredAgent } from './protocol-readable.mjs';
 
 const REVISION_GUARDED_INBOUND_TYPES = new Set(['plan_facts', 'advancement_granted', 'entity_killed', 'observation', 'inspection_result', 'conversation_event', 'action_progress', 'action_result', 'goal_completion_result']);
 const REVISION_GUARDED_OUTBOUND_TYPES = new Set(['agent_ready', 'planning_state', 'goal_completed', 'conversation_wake_ack', 'request_observation', 'inspection_request', 'action_command', 'action_cancel', 'agent_error', 'verbose_event']);
@@ -47,10 +48,11 @@ const REVISION_GUARDED_OUTBOUND_TYPES = new Set(['agent_ready', 'planning_state'
 const SUPERSEDED_INBOUND_TYPES = new Set(['observation', 'action_progress']);
 const MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS = 8;
 // Their content comes from whoever is talking or typed the goal, so a refused payload costs only itself, however many are
-// refused in a row, and the link every agent shares stays up. A conversation_wake stays strict: it moves the goal revision
-// in Minecraft, so dropping one would leave the two sides on different goals. A goal_spec_request moves nothing: it only asks
-// for a goal to be worked out.
+// refused in a row, and the link every agent shares stays up. A goal_spec_request moves nothing: it only asks for a goal to be
+// worked out. A goal_control or conversation_wake moves the goal revision in Minecraft, so it is never just dropped: see
+// #acceptReadablePart.
 const COSTS_ONLY_ITSELF = new Set(['conversation_event', 'goal_spec_request']);
+const REGISTRY_TYPES = new Set(['hello_ack', 'registry_entry', 'agent_registered']);
 // Messages waiting for one agent: enough for thirty people in one second while its inbox waits for a busy disk. Without a share
 // of their own, enough people talking at once would fill the queue that results and observations need, and a full queue closes
 // the link. An operator's message may use more, so a crowd cannot keep an operator from being heard.
@@ -106,6 +108,9 @@ export class MultiplexedServerBridge extends EventEmitter {
 	#socket = null;
 	#decoder = null;
 	#registryTransfer = null;
+	/** Bots of whose record nothing can be read: what comes for them is passed over, and the link stays up for the others. */
+	#unreadableAgentIds = new Set();
+	#lostOrders = new Map();
 	#registryFragment = null;
 	#running = false;
 	#ready = false;
@@ -267,6 +272,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 	#onConnect(socket, connectionEpoch) {
 		if (!this.#isCurrentConnection(socket, connectionEpoch)) return;
 		this.#inboundMessageIds.clear();
+		this.#unreadableAgentIds.clear();
+		this.#lostOrders.clear();
 		this.#snapshotRejectionStreaks.clear();
 		this.#resyncRequested.clear();
 		this.#acceptedObservationSequence.clear();
@@ -344,8 +351,9 @@ export class MultiplexedServerBridge extends EventEmitter {
 		try {
 			envelope = validateProtocolV2Envelope(value, { direction: 'server_to_coordinator' });
 		} catch (error) {
-			if (!this.#ready) throw error;
 			const header = validateEnvelopeHeader(value, 'server_to_coordinator');
+			if (this.#acceptReadablePart(header, value, error, socket, connectionEpoch)) return;
+			if (!this.#ready) throw error;
 			const readable = header.type === 'action_result' ? readableActionResult(value.payload) : null;
 			if (readable === null && !SUPERSEDED_INBOUND_TYPES.has(header.type) && !COSTS_ONLY_ITSELF.has(header.type)) throw error;
 			if (readable !== null) {
@@ -418,6 +426,10 @@ export class MultiplexedServerBridge extends EventEmitter {
 				this.#knownAgentIds.add(envelope.agentId);
 			}
 		}
+		if (this.#unreadableAgentIds.has(envelope.agentId)) {
+			if (envelope.type !== 'agent_registered') return;
+			this.#unreadableAgentIds.delete(envelope.agentId);
+		}
 		const retainedRetiredResult = envelope.type === 'action_result'
 			&& TERMINAL_ACTION_STATES.has(envelope.payload.state)
 			&& this.#retiredAgentIds.has(envelope.agentId);
@@ -477,6 +489,81 @@ export class MultiplexedServerBridge extends EventEmitter {
 		if (envelope.type === 'heartbeat' && !this.#acceptHeartbeat(envelope.payload, socket, connectionEpoch)) return;
 		const event = { ...envelope, connectionEpoch };
 		this.#enqueueInbound(event, socket, connectionEpoch);
+	}
+
+	/**
+	 * A bot's record, a new order or a wake with something in it that cannot be read. Minecraft sends these again on every new
+	 * link, so refusing one would keep all bots cut off. It costs at most that one bot its order, and the players are told.
+	 * True when the message has been dealt with.
+	 */
+	#acceptReadablePart(header, value, error, socket, connectionEpoch) {
+		const { type, agentId } = header;
+		if (REGISTRY_TYPES.has(type) ? this.#serverNonce === null || (type === 'agent_registered' && !this.#ready) : !this.#ready) return false;
+		const kept = (payload, otherType = type) => {
+			this.#accept(validateProtocolV2Envelope({ ...value, type: otherType, payload }, { direction: 'server_to_coordinator' }), socket, connectionEpoch);
+			return true;
+		};
+		if (type === 'hello_ack') {
+			if (!Array.isArray(value.payload.registry)) return false;
+			const lost = new Map(), unreadable = [];
+			const registry = value.payload.registry.flatMap((entry) => {
+				const readable = readableRegisteredAgent(entry);
+				if (readable === null) { if (typeof entry?.agentId === 'string') unreadable.push(entry.agentId); return []; }
+				if (readable.lost !== 'details') lost.set(entry.agentId, readable.lost);
+				return [readable.payload];
+			});
+			let envelope;
+			// Something else in the greeting may be what cannot be read.
+			try { envelope = validateProtocolV2Envelope({ ...value, payload: { ...value.payload, registry } }, { direction: 'server_to_coordinator' }); }
+			catch { return false; }
+			this.#lostOrders = lost;
+			this.#unreadableAgentIds = new Set(unreadable);
+			this.#reportRejectedPayload(header, value, error, connectionEpoch, 'Kept what can be read of');
+			this.#accept(envelope, socket, connectionEpoch);
+			return true;
+		}
+		if (type === 'registry_entry' || type === 'agent_registered') {
+			if (type === 'registry_entry' && this.#registryTransfer === null) return false;
+			const readable = readableRegisteredAgent(value.payload);
+			this.#reportRejectedPayload(header, value, error, connectionEpoch, readable === null ? 'Dropped' : 'Kept what can be read of');
+			if (readable === null) {
+				if (type === 'registry_entry') {
+					if (this.#registryTransfer.ids.has(agentId)) return false;
+					this.#registryTransfer.ids.add(agentId);
+					this.#registryTransfer.unreadable += 1;
+				}
+				if (!this.#knownAgentIds.has(agentId)) this.#unreadableAgentIds.add(agentId);
+				return true;
+			}
+			if (readable.lost !== 'details') this.#lostOrders.set(agentId, readable.lost);
+			kept(readable.payload);
+			if (type === 'agent_registered') {
+				this.#lostOrders.delete(agentId);
+				if (readable.lost !== 'details') this.#tellLostOrder(agentId, readable.lost, connectionEpoch);
+			}
+			return true;
+		}
+		if (type !== 'goal_control' && type !== 'conversation_wake') return false;
+		const readable = type === 'goal_control' ? readableGoalControl(value.payload) : readableConversationWake(value.payload);
+		if (readable === null) return false;
+		this.#reportRejectedPayload(header, value, error, connectionEpoch, readable.lost === 'details' ? 'Kept what can be read of' : 'Dropped the order in');
+		if (this.#unreadableAgentIds.has(agentId)) return true;
+		if (!this.#knownAgentIds.has(agentId)) return false;
+		// A wake comes again on every new link until it is answered; the bot's record then already has its order.
+		const already = type === 'conversation_wake' && this.#trackedRevision(agentId) >= readable.payload.goalRevision;
+		if (readable.payload !== null && !already) kept(readable.payload, 'goal_control');
+		if (type === 'conversation_wake' && readable.transactionId !== null) {
+			void this.send('conversation_wake_ack', agentId, { transactionId: readable.transactionId, goalRevision: this.#trackedRevision(agentId) }, { connectionEpoch }).catch(() => {});
+		}
+		if (readable.lost !== 'details' && !already) this.#tellLostOrder(agentId, readable.lost, connectionEpoch);
+		return true;
+	}
+
+	#tellLostOrder(agentId, lost, connectionEpoch) {
+		const payload = lost === 'queue'
+			? { severity: 'error', code: 'QUEUE_UNREADABLE', message: "I can't read all the orders waiting for me. I'll still try each one when its turn comes, and tell you if I can't read it." }
+			: { severity: 'error', code: 'ORDER_UNREADABLE', message: "I can't read the order I had, so I'm standing still. Give me a new one." };
+		void this.send('agent_notice', agentId, payload, { connectionEpoch }).catch(() => {});
 	}
 
 	#requestResync(agentId, goalRevision, from, connectionEpoch) {
@@ -573,14 +660,14 @@ export class MultiplexedServerBridge extends EventEmitter {
 	#acceptRegistryEntry(envelope, socket, connectionEpoch) {
 		const transfer = this.#registryTransfer;
 		if (envelope.type === 'registry_entry') {
-			if (transfer.entries.length >= transfer.ack.payload.registryCount || envelope.agentId !== envelope.payload.agentId
+			if (transfer.entries.length + transfer.unreadable >= transfer.ack.payload.registryCount || envelope.agentId !== envelope.payload.agentId
 					|| transfer.ids.has(envelope.agentId)) throw new ProtocolV2Error('INVALID_REGISTRY_SNAPSHOT', 'Registry entry count or identity is invalid');
 			transfer.ids.add(envelope.agentId);
 			transfer.entries.push(envelope.payload);
 			return;
 		}
 		if (envelope.type !== 'registry_complete' || envelope.payload.replyTo !== transfer.ack.messageId
-				|| envelope.payload.count !== transfer.entries.length || transfer.entries.length !== transfer.ack.payload.registryCount) throw new ProtocolV2Error('INVALID_REGISTRY_SNAPSHOT', 'Registry completion does not match its snapshot');
+				|| envelope.payload.count !== transfer.entries.length + transfer.unreadable || envelope.payload.count !== transfer.ack.payload.registryCount) throw new ProtocolV2Error('INVALID_REGISTRY_SNAPSHOT', 'Registry completion does not match its snapshot');
 		this.#registryTransfer = null;
 		const { registryCount, ...payload } = transfer.ack.payload;
 		this.#acceptHelloAck({ ...transfer.ack, payload: { ...payload, registry: transfer.entries } }, socket, connectionEpoch);
@@ -667,7 +754,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		if (this.#expectedServerInstanceId !== null && envelope.serverInstanceId !== this.#expectedServerInstanceId) throw new ProtocolV2Error('SERVER_INSTANCE_MISMATCH', 'Connected server instance does not match configuration');
 		if (envelope.payload.registryCount !== undefined) {
 			if (envelope.payload.registry.length !== 0 || envelope.payload.registryCount > MAX_REGISTRY_SNAPSHOT_AGENTS) throw new ProtocolV2Error('INVALID_REGISTRY_SNAPSHOT', 'Registry begin must declare a bounded, empty snapshot');
-			this.#registryTransfer = { ack: envelope, entries: [], ids: new Set() };
+			this.#registryTransfer = { ack: envelope, entries: [], ids: new Set(), unreadable: 0 };
 			return;
 		}
 		const registry = envelope.payload.registry ?? [];
@@ -697,6 +784,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 		};
 		this.#emitSafely('ready', connection);
 		if (recovered) this.#emitSafely('recovered', { ...connection, registry: structuredClone(registry) });
+		for (const [agentId, lost] of this.#lostOrders) this.#tellLostOrder(agentId, lost, connectionEpoch);
+		this.#lostOrders.clear();
 	}
 
 	#enqueueInbound(event, socket, connectionEpoch) {

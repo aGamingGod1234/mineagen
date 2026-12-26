@@ -871,8 +871,7 @@ export class DynamicCoordinator extends EventEmitter {
 				if (message.payload.operation === 'dead') {
 					void this.#installDeadStatePlan(record, message.payload.death, connectionEpoch).catch((error) => this.#reportAgentError(record.agentId, error, connectionEpoch));
 				}
-				const resumesGoal = ['start', 'replace', 'resume', 'steer'].includes(message.payload.operation)
-					|| message.payload.operation === 'respawn' && record.state === DynamicAgentState.STARTING;
+				const resumesGoal = record.state === DynamicAgentState.STARTING && ['start', 'replace', 'resume', 'steer', 'respawn'].includes(message.payload.operation);
 				const activatesQueuedGoal = message.payload.operation === 'complete' && record.state === DynamicAgentState.STARTING;
 				if (resumesGoal || activatesQueuedGoal) {
 					this.#goalSupervisor.activate(this.#supervisionKey(record));

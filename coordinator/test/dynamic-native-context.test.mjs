@@ -288,7 +288,7 @@ test('an invalid higher-revision control cannot retire the live native goal', as
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Old goal.' } });
 		await eventually(() => run.registry.get('agent-a').state === DynamicAgentState.STARTING && timers.pendingCount === 1);
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 2, goal: 'Invalid replacement.' } });
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 2, goal: ' ' } });
 		await eventually(() => run.bridge.sent.some(({ type }) => type === 'agent_error'));
 		assert.equal(run.registry.get('agent-a').goalRevision, 1);
 		assert.equal(run.registry.get('agent-a').state, DynamicAgentState.STARTING);
@@ -419,7 +419,7 @@ test('an invalid higher-revision conversation wake cannot retire the live native
 			payload: {
 				transactionId: 'invalid-higher-revision-wake',
 				event: { sequence: 1, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct', text: 'Replace this goal.', goalRevision: 1, observedAtEpochMs: 1 },
-				control: { operation: 'start', goalRevision: 2, updatedAtEpochMs: 2, goal: 'Invalid replacement.' },
+				control: { operation: 'start', goalRevision: 2, updatedAtEpochMs: 2, goal: ' ' },
 			},
 		});
 		await new Promise((resolve) => setImmediate(resolve));
