@@ -100,7 +100,7 @@ function pendingPlan(plan) { const checked = validateTaskPlan(plan); for (const 
 const PLAN_UNREAD = 'not read yet: any saved plan loads with the next full look at the world';
 /** A factual, persistent view of agent-authored plans; never chooses game actions. */
 export class LiveTaskViews {
- #directory; #tidied = false; #states = new Map(); #advice = new Map(); #writes = Promise.resolve(); #leaving = null; #known; #now; #sources; #progressTiming; #instincts; #environment;
+ #directory; #tidying = null; #states = new Map(); #advice = new Map(); #writes = new Map(); #writeError = null; #flushing = null; #known; #now; #sources; #progressTiming; #instincts; #environment;
  /** sources(record, observation, blockPattern) returns remembered { sightings, blocks } of that world and dimension, or null. */
  /** progressTiming ({ noProgressMs, repeatCount }) overrides the recorded-game defaults, for replays only. */
  /** instincts: the instincts arm (MINEAGEN_INSTINCTS) adds the weapon and food-everywhere route steps. */
@@ -115,8 +115,7 @@ export class LiveTaskViews {
  hasSuggestion(agentId, goal) { return this.#advice.has(`${agentId}:${goal}`); }
  /** A removed bot keeps nothing here; its plan stays on disk, for the same bot should its world bring it back. */
  forgetAgent(agentId) {
-  // Its last save may still be on the way to disk: the next plan read waits for it.
-  if (this.#states.delete(agentId)) this.#leaving = this.#writes.catch(() => {});
+  this.#states.delete(agentId);
   for (const key of this.#advice.keys()) if (key.startsWith(`${agentId}:`)) this.#advice.delete(key);
  }
  /** The late plan of a goal already being played fills an empty plan; a plan the agent has stays. False: not taken. */
@@ -155,7 +154,9 @@ export class LiveTaskViews {
   state.loading = (async () => {
    let saved = null;
    if (this.#directory && !state.fresh) {
-    if (this.#leaving !== null) await this.#leaving;
+    // A returning bot needs its last save, including any still waiting to take a file turn.
+    const saving = this.#writes.get(scope);
+    if (saving) await saving;
     try { saved = JSON.parse(await readFileInTurn(path.join(this.#directory, `${scope}.json`), 'utf8')); }
     catch (e) { if (e.code !== 'ENOENT' && this.#states.get(record.agentId) === state && state.scope === scope) this.event(record, 'status', 'Saved plan unavailable; the agent can publish a fresh plan.'); }
    }
@@ -463,23 +464,27 @@ export class LiveTaskViews {
   state.early = [...unproven.keys()];
   return changed || steps.some((s, i) => s.status !== before[i]);
  }
+ /** Order saves and closures of the same file without holding up another bot's first look. */
+ #write(scope, task) {
+  const pending = (this.#writes.get(scope) ?? Promise.resolve()).then(task).catch(error => { this.#writeError ??= error; });
+  this.#writes.set(scope, pending);
+  void pending.then(() => { if (this.#writes.get(scope) === pending) this.#writes.delete(scope); });
+ }
  /** The order of this plan has been replaced by a newer one: its file may go one day. */
  #close(scope) {
   if (!this.#directory) return;
-  this.#writes = this.#writes.catch(() => {}).then(() => closePlan(path.join(this.#directory, `${scope}.json`)));
-  void this.#writes.catch(() => {});
+  this.#write(scope, () => closePlan(path.join(this.#directory, `${scope}.json`)));
  }
  #save(state) {
   if (!this.#directory || !state.scope) return;
   const filename = path.join(this.#directory, `${state.scope}.json`);
   const plan = state.plan ? { steps: state.plan.steps.map(({ lastObservedAt, ...s }) => s) } : null;
   const content = JSON.stringify({ version: 1, plan, revision: state.revision, lastObserved: state.lastObserved, worldProof: state.worldProof, presenceProof: state.presenceProof, deathLosses: state.deathLosses, known: state.known, lifecycle: state.lifecycle, broken: state.broken, counted: state.counted, ownPoi: state.ownPoi, planFocus: state.planFocus, workHeading: state.workHeading, ...(state.stall ? { stall: { step: state.stall.step, key: state.stall.key, since: state.stall.since, ...(Number.isSafeInteger(state.stall.broken) ? { broken: state.stall.broken } : {}) } } : {}), ...(state.intent ? { intent: state.intent, deaths: state.deaths, ...(state.wasDead ? { dead: true } : {}) } : {}) });
-  this.#writes = this.#writes.catch(() => {}).then(async () => {
+  this.#write(state.scope, async () => {
    await mkdir(this.#directory, { recursive: true }); await replaceFile(filename, content, 'utf8');
-   // Once a start is enough: a replaced plan goes only after a month untouched.
-   if (!this.#tidied) { this.#tidied = true; await removeOldPlans(this.#directory).catch(() => {}); }
+   // Once per start. Only shutdown waits for cleanup, which can take turns on other files.
+   this.#tidying ??= removeOldPlans(this.#directory).catch(() => {});
   });
-  void this.#writes.catch(() => {});
  }
  async operate(record, tool) {
   const state = this.#state(record); await this.#load(record, state);
@@ -1083,7 +1088,19 @@ export class LiveTaskViews {
  }
  /** Settles when a saved plan being read from disk is in, and at once when none is: a snapshot taken before says there is no plan. */
  async loaded(agentId) { await this.#states.get(agentId)?.loading?.catch(() => { /* the sample that started the read reports it */ }); }
- async flush() { await this.#writes; }
+ flush() {
+  // Concurrent callers must see the same failed save. Include writes queued while cleanup was running.
+  return this.#flushing ??= (async () => {
+   try {
+    do {
+     await Promise.all(this.#writes.values());
+     await this.#tidying;
+    } while (this.#writes.size);
+    const error = this.#writeError; this.#writeError = null;
+    if (error) throw error;
+   } finally { this.#flushing = null; }
+  })();
+ }
 }
 function progressRequirement(step, state, withStall = false, now = null) {
  let requirement;

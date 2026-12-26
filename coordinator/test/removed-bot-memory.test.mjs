@@ -1,15 +1,16 @@
 // A removed bot leaves nothing of what it saw in the coordinator's memory, and its plan stays on disk.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
+import { fileTurn } from '../src/file-turns.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { DeathRecorder } from '../src/death-record.mjs';
 import { fixture, record, until, flush } from './fixtures/runtime-inbox-fixture.mjs';
-import { observation } from './fixtures/rough-saves.mjs';
+import { observation, within } from './fixtures/rough-saves.mjs';
 
 setFlagsFromString('--expose-gc');
 const collect = runInNewContext('gc');
@@ -128,5 +129,51 @@ test('a bot back under the same id finds its plan, also when its last save was s
 	views.forgetAgent(bot.agentId);
 	await views.observe(bot, look(2_000));
 	assert.equal(views.snapshot(bot).plan.steps[0].label, 'Plan 19');
+	await views.flush();
+});
+
+test('one bot sees lava and can return while a removed bot is still saving its plan', async (t) => {
+	const directory = await folder(t), views = new LiveTaskViews({ directory });
+	const other = { ...bot, agentId: 'agent-b' };
+	await views.observe(bot, look(1_000));
+	await views.operate(bot, { operation: 'replace', plan: plan('Old plan') });
+	await views.flush();
+	const [file] = await readdir(directory);
+	const disk = Promise.withResolvers(), held = fileTurn(join(directory, file), () => disk.promise);
+	await views.operate(bot, { operation: 'replace', plan: plan('Next plan') });
+	await views.operate(bot, { operation: 'replace', plan: plan('Last plan') });
+	views.forgetAgent(bot.agentId);
+	const returning = views.observe(bot, look(2_000));
+	views.suggest(other.agentId, other.currentGoal, { steps: [
+		{ id: 'lava', label: 'Find lava', kind: 'world', status: 'pending', dependsOn: [], detail: '', evidence: null, check: 'lava:1' },
+	] });
+	const lava = { blockId: 'minecraft:lava', state: { level: '0' }, x: 1, y: 64, z: 0 };
+	let seeing = views.observe(other, { ...look(2_000), blocks: [lava] });
+	try {
+		await within(seeing, 10_000, 'second bot seeing lava');
+		assert.equal(views.snapshot(other).plan.steps[0].status, 'complete');
+		views.forgetAgent(other.agentId);
+		seeing = views.observe(other, look(3_000));
+		await within(seeing, 10_000, 'second bot loading its own save');
+		assert.equal(views.snapshot(other).plan.steps[0].status, 'complete');
+	} finally {
+		disk.resolve();
+		await Promise.all([held, returning, seeing]);
+		await views.flush();
+	}
+	assert.equal(views.snapshot(bot).plan.steps[0].label, 'Last plan');
+});
+
+test('all callers waiting on a failed plan save learn about it', async t => {
+	const directory = join(await folder(t), 'plans');
+	await writeFile(directory, 'not a directory');
+	const views = new LiveTaskViews({ directory });
+	await views.observe(bot, look(1_000));
+	await views.operate(bot, { operation: 'replace', plan: plan('First plan') });
+	const results = await Promise.allSettled([views.flush(), views.flush()]);
+	assert.deepEqual(results.map(result => result.status), ['rejected', 'rejected']);
+	assert.equal(results[0].reason, results[1].reason);
+	await rm(directory);
+	await views.operate(bot, { operation: 'replace', plan: plan('Second plan') });
 	await views.flush();
 });
