@@ -82,7 +82,6 @@ public final class GameThreadWaitVerification {
 			"ServerObservationCollector.collect > ServerLevel.getHeight",
 			"ServerObservationCollector.skyOpenAt > Level.getHeight",
 			"ServerRestController.underground > ServerLevel.getHeight",
-			"ServerTravelController.trailGround > Level.hasChunkAt",
 			"SightedFeatures.sample > ServerLevel.getHeight"
 	);
 

@@ -92,6 +92,7 @@ import dev.agaminggod.mineagen.server.runtime.ActionSuccessLedgerVerification;
 import dev.agaminggod.mineagen.server.runtime.input.InputStateVerification;
 import dev.agaminggod.mineagen.server.runtime.input.UseTickPhaseVerification;
 import dev.agaminggod.mineagen.server.perception.AttentionHazardVerification;
+import dev.agaminggod.mineagen.server.perception.IdleStillnessVerification;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuCapabilityRegistryVerification;
 import dev.agaminggod.mineagen.server.voice.VoiceSubsystemVerification;
 import dev.agaminggod.mineagen.server.voice.VoiceDirectorVerification;
@@ -278,6 +279,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.EdgeDropCostVerification.verify();
 		passedAssertions += runSuite(TravelVerification.class, TravelVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.perception.WalkedRouteVerification.verify();
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.perception.RoutesOfBotsOnlyVerification.class, dev.agaminggod.mineagen.server.perception.RoutesOfBotsOnlyVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.RetraceArrivalVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.LavaFlowMovementVerification.verify();
 		passedAssertions += runSuite(LavaSpreadVerification.class, LavaSpreadVerification::verify);
@@ -453,6 +455,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.DigSlotVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.LavaTipVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.SwimOutVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.NoShoreSeenVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.DoorNavigationVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.NavigationKnockbackVerification.verify();
 		passedAssertions += runSuite(DigContinuationVerification.class, DigContinuationVerification::verify);
@@ -465,6 +468,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(ActionSuccessLedgerVerification.class, ActionSuccessLedgerVerification::verify);
 		passedAssertions += runSuite(InputStateVerification.class, InputStateVerification::verify);
 		passedAssertions += runSuite(AttentionHazardVerification.class, AttentionHazardVerification::verify);
+		passedAssertions += runSuite(IdleStillnessVerification.class, IdleStillnessVerification::verify);
 		passedAssertions += runSuite(WaterAirFactsVerification.class, WaterAirFactsVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.NavigationBreathingVerification.verify();
 		passedAssertions += runSuite(EscapeVerification.class, EscapeVerification::verify);
@@ -547,6 +551,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.client.pov.PovInputCaptureVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.pov.PovSignalAnchorVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.compat.PovAvatarCompatVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.compat.TestCompat.verifyTarget();
 		passedAssertions += PovContractsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.pov.PovRelayVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.pov.input.PovOutgoingRelayVerification.verify();
