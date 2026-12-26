@@ -177,6 +177,7 @@ public final class MultiplexedServerBridgeVerification {
 		verifyInventoryMarker(registered.getFirst().agentId());
 		verifyConversationAttention(registered.getFirst().agentId());
 		verifyObservationCadence(candidates);
+		verifyRestingCadence(candidates);
 		verifyObservationPublicationLifecycle(registered.getFirst().agentId());
 		int dropSampleAssertions = verifyDropAheadSamplePublication(registered.getFirst().agentId());
 		verifyFullThreatSetAttention(registered.getFirst().agentId());
@@ -5109,6 +5110,56 @@ public final class MultiplexedServerBridgeVerification {
 			assertTrue(cleanupPublication.takeHeartbeat(agentId), "fresh session starts with a due heartbeat");
 		});
 		assertEquals(List.of(agents.get(0)), freshSession, "session replacement does not delay first observation");
+	}
+
+	/** Counts looks: bots that rest are looked at a quarter as often, and the tick one stops resting its look is due. */
+	private static void verifyRestingCadence(List<AgentId> candidates) {
+		int normal = MultiplexedServerBridge.DEFAULT_HEARTBEAT_MIN_INTERVAL_TICKS, resting = MultiplexedServerBridge.RESTING_HEARTBEAT_INTERVAL_TICKS;
+		List<AgentId> four = candidates.subList(0, 4);
+		assertEquals(4 * (400 / normal), looks(four, 400, tick -> Set.of()).size(), "four busy bots are looked at every " + normal + " ticks each");
+		assertEquals(4 * (400 / resting), looks(four, 400, tick -> Set.copyOf(four)).size(), "four resting bots are looked at every " + resting + " ticks each");
+		AgentId busy = four.get(1);
+		List<AgentId> mixed = looks(four, 400, tick -> Set.of(four.get(0), four.get(2), four.get(3)));
+		assertEquals(400 / normal, java.util.Collections.frequency(mixed, busy), "a busy bot among resting ones keeps its own pace");
+
+		// One bot, looked at on tick 1: whatever wakes it brings a look no later than it would have come without any rest.
+		AgentId one = four.getFirst();
+		for (int wakes = 2; wakes <= resting + 5; wakes++) {
+			int wakeTick = wakes;
+			int always = firstLookFrom(one, wakeTick, tick -> Set.of());
+			int rested = firstLookFrom(one, wakeTick, tick -> tick < wakeTick ? Set.of(one) : Set.of());
+			assertTrue(rested <= wakeTick + normal && (rested <= always || rested - wakeTick <= normal),
+					"woken on tick " + wakeTick + " it was looked at on tick " + rested + ", without rest on tick " + always);
+			if (wakeTick > 1 + normal && wakeTick <= 1 + resting) assertEquals(wakeTick, rested, "a look that is overdue comes on the waking tick itself");
+		}
+	}
+
+	private static int firstLookFrom(AgentId agent, int from, java.util.function.IntFunction<Set<AgentId>> resting) {
+		List<Integer> ticks = new ArrayList<>();
+		looks(List.of(agent), from + 100, tick -> resting.apply(tick), ticks);
+		return ticks.stream().filter(tick -> tick >= from).findFirst().orElseThrow();
+	}
+
+	private static List<AgentId> looks(List<AgentId> agents, int ticks, java.util.function.IntFunction<Set<AgentId>> resting) {
+		return looks(agents, ticks, resting, new ArrayList<>());
+	}
+
+	private static List<AgentId> looks(List<AgentId> agents, int ticks, java.util.function.IntFunction<Set<AgentId>> resting, List<Integer> atTicks) {
+		MultiplexedServerBridge.ObservationPublication publication = new MultiplexedServerBridge.ObservationPublication(16, 1);
+		Object session = new Object();
+		MultiplexedServerBridge.onSessionAccepted(publication, session);
+		List<AgentId> looked = new ArrayList<>();
+		for (int tick = 1; tick <= ticks; tick++) {
+			int now = tick;
+			publication.scheduleIdleHeartbeat(agents, resting.apply(tick));
+			publication.drain(agentId -> {
+				publication.takeHeartbeat(agentId);
+				publication.publish(agentId, session, observation("00000000-0000-0000-0000-000000000002", 1_000L + now), (ignoredAgent, ignoredPayload) -> true, true);
+				looked.add(agentId);
+				atTicks.add(now);
+			});
+		}
+		return looked;
 	}
 
 	private static void verifyInspectionQueryValidation() {
