@@ -299,6 +299,7 @@ public final class VerificationMain {
 		dev.agaminggod.mineagen.server.voice.VoiceProfileVerification.main(new String[0]);
 		passedAssertions += runSuite(GoalInventoryCapacityVerification.class, GoalInventoryCapacityVerification::verify);
 		passedAssertions += runSuite(AgentConversationRouterVerification.class, AgentConversationRouterVerification::verify);
+		passedAssertions += dev.agaminggod.mineagen.server.conversation.TalkingVerification.verify();
 		passedAssertions += runSuite(ModelTaskAdoptionVerification.class, ModelTaskAdoptionVerification::verify);
 		passedAssertions += runSuite(WakeLimitVerification.class, WakeLimitVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ModelTaskRequestHandlerVerification.verify();
