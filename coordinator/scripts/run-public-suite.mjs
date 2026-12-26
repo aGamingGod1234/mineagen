@@ -80,8 +80,6 @@ export const WINDOWS_HEAVY_TEST_WEIGHTS = Object.freeze({
 	'test/coordinator-codex-route.test.mjs': 2,
 });
 
-// No test waits for the physical disk (see the file). A path from the coordinator folder, where every test process starts.
-const QUICK_FLUSH = '--import=./test/fixtures/quick-flush.mjs';
 // How long a job over its limit has to deliver its last output.
 const PIPE_GRACE_MS = 500;
 // The longest job takes under 100 s on CI's slowest machine. A stuck one must end well inside CI's 30-minute job limit.
@@ -131,6 +129,14 @@ const ISOLATE_PATTERN = /\b(?:countWork\w*|process\.chdir|syncBuiltinESMExports|
 const ISOLATED_TEST_FILES = new Set([
 	'test/trace-writer.test.mjs',
 	'test/recovery-real-process.test.mjs',
+	'test/rough-line.test.mjs',
+	// These files install disk faults through a helper, outside the source scanned by ISOLATE_PATTERN.
+	'test/messages-saved-together.test.mjs',
+	'test/power-cuts-new-way.test.mjs',
+	'test/power-cuts-old-way.test.mjs',
+	'test/rough-disk.test.mjs',
+	'test/rough-refused-files.test.mjs',
+	'test/rough-repairs.test.mjs',
 ]);
 
 function parseConcurrencyFlag(args) {
@@ -287,11 +293,11 @@ async function runSuite() {
 		|| hasFlag(extraArgs, '--experimental-test-isolation')
 		|| hasFlag(extraArgs, '--test-reporter')
 		|| hasFlag(extraArgs, '--watch');
-	const commonArgs = [QUICK_FLUSH, '--test', '--test-reporter=tap'];
+	const commonArgs = ['--test', '--test-reporter=tap'];
 	if (!hasFlag(extraArgs, '--test-timeout')) commonArgs.push('--test-timeout=900000');
 	if (titles.length) commonArgs.push('--test-skip-pattern', '^(?:' + titles.map(escape).join('|') + ')$');
 	if (direct) {
-		const directArgs = [QUICK_FLUSH, '--test'];
+		const directArgs = ['--test'];
 		if (!hasFlag(extraArgs, '--test-reporter')) directArgs.push('--test-reporter=tap');
 		if (!hasFlag(extraArgs, '--test-timeout')) directArgs.push('--test-timeout=900000');
 		directArgs.push(`--test-concurrency=${concurrency}`);

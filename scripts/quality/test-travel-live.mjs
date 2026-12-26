@@ -19,7 +19,7 @@
 // with no death, pickaxeUsesPer100Blocks the wear, and a course's maxPickaxeUsesPer100 (or the file's) an optional bar.
 // OUT_DIR/results.json keeps the full report. Strict by default (exit 1 = a course missed, 2 = invalid evidence);
 // --descriptive reports without an acceptance exit code.
-import { damageCounter, deathCounter, recordDamageEvidence } from './lib/damage-counter.mjs';
+import { damageCounter, deathCounter, requiredDeathCount, recordDamageEvidence } from './lib/damage-counter.mjs';
 import { finishRun, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { travelRow } from './lib/travel-rows.mjs';
 import { readFile, writeFile, mkdir, readdir, rm } from 'node:fs/promises';
@@ -268,7 +268,7 @@ async function runCourse(s, course) {
 	})();
 	// A dead body's observations say PLAYER_DEAD (the scoreboard objective did not count every death).
 	const deathCount = async () => s.seen.at(-1)?.status === 'PLAYER_DEAD' ? Math.max(1, run.deaths)
-		: Number(/has (\d+) \[deaths\]/.exec(String(await s.command(`scoreboard players get ${AGENT} deaths`)))?.[1] ?? 0);
+		: requiredDeathCount(text => s.command(text), AGENT, { objective: 'deaths' });
 	try {
 		try {
 		while (now() - t0 < COURSE_BUDGET_MS) {
@@ -353,10 +353,10 @@ async function runCourse(s, course) {
 			run.damageTakenDeci = statAfter - damageScoreInitial;
 			run.idleWatch = { durationMs: course.afterStopWatchMs, damage: run.damage - damageBefore, healthBefore, healthAfter: health, damageTakenDeci: statAfter - statBefore,
 				position: last, note: "No further actions during this interval; diagnostic only, excluded from original course bar" };
-			if (await deathCount() > 0) { run.deaths = Math.max(1, run.deaths); s.dead = true; }
 		}
 		sampling = false;
 		await sampler;
+		if (run.idleWatch && await deathCount() > 0) { run.deaths = Math.max(1, run.deaths); s.dead = true; }
 	}
 	const sumCounters = async objectives => {
 		let total = 0;
@@ -368,10 +368,9 @@ async function runCourse(s, course) {
 		}
 		return total;
 	};
-	// The loop's death check reads an unparsable reply as 0; the last word is the strict counter, so an unreadable one is
-	// missing evidence, never a course passed with no death.
+	// Include a death between the last poll and the end of the course. Setup explicitly set this score to zero.
 	if (!s.dead) {
-		const counted = await deathCounter(text => s.command(text), AGENT, { objective: 'deaths', unsetIsZero: true }).catch(() => null);
+		const counted = await deathCounter(text => s.command(text), AGENT, { objective: 'deaths' }).catch(() => null);
 		if (counted === null) run.integrity = [...(Array.isArray(run.integrity) ? run.integrity : []), { file: 'scoreboard', error: 'death counter unreadable at the end of the course' }];
 		else if (counted > 0) { run.deaths = Math.max(run.deaths, counted); s.dead = true; }
 	}

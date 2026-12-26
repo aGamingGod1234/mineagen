@@ -9,9 +9,8 @@ test('shared runner omits only unavailable private selections and fails an undec
  const dir = await mkdtemp(path.join(root, '.public-scope-test-'));
  try {
   await mkdir(path.join(dir, 'scripts'));
-  await mkdir(path.join(dir, 'test/fixtures'), { recursive: true });
+  await mkdir(path.join(dir, 'test'));
   for (const name of ['run-public-suite.mjs', 'private-inputs.mjs']) await copyFile(path.join(root, 'coordinator/scripts', name), path.join(dir, 'scripts', name));
-  await copyFile(path.join(root, 'coordinator/test/fixtures/quick-flush.mjs'), path.join(dir, 'test/fixtures/quick-flush.mjs'));
   await writeFile(path.join(dir, 'test/private-inputs.json'), JSON.stringify({ tests: [
    { file: 'test/missing.test.mjs', test: '*', inputs: ['private-recording.json'] },
    { file: 'test/mixed.test.mjs', test: 'private sample 1', inputs: ['private-recording.json'] },
@@ -52,6 +51,26 @@ test('shared runner omits only unavailable private selections and fails an undec
   assert.match(restored.stdout, /# pass 3/);
   await writeFile(path.join(dir, 'test/regression.test.mjs'), "import test from 'node:test'; test('new regression', () => { throw Error('must fail'); });");
   assert.equal(run().status, 1, 'an unlisted failure must stay red');
+  // The real FileHandle refuses to flush a closed writer. A process-wide fake silently succeeds, even in forked bots.
+  await writeFile(path.join(dir, 'test/private-inputs.json'), '{"tests":[]}');
+  const probe = `import assert from 'node:assert/strict';
+    import { open } from 'node:fs/promises';
+    const file = await open('probe-' + process.pid, 'w');
+    await file.close();
+    await assert.rejects(file.sync(), { code: 'EBADF' });`;
+  await writeFile(path.join(dir, 'bot.mjs'), probe);
+  await writeFile(path.join(dir, 'test/regression.test.mjs'), `import test from 'node:test';
+    import { fork } from 'node:child_process';
+    import { once } from 'node:events';
+    test('forked bot', async () => {
+      const [code] = await once(fork('./bot.mjs'), 'exit');
+      if (code !== 0) throw Error('bot failed');
+    });`);
+  await writeFile(path.join(dir, 'test/ordinary.test.mjs'), probe);
+  for (const files of [[], ['test/ordinary.test.mjs', 'test/regression.test.mjs']]) {
+   const checked = spawnSync(process.execPath, [path.join(dir, 'scripts/run-public-suite.mjs'), ...files], { encoding: 'utf8', env });
+   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  }
   const pkg = JSON.parse(await readFile(path.join(root, 'coordinator/package.json'), 'utf8'));
   assert.equal(pkg.scripts.test, 'node scripts/run-public-suite.mjs', 'both trees share the private-input runner');
  } finally { await rm(dir, { recursive: true, force: true }); }

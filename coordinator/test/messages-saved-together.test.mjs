@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, truncate } from 'node:fs/promises';
+import { mkdtemp, open, readdir, readFile, rm, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
-import { disks, installDiskFaults } from './fixtures/disk-faults.mjs';
+import { diskName, disks, installDiskFaults } from './fixtures/disk-faults.mjs';
 import { DISK_BOUND, drain, entry } from './fixtures/pending-inbox-fixture.mjs';
 
 installDiskFaults();
@@ -22,6 +22,29 @@ async function mailbox(t, onWrite = null) {
 	};
 	return { directory, create: (together = true) => new PendingConversationInbox({ directory, agentId: 'fixture-agent', together, storeFactory }) };
 }
+
+test('the simulated power cut tracks flushes only on its own disk', async t => {
+	const cut = await mailbox(t), other = await mailbox(t);
+	const disk = { mode: 'cut', armedAt: Infinity, writes: 0, hits: 0, every: true, unsynced: new Set() };
+	disks.set(diskName(cut.directory), disk);
+	t.after(() => disks.delete(diskName(cut.directory)));
+	const probe = await open(join(other.directory, 'probe'), 'w');
+	await probe.close();
+	const sync = t.mock.method(Object.getPrototypeOf(probe), 'sync');
+	for (const { directory } of [cut, other]) {
+		const path = join(directory, 'write');
+		const file = await open(path, 'wx');
+		try {
+			await file.writeFile('message');
+			assert.equal(disk.unsynced.has(path), directory === cut.directory);
+			await file.sync();
+			assert.equal(disk.unsynced.has(path), false);
+			assert.equal(sync.mock.callCount(), directory === cut.directory ? 0 : 1);
+		} finally { await file.close(); }
+		await assert.rejects(file.sync(), { code: 'EBADF' });
+		sync.mock.resetCalls();
+	}
+});
 
 test('messages that wait for the disk are saved in one go, whatever their number', DISK_BOUND, async (t) => {
 	const count = async (together) => {
