@@ -13,7 +13,6 @@ public final class PlanProgressFactsVerification {
 		check(PlanProgressFacts.advancementCompleted(true, false, true), "completion publishes once");
 		check(!PlanProgressFacts.advancementCompleted(true, true, true), "additional criteria after completion do not repeat it");
 		check(!PlanProgressFacts.advancementCompleted(true, true, false), "revocation does not publish completion");
-		check(PlanProgressFacts.advancementCompleted(true, false, true), "a newly completed revoked advancement publishes again");
 		AgentId agent = AgentId.parse("00000000-0000-0000-0000-000000000001");
 		AgentId other = AgentId.parse("00000000-0000-0000-0000-000000000002");
 		AgentKillLedger ledger = new AgentKillLedger();
@@ -26,7 +25,7 @@ public final class PlanProgressFactsVerification {
 		AgentKillLedger restored = new AgentKillLedger(ledger.snapshot(), () -> { });
 		check(PlanProgressFacts.verifiedKills(restored.snapshot(), agent, 100L).equals(List.of("minecraft:zombie")), "the goal boundary survives ledger persistence");
 		check(PlanProgressFacts.verifiedKills(restored.snapshot(), agent, 102L).isEmpty(), "starting another goal resets kill receipts");
-		return 10 + verifyActivationFence(agent, other);
+		return 9 + verifyActivationFence(agent, other);
 	}
 
 	private static int verifyActivationFence(AgentId agent, AgentId other) {

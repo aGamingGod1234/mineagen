@@ -44,7 +44,7 @@ The file is strict: a misspelled name, a comment or a number in quotes is refuse
 
 - **`spawn-protection`** (16 by default): once the server has an operator, only operators can dig or build this close to the world's spawn point. Agents are not operators, so they cannot either, and an agent that respawns there is stuck with it. Set it to `0`, or send agents further out. Mineagen tells operators once when an agent joins inside that area.
 - **`max-players`**: agents count as players. With 10 places and 4 agents, 6 people fit.
-- **`pause-when-empty-seconds`**: a server with an agent on it is not empty, so it does not pause, and the agents go on using your AI account. Type `/mineagen stop <agent>` for each agent when you want quiet.
+- **`pause-when-empty-seconds`**: a server with an agent on it is not empty, so it does not pause, and the agents go on using your AI account. Type `/mineagen stop <agent>` for each agent when you want quiet. With no agent and no player on, the server pauses as usual and the agents' link to the coordinator stays up, so whoever joins next, or an agent you make from the console, does not wait for it.
 - **`/kick`** does not remove an agent. It comes back by itself. Use `/mineagen remove <agent>`.
 
 ## When the agents can't think

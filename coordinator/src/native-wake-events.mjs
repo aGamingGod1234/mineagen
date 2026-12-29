@@ -2,6 +2,10 @@ const PROTECTED_TRIGGERS = new Set(['damage', 'threat', 'fire', 'lava', 'lava_fl
 const FAILURES = new Set(['FAILED', 'TIMED_OUT', 'REJECTED', 'CANCELLED']);
 const snapshots = new WeakMap();
 const snapshotKeys = new WeakMap();
+let prepareOwedEvent = () => {};
+
+/** wake-input.mjs works out an event's facts here, once, as the event joins a list: at delivery a long list would hold every bot. */
+export function prepareOwedEventsWith(prepare) { prepareOwedEvent = prepare; }
 
 export function protectedNativeWake(request) {
 	const event = request?.nativeEvent;
@@ -126,5 +130,6 @@ export function carryNativeWakeEvents(previous, next, merged) {
 		if (!unique.has(key)) unique.set(key, event);
 	}
 	if (unique.size === 0) return merged;
+	for (const event of unique.values()) prepareOwedEvent(event);
 	return { ...merged, nativeEvent: { ...merged.nativeEvent, mergedEvents: [...unique.values()] } };
 }

@@ -18,7 +18,7 @@ public final class AgentPlayerSkins {
 
 	public static Optional<PlayerSkin> forProfile(GameProfile profile) {
 		AgentClientRoster.Body body = AgentClientRoster.body(profile.name());
-		if (!body.is(profile.id())) return Optional.empty();
+		if (!body.is(profile.id()) || body.look() == null) return Optional.empty();
 		String texture = AgentVisualIdentity.renderTexturePath(body.look());
 		Optional<PlayerSkin> skin = SKINS_BY_TEXTURE.get(texture);
 		return skin != null ? skin : SKINS_BY_TEXTURE.computeIfAbsent(texture, path -> {

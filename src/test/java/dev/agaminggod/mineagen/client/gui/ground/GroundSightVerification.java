@@ -631,7 +631,6 @@ public final class GroundSightVerification {
 					if (inY > GroundBuilder.TOP) break;
 					if (!shown.state(camera.x(inA, inB), inY, camera.z(inA, inB)).isAir()) check(false, "the bot's head and body are in plain sight, but not past " + inA + " " + inB + " " + inY + " from " + camera);
 				}
-				check(true, "the bot's head and body are in plain sight, from " + camera);
 			}
 			check(blocks(lake, 12, camera).state(camera.x(1, 1), 0, camera.z(1, 1)).is(Blocks.WATER), "water it stands in stays, from " + camera);
 			RealGroundBlocks woods = blocks(wood, 12, camera);

@@ -1070,6 +1070,16 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	}
 	boolean hasUnknown() { return unknownRead; }
 
+	SeenTerrain.Reader<BlockState> reader() { return seen; }
+
+	boolean magmaProtected() { return magmaProtected; }
+
+	/** Every cell read so far, with what was known of it (null: unknown). */
+	Long2ObjectOpenHashMap<BlockState> consulted() { return states; }
+
+	/** The last tick every known cell read so far stays known without being seen again. */
+	long knownUntil() { return knownUntil; }
+
 	boolean belongsTo(ServerLevel candidate) { return level == candidate; }
 
 	/** Terrain the calling build stood in or on, kept for the lifetime of that build. */

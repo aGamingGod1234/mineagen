@@ -2,7 +2,9 @@ package dev.agaminggod.mineagen.client.control;
 
 import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
+import com.mojang.authlib.GameProfile;
 import dev.agaminggod.mineagen.agent.AgentIdentity;
+import dev.agaminggod.mineagen.client.render.AgentPlayerSkins;
 import dev.agaminggod.mineagen.control.AgentControlAgent;
 import dev.agaminggod.mineagen.control.AgentControlCatalog;
 import dev.agaminggod.mineagen.control.AgentControlModelOption;
@@ -87,31 +89,6 @@ public final class AgentClientPresentationVerification {
 		assertEquals(agent, AgentPlayerIdentity.find(snapshot, patternHumanName).orElseThrow(),
 				"authoritative snapshot membership enables agent presentation after synchronization");
 
-		// The remembered answers follow the roster: a bot that joins, is renamed or leaves is right at the next look.
-		UUID bodyId = AgentIdentity.offlinePlayerUuid(agent.playerName());
-		AgentClientRoster.snapshots().clear();
-		assertTrue(AgentClientRoster.body("Steve").agent() == null && !AgentClientRoster.body("Steve").is(bodyId),
-				"a person is nobody's body");
-		assertFalse(AgentClientRoster.body("Steve").is(null), "no id is no match");
-		AgentClientRoster.Body early = AgentClientRoster.body(agent.playerName());
-		assertTrue(early.agent() == null && early.is(bodyId) && early.look() != null,
-				"an old-style bot name shows a bot's look before the first roster");
-		assertTrue(AgentClientRoster.body(agent.playerName()) == early, "an answer is kept while the roster stands");
-		AgentClientRoster.snapshots().accept(snapshot);
-		assertEquals(agent, AgentClientRoster.body(agent.playerName()).agent(), "a bot is known once its roster arrives");
-		assertTrue(AgentClientRoster.body(agent.playerName()).is(bodyId), "a bot's body has its id");
-		assertFalse(AgentClientRoster.body(agent.playerName()).is(UUID.randomUUID()), "a person with a bot's name is not the bot");
-		assertEquals(agent, AgentClientRoster.body("solcyan_12345678").agent(), "a name in other letter case finds the bot");
-		AgentControlAgent renamed = new AgentControlAgent(
-				agent.agentId(), "12345678", "Miner", "codex",
-				"gpt-5.6-sol", "high", agent.playerName(), 0, "IDLE", "", 0, "", "", true, true
-		);
-		AgentClientRoster.snapshots().accept(new AgentControlSnapshot(true, 2L, List.of(renamed)));
-		assertEquals("Miner", AgentClientRoster.body(agent.playerName()).agent().displayName(), "a new name shows at once");
-		AgentClientRoster.snapshots().accept(new AgentControlSnapshot(true, 3L, List.of()));
-		assertTrue(AgentClientRoster.body(agent.playerName()).agent() == null, "a bot that left is forgotten");
-		AgentClientRoster.snapshots().clear();
-
 		try {
 			AgentControlCatalog.installRuntimeCatalog(List.of(new AgentControlModelOption(
 					"codex", "gpt-future", "GPT Future", List.of("medium"), List.of("priority")
@@ -134,7 +111,55 @@ public final class AgentClientPresentationVerification {
 		} finally {
 			dev.agaminggod.mineagen.control.TestCatalog.install();
 		}
-		return 26 + verifyFirstHint() + verifyBoatRail();
+		return 30 + verifyRoster(agent, snapshot) + verifyFirstHint() + verifyBoatRail();
+	}
+
+	private static int verifyRoster(AgentControlAgent agent, AgentControlSnapshot snapshot) {
+		var store = AgentClientRoster.snapshots();
+		var saved = store.current();
+		store.clear();
+		try {
+			String name = agent.playerName();
+			UUID id = AgentIdentity.offlinePlayerUuid(name);
+			GameProfile bot = new GameProfile(id, name);
+			GameProfile other = new GameProfile(new UUID(0, 1), name);
+			assertFalse(AgentClientRoster.body("Steve").is(id), "an ordinary name has no bot identity");
+			assertFalse(AgentClientRoster.body("Steve").is(null), "no id is no match");
+			var early = AgentClientRoster.body(name);
+			assertTrue(early.agent() == null && early.is(id) && early.look() != null, "an old transport name works before the first roster");
+			assertTrue(AgentClientRoster.body(name) == early, "the answer is cached");
+			assertTrue(AgentPlayerSkins.forProfile(other).isEmpty(), "the old transport name alone grants no skin");
+
+			store.accept(snapshot);
+			assertEquals(agent, AgentClientRoster.body(name).agent(), "the first roster replaces the old lookup");
+			assertEquals(agent, AgentClientRoster.agentForPlayer("solcyan_12345678").orElseThrow(), "case-insensitive lookup");
+			assertEquals(agent.displayName(), AgentClientRoster.displayName(bot).orElseThrow(), "the bot gets its name");
+			assertTrue(AgentClientRoster.displayName(other).isEmpty(), "the same name with a different id stays unchanged");
+			var skin = AgentPlayerSkins.forProfile(bot).orElseThrow();
+			assertTrue(AgentPlayerSkins.forProfile(bot).orElseThrow() == skin, "the skin is reused");
+			assertTrue(AgentPlayerSkins.forProfile(other).isEmpty(), "the cached skin still requires the bot's id");
+
+			long revision = 2;
+			int checks = 11;
+			for (String[] fields : List.of(new String[] { "codex", " " }, new String[] { "", "model" }, new String[] { "bad id", "model" })) {
+				AgentControlAgent damaged = new AgentControlAgent(agent.agentId(), agent.shortId(), "Miner", fields[0],
+						fields[1], "high", name, 0, "IDLE", "", 0, "", "", true, true);
+				store.accept(new AgentControlSnapshot(true, revision++, List.of(damaged)));
+				assertTrue(AgentClientRoster.displayName(other).isEmpty(), "broken artwork cannot rename a same-name player");
+				assertTrue(AgentPlayerSkins.forProfile(other).isEmpty(), "broken artwork cannot reskin a same-name player");
+				assertEquals("Miner", AgentClientRoster.displayName(bot).orElseThrow(), "a rename survives broken artwork");
+				assertTrue(AgentPlayerSkins.forProfile(bot).isEmpty(), "the game supplies the skin for broken artwork");
+				checks += 4;
+			}
+			store.accept(new AgentControlSnapshot(true, revision++, List.of(agent)));
+			assertTrue(AgentPlayerSkins.forProfile(bot).orElseThrow() == skin, "repaired artwork is visible immediately");
+			store.accept(new AgentControlSnapshot(true, revision, List.of()));
+			assertTrue(AgentClientRoster.displayName(bot).isEmpty(), "a bot that left is forgotten");
+			return checks + 2;
+		} finally {
+			store.clear();
+			saved.ifPresent(store::accept);
+		}
 	}
 
 	/** The Runs on rail in every boat state, and on a client that does not host the world; every key it shows is translated. */
