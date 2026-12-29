@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: A dig that opens onto a body of water (water on three or more sides) closes the opened cell and digs on along another heading; a climb goes four steps level first, and with every side wet it goes back up to six steps and round from there. Before, it ended WATER_AHEAD without trying another side.
+reader: DigRoundWater.java enabled (per dig)
+retire by: 2027-01-31
+retire test: The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.

@@ -14,9 +14,9 @@ public interface AgentRuntimeHooks {
 	default void validateProfile(AgentProfile profile) {
 	}
 
-	/** False while no AI program is connected to steer the bots. */
-	default boolean aiConnected() {
-		return true;
+	/** Unattended respawns wait until the coordinator can steer this bot. */
+	default boolean canAutomaticallyRespawn(AgentRecord record) {
+		return false;
 	}
 
 	/** Returns true only when the agent is now safe to reference through the coordinator protocol. */

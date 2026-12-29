@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.perception;
 import dev.agaminggod.mineagen.compat.McCompat;
 
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.Locale;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
@@ -80,12 +81,12 @@ final class VisibleAppearance {
 			Vec3 movement = renderedMotion(dragon);
 			boolean support = false;
 			for (BlockPos cell : BlockPos.betweenClosed(dragon.blockPosition().offset(-1, -3, -1), dragon.blockPosition().offset(1, -1, 1))) {
-				if (dragon.level().getBlockState(cell).is(Blocks.BEDROCK)) { support = true; break; }
+				if (ReadyChunks.ready(dragon.level(), cell) && dragon.level().getBlockState(cell).is(Blocks.BEDROCK)) { support = true; break; }
 			}
 			look.addProperty("motion", dragonMotion(movement, support));
 			// nearestCrystal is independently randomized on client and server. It is not a synced beam source.
 		} else if (entity instanceof EndCrystal crystal) {
-			CrystalCage cage = CrystalCage.of(crystal.level(), crystal);
+			CrystalCage cage = CrystalCage.readable(crystal.level(), crystal) ? CrystalCage.of(crystal.level(), crystal) : null;
 			if (cage != null) {
 				look.addProperty("caged", true);
 				if (!cage.openings().isEmpty()) {

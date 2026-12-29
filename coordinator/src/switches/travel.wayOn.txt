@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: A trip with no seen spot closer to its target looks for a way round, on foot or swimming, over all the ground it has seen on this trip, before it stops; it digs and places nothing. Before, a walk only ever took legs that ended closer, so a lake, a cliff or a cave bend ended it.
+reader: ServerTravelController.java wayOnEnabled (per stop of a trip)
+retire by: 2027-01-31
+retire test: The random-places round (test-random-places-live.mjs), on against off on one build: more orders finished, no more deaths and no more game time per finished order; then default on.

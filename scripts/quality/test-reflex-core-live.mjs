@@ -25,6 +25,7 @@ import { HeadlessRconClient } from '../../coordinator/src/headless-rcon.mjs';
 import { normalizeReflexEntries } from '../../coordinator/src/reflexes.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { Inbox, connectRcon, handRolledTickRate, stageFlatServer, waitChildExit } from './lib/fixture-play.mjs';
+import { requiredDeathCount } from './lib/damage-counter.mjs';
 import { unshownTickRate } from './watch-replay.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -248,7 +249,7 @@ try {
 		await command(`effect give ${agent} minecraft:instant_health 1 10 true`);
 		await command(`tp ${agent} 20.5 74 20.5 90 0`); await rate.idleSleep(3000);
 		const before = health(await observe());
-		const deaths = async () => Number((/has (-?\d+)/.exec(await command(`scoreboard players get ${agent} sbDeaths`)) ?? [0, 0])[1]);
+		const deaths = baseline => requiredDeathCount(command, agent, { objective: 'sbDeaths', unsetIsZero: true, baseline });
 		await command('scoreboard objectives add sbDeaths deathCount').catch(() => {});
 		const deathsBefore = await deaths();
 		const played = await rate.play();
@@ -260,7 +261,7 @@ try {
 		while (now() < deadline) {
 			// A dead body sends no ready observation: the vanilla death counter says whether it died.
 			const seen = await observe().catch(() => null);
-			if (seen === null) { died = await deaths() > deathsBefore; if (died) break; continue; }
+			if (seen === null) { died = await deaths(deathsBefore) > deathsBefore; if (died) break; continue; }
 			o = seen;
 			lowestAir = Math.min(lowestAir, o.player?.air ?? 300);
 			const h = health(o); if (Number.isFinite(h)) lowest = Math.min(lowest, h);
@@ -269,7 +270,7 @@ try {
 			if ((o.position?.x ?? 99) < 22 && (o.player?.air ?? 0) >= 250 && lowestAir < 90) { surfaced = true; break; }
 			await rate.clock.sleep(250);
 		}
-		if (!died) died = await deaths() > deathsBefore;
+		if (!died) died = await deaths(deathsBefore) > deathsBefore;
 		if (died) lowest = 0;
 		else o = await observe();
 		const tick = await played();

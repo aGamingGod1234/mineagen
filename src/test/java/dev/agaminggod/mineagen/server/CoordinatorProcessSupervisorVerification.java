@@ -77,6 +77,18 @@ public final class CoordinatorProcessSupervisorVerification {
 		verifyEightCrashesStillRecover();
 		int budgetAssertions = verifyCrashLoopSpendsRestartBudget();
 		budgetAssertions += verifyChangedRuntimeRetriesSpentBudget();
+		budgetAssertions += verifyOwnInstallStartsTheHelperOnce();
+		budgetAssertions += verifyEditsAroundAnInstallAreNoticed();
+		budgetAssertions += verifyInstallThatNeverSettlesIsBounded();
+		budgetAssertions += verifyBlockedInstallKeepsItsRetryRules();
+		budgetAssertions += verifyStopDuringAnInstallResolvesNothingMore();
+		try {
+			verifySettingsMistakeWaitsForTheOwner();
+			verifyBrokenSettingsFileKeepsTheRunningAi();
+			verifySettingsFileIsReadInTheOwnersWords();
+		} catch (IOException failure) {
+			throw new java.io.UncheckedIOException(failure);
+		}
 		verifySupervisorIdentityLifecycle();
 		verifyHungAuthenticationIsReplaced();
 		verifyStaleLaunchAuthenticationIsRejected();
@@ -1733,6 +1745,111 @@ public final class CoordinatorProcessSupervisorVerification {
 		return assertions + 5;
 	}
 
+	/** A refused settings file is the owner's to correct: no crash loop, no blame on a new version, and a saved file starts it at once. */
+	private static void verifySettingsMistakeWaitsForTheOwner() throws IOException {
+		Path game = Files.createTempDirectory("mineagen-settings-mistake");
+		Path log = game.resolve(CoordinatorProcessSupervisor.COORDINATOR_ERROR_LOG);
+		Files.createDirectories(log.getParent());
+		FakeClock clock = new FakeClock();
+		MutableDependencies dependencies = MutableDependencies.candidate(true);
+		FakeLauncher launcher = new FakeLauncher();
+		FakeGenerationController generations = new FakeGenerationController();
+		CoordinatorProcessSupervisor supervisor = new CoordinatorProcessSupervisor(
+				game, Map.of(), clock, dependencies, launcher,
+				new SequentialLaunchIds(471), Runnable::run, runtimeRoot -> 0, task -> { }, generations
+		);
+		clock.advance(STARTUP_GRACE_MS);
+		supervisor.tick(false, null, 0L);
+		assertEquals(1, launcher.launches.size(), "the coordinator is launched with the owner's file");
+		Files.writeString(log, "[dynamic-coordinator] COORDINATOR_SETTINGS_INVALID: an older mistake phase=startup\nError: x\n"
+				+ "[dynamic-coordinator] COORDINATOR_SETTINGS_INVALID: limits.agentCap must not exceed 16 phase=startup\nError: y\n    at z\n");
+		launcher.latest().exit(CoordinatorProcessSupervisor.SETTINGS_INVALID_EXIT_CODE);
+		supervisor.tick(false, null, 0L, false);
+		assertEquals(CoordinatorProcessSupervisor.SETTINGS_INVALID, supervisor.failureCode(), "a refused file is named as such");
+		assertEquals("limits.agentCap must not exceed 16", supervisor.failureMessage(), "with the newest reason from the error log");
+		for (int wait = 0; wait < 19; wait++) {
+			clock.advance(30_000L);
+			supervisor.tick(false, null, 0L, false);
+		}
+		assertEquals(1, launcher.launches.size(), "nothing is started again while the file stays as it is");
+		for (int save = 2; save <= 6; save++) {
+			dependencies.fingerprint = "saved-" + save;
+			supervisor.publishDependencyFingerprintChange();
+			supervisor.tick(false, null, 0L, false);
+			assertEquals(save, launcher.launches.size(), "a saved file starts the coordinator at once");
+			assertEquals(null, supervisor.failureCode(), "and the old mistake is no longer shown");
+			launcher.latest().exit(CoordinatorProcessSupervisor.SETTINGS_INVALID_EXIT_CODE);
+			supervisor.tick(false, null, 0L, false);
+			assertEquals(CoordinatorProcessSupervisor.SETTINGS_INVALID, supervisor.failureCode(), "a second mistake is named again");
+		}
+		assertEquals(0, generations.rollbacks, "six refused files never put the old version back");
+		supervisor.close();
+		assertEquals(null, CoordinatorProcessSupervisor.settingsMistakeIn(game.resolve("no-such.log")), "no log, no reason");
+		Files.writeString(log, "[dynamic-coordinator] ERROR: something else\n");
+		assertEquals(null, CoordinatorProcessSupervisor.settingsMistakeIn(log), "another failure is no settings mistake");
+		Files.writeString(log, "x".repeat(40_000) + "\n[dynamic-coordinator] COORDINATOR_SETTINGS_INVALID: at the end phase=startup\n");
+		assertEquals("at the end", CoordinatorProcessSupervisor.settingsMistakeIn(log), "the end of a long log is enough");
+	}
+
+	/** A file caught half saved must not stop agents that play: the AI that runs goes on, and a correct file restarts it. */
+	private static void verifyBrokenSettingsFileKeepsTheRunningAi() {
+		FakeClock clock = new FakeClock();
+		MutableDependencies dependencies = MutableDependencies.ready();
+		FakeLauncher launcher = new FakeLauncher();
+		CoordinatorProcessSupervisor supervisor = new CoordinatorProcessSupervisor(
+				Path.of("build", "supervisor-half-saved"), Map.of(), clock, dependencies, launcher,
+				new SequentialLaunchIds(481), Runnable::run, runtimeRoot -> 0, task -> { }, new FakeGenerationController()
+		);
+		clock.advance(STARTUP_GRACE_MS);
+		supervisor.tick(false, null, 0L);
+		CoordinatorProcessSupervisor.DependencyResolution good = dependencies.result;
+		dependencies.fingerprint = "half-saved";
+		dependencies.result = CoordinatorProcessSupervisor.DependencyResolution.blocked(
+				CoordinatorProcessSupervisor.SETTINGS_INVALID, "the file is not valid JSON at line 3 column 1");
+		supervisor.publishDependencyFingerprintChange();
+		supervisor.tick(false, null, 0L, false);
+		assertEquals(1, launcher.launches.size(), "a broken file starts nothing");
+		assertEquals(0, launcher.latest().terminations, "and the running AI is left alone");
+		assertEquals(null, supervisor.failureCode(), "the agents still have their AI, so nothing is reported as down");
+		dependencies.fingerprint = "corrected";
+		dependencies.result = good;
+		supervisor.publishDependencyFingerprintChange();
+		supervisor.tick(false, null, 0L, false);
+		supervisor.tick(false, null, 0L, false);
+		assertEquals(1, launcher.children.getFirst().terminations, "a correct file ends the old AI");
+		assertEquals(2, launcher.launches.size(), "and starts it with the new settings");
+		supervisor.close();
+	}
+
+	private static void verifySettingsFileIsReadInTheOwnersWords() throws IOException {
+		Path file = Files.createTempDirectory("mineagen-settings").resolve("dynamic-agents.json");
+		String bridge = "{\"bridge\":{\"port\":25570},";
+		assertRefused(file, "{\"bridge\": {\"secret\": \"hunter2\"", "the file is not valid JSON at line 1 column ");
+		assertRefused(file, "[]", "the file must hold one { ... } object");
+		assertRefused(file, "{\"bridge\":{\"port\":80}}", "bridge.port must be a whole number from 1024 to 65535");
+		assertRefused(file, "{\"bridge\":7}", "bridge.port must be a whole number from 1024 to 65535");
+		for (Map.Entry<String, Integer> entry : Map.of("4", 4, "1", 1, "16", 16, "40", 16, "0", 16, "2.5", 16, "\"many\"", 16).entrySet()) {
+			Files.writeString(file, bridge + "\"limits\":{\"agentCap\":" + entry.getKey() + "}}");
+			CoordinatorProcessSupervisor.DefaultDependencyResolver.validateConfig(file);
+			assertEquals(entry.getValue(), CoordinatorProcessSupervisor.DefaultDependencyResolver.agentLimit(file),
+					"limits.agentCap " + entry.getKey());
+		}
+		Files.writeString(file, bridge + "\"codex\":{}}");
+		assertEquals(16, CoordinatorProcessSupervisor.DefaultDependencyResolver.agentLimit(file), "no limits section");
+	}
+
+	private static void assertRefused(Path file, String text, String reason) throws IOException {
+		Files.writeString(file, text);
+		try {
+			CoordinatorProcessSupervisor.DefaultDependencyResolver.validateConfig(file);
+		} catch (CoordinatorProcessSupervisor.SettingsMistake mistake) {
+			assertTrue(mistake.getMessage().startsWith(reason), "reason for " + text + ": " + mistake.getMessage());
+			assertFalse(mistake.getMessage().contains("hunter2"), "the reason never quotes the file");
+			return;
+		}
+		throw new AssertionError("accepted: " + text);
+	}
+
 	private static void verifySupervisorIdentityLifecycle() {
 		Fixture first = Fixture.ready();
 		first.startFirstProcess();
@@ -2034,6 +2151,178 @@ public final class CoordinatorProcessSupervisorVerification {
 		assertEquals(CoordinatorRecoveryState.AUTHENTICATING, fixture.supervisor.snapshot().state(),
 				"restored Node resumes without restarting Minecraft");
 		fixture.supervisor.close();
+	}
+
+	/** The files our own install writes are not somebody's edit: counted in helper starts, and in reads of the whole helper folder. */
+	private static int verifyOwnInstallStartsTheHelperOnce() {
+		InstallCase plain = new InstallCase(MutableDependencies.candidate(true), 1);
+		plain.dependencies.duringResolve.add(() -> plain.dependencies.fingerprint = "installed");
+		plain.play();
+		assertEquals(1, plain.launcher.launches.size(), "an install starts the helper once");
+		assertEquals(0, plain.launcher.latest().terminations, "and never stops it");
+		assertEquals(3, plain.dependencies.resolveCalls, "the install, one look at what it wrote, and the five-second check");
+
+		int readsBefore = plain.dependencies.fingerprintCalls;
+		plain.clock.advance(5_000L);
+		plain.tick();
+		assertEquals(readsBefore + 1, plain.dependencies.fingerprintCalls,
+				"an ordinary five-second check still reads the files once");
+		plain.supervisor.close();
+
+		// Waiting for Node: the files are already known when it turns up, so only the state says that this check can install.
+		InstallCase waited = new InstallCase(MutableDependencies.blocked("NODE_RUNTIME_NOT_FOUND", "Node.js 22+ is unavailable"), 1);
+		waited.play();
+		waited.dependencies.result = CoordinatorProcessSupervisor.DependencyResolution.ready(waited.dependencies.runtime);
+		waited.dependencies.duringResolve.add(() -> waited.dependencies.fingerprint = "installed");
+		waited.play();
+		assertEquals(1, waited.launcher.launches.size(), "an install after a wait for Node starts the helper once");
+		assertEquals(0, waited.launcher.latest().terminations, "and never stops it either");
+		waited.supervisor.close();
+		return 6;
+	}
+
+	/** Somebody saves the settings (here: another bridge port) at each point of an install; the helper must end up with them. */
+	private static int verifyEditsAroundAnInstallAreNoticed() {
+		// Which resolve the edit falls into: 0 the install itself, 1 and 2 the looks after it, 3 the next check. -1: after the start.
+		int[][] editAndStarts = {{0, 1}, {1, 1}, {2, 2}, {3, 2}, {-1, 2}};
+		for (int[] expected : editAndStarts) {
+			InstallCase game = new InstallCase(MutableDependencies.candidate(true), 1);
+			MutableDependencies files = game.dependencies;
+			Runnable edit = () -> {
+				files.setPort(25_571);
+				files.fingerprint += "+edited";
+			};
+			// The hook runs after the resolve has read its answer, so the edit is one that this resolve did not see.
+			for (int resolve = 0; resolve <= 3; resolve++) {
+				boolean installs = resolve == 0;
+				boolean edits = resolve == expected[0];
+				// Keeps the looks going up to the one the edit falls into.
+				boolean touched = resolve < expected[0] && expected[0] == 2;
+				files.duringResolve.add(() -> {
+					if (installs || touched) files.fingerprint += "+installed";
+					if (edits) edit.run();
+				});
+			}
+			game.play();
+			if (expected[0] == -1) {
+				edit.run();
+				game.play();
+			}
+			game.play();
+			String when = "edit at point " + expected[0];
+			assertEquals(25_571, game.supervisor.bridgePort(), when + ": the new settings are in use");
+			assertEquals(expected[1], game.launcher.launches.size(), when + ": helper starts");
+			assertTrue(game.launcher.latest().isAlive(), when + ": the last helper is left running");
+			assertEquals(1L, game.launcher.children.stream().filter(FakeChild::isAlive).count(), when + ": and it is the only one");
+			game.supervisor.close();
+		}
+		return editAndStarts.length * 4;
+	}
+
+	/** Files that change at every look cannot hold the worker: the rest waits for the next check, as it always has. */
+	private static int verifyInstallThatNeverSettlesIsBounded() {
+		InstallCase game = new InstallCase(MutableDependencies.candidate(true), 0);
+		MutableDependencies files = game.dependencies;
+		files.everyResolve = () -> files.fingerprint = "never the same " + files.resolveCalls;
+		game.worker.runNext();
+		assertEquals(3, files.resolveCalls, "one install and two looks, then the check ends");
+		assertEquals(3, files.fingerprintCalls, "with one read of the files before each");
+		files.everyResolve = () -> { };
+		game.play();
+		game.play();
+		assertTrue(game.launcher.latest().isAlive(), "once the files settle the helper runs");
+		assertTrue(game.launcher.launches.size() <= 2, "after at most the one restart it always needed");
+		game.supervisor.close();
+		return 4;
+	}
+
+	private static int verifyBlockedInstallKeepsItsRetryRules() {
+		InstallCase game = new InstallCase(MutableDependencies.blocked("COORDINATOR_RUNTIME_INVALID", "The disk is full"), 0);
+		MutableDependencies files = game.dependencies;
+		files.duringResolve.add(() -> files.fingerprint = "half installed");
+		game.worker.runNext();
+		assertEquals(1, files.resolveCalls, "a failed install is not tried again at once");
+		assertEquals("COORDINATOR_RUNTIME_INVALID", game.failureAfterTick(), "its reason is shown");
+		assertEquals(0, game.launcher.launches.size(), "and nothing starts");
+		files.result = CoordinatorProcessSupervisor.DependencyResolution.ready(files.runtime);
+		files.duringResolve.add(() -> files.fingerprint = "installed");
+		game.play();
+		game.play();
+		assertEquals(1, game.launcher.launches.size(), "the install that works starts the helper once");
+		assertEquals(null, game.supervisor.failureCode(), "and clears the reason");
+		game.supervisor.close();
+
+		// The install works, but the settings are saved half written before the look after it.
+		InstallCase halfSaved = new InstallCase(MutableDependencies.candidate(true), 1);
+		MutableDependencies saved = halfSaved.dependencies;
+		CoordinatorProcessSupervisor.DependencyResolution good = saved.result;
+		saved.duringResolve.add(() -> {
+			saved.fingerprint = "installed+half saved";
+			saved.result = CoordinatorProcessSupervisor.DependencyResolution.blocked(
+					CoordinatorProcessSupervisor.SETTINGS_INVALID, "the file is not valid JSON at line 3 column 1");
+		});
+		halfSaved.play();
+		assertEquals(0, halfSaved.launcher.launches.size(), "a half saved settings file starts nothing");
+		saved.fingerprint = "installed+corrected";
+		saved.result = good;
+		halfSaved.play();
+		assertEquals(1, halfSaved.launcher.launches.size(), "the corrected one starts the helper once");
+		halfSaved.supervisor.close();
+		return 7;
+	}
+
+	private static int verifyStopDuringAnInstallResolvesNothingMore() {
+		InstallCase game = new InstallCase(MutableDependencies.candidate(true), 0);
+		game.dependencies.duringResolve.add(() -> {
+			game.dependencies.fingerprint = "installed";
+			game.supervisor.close();
+		});
+		game.worker.runNext();
+		game.tick();
+		assertEquals(1, game.dependencies.resolveCalls, "a server stopped during the install does no further look");
+		assertEquals(0, game.launcher.launches.size(), "and starts no helper");
+		return 2;
+	}
+
+	/** A supervisor whose resolver changes files while it works, with the file watch polled as in the game. */
+	private static final class InstallCase {
+		private final FakeClock clock = new FakeClock();
+		private final FakeLauncher launcher = new FakeLauncher();
+		private final QueuedMaintenanceWorker worker = new QueuedMaintenanceWorker();
+		private final ManualDependencyMonitorScheduler monitor = new ManualDependencyMonitorScheduler();
+		private final MutableDependencies dependencies;
+		private final CoordinatorProcessSupervisor supervisor;
+		private long session;
+
+		private InstallCase(MutableDependencies dependencies, int polls) {
+			this.dependencies = dependencies;
+			supervisor = new CoordinatorProcessSupervisor(
+					Path.of("build", "own-install-game"), Map.of(), clock, dependencies, launcher,
+					new SequentialLaunchIds(2_600), worker, runtimeRoot -> 0, monitor, new FakeGenerationController()
+			);
+			for (int poll = 0; poll < polls; poll++) monitor.poll();
+		}
+
+		private void tick() {
+			while (!worker.tasks.isEmpty()) worker.runNext();
+			boolean up = !launcher.children.isEmpty() && launcher.latest().isAlive();
+			supervisor.tick(up, up ? supervisor.snapshot().launchId() : null, up ? ++session : 0L);
+			while (!worker.tasks.isEmpty()) worker.runNext();
+		}
+
+		private String failureAfterTick() {
+			tick();
+			return supervisor.failureCode();
+		}
+
+		/** Eight seconds of play: past the start-up grace and the five-second check. */
+		private void play() {
+			for (int second = 0; second < 8; second++) {
+				for (int tick = 0; tick < 4; tick++) tick();
+				clock.advance(1_000L);
+				monitor.poll();
+			}
+		}
 	}
 
 	private static void verifyPeriodicDependencyRevalidation() {
@@ -2908,6 +3197,10 @@ public final class CoordinatorProcessSupervisorVerification {
 		private String fingerprint;
 		private CoordinatorProcessSupervisor.DependencyResolution result;
 		private int resolveCalls;
+		private int fingerprintCalls;
+		/** What happens to the files during each coming resolve, after it has read its answer. */
+		private final Deque<Runnable> duringResolve = new ArrayDeque<>();
+		private Runnable everyResolve = () -> { };
 
 		private MutableDependencies(String fingerprint, CoordinatorProcessSupervisor.DependencyResolution result) {
 			this.fingerprint = fingerprint;
@@ -2979,13 +3272,22 @@ public final class CoordinatorProcessSupervisorVerification {
 
 		@Override
 		public String fingerprint() {
+			fingerprintCalls++;
+			return fingerprint;
+		}
+
+		@Override
+		public String monitorFingerprint() {
 			return fingerprint;
 		}
 
 		@Override
 		public CoordinatorProcessSupervisor.DependencyResolution resolve() {
 			resolveCalls++;
-			return result;
+			CoordinatorProcessSupervisor.DependencyResolution answer = result;
+			everyResolve.run();
+			if (!duringResolve.isEmpty()) duringResolve.removeFirst().run();
+			return answer;
 		}
 	}
 
