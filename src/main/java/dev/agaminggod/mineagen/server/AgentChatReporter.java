@@ -140,8 +140,8 @@ public final class AgentChatReporter {
 
 	/** What a player who cannot control agents reads when an agent cannot think: the reason names the server's tools and folders. */
 	private static final String NOTICE_FOR_OTHERS = "The AI tool this agent uses needs an operator's attention.";
-	/** The coordinator's count of messages the bot will never read, with nothing of the server in it: whoever said them reads it. */
-	private static final String MESSAGES_NOT_TAKEN = "MESSAGES_NOT_TAKEN";
+	/** The coordinator's fixed lines on what was said to the bot and lost, with nothing of the server in them: everyone reads them as written. */
+	private static final Set<String> LOST_WORDS = Set.of("MESSAGES_NOT_TAKEN", "ORDER_UNREADABLE", "QUEUE_UNREADABLE");
 
 	/**
 	 * Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. Only
@@ -153,7 +153,7 @@ public final class AgentChatReporter {
 	}
 
 	static String noticeForOthers(String code, String message) {
-		return MESSAGES_NOT_TAKEN.equals(code) ? message : NOTICE_FOR_OTHERS;
+		return LOST_WORDS.contains(code) ? message : NOTICE_FOR_OTHERS;
 	}
 
 	private static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message, String forOthers, ForPeople people) {
@@ -199,10 +199,10 @@ public final class AgentChatReporter {
 		}
 	}
 
-	/** The AI program behind an agent can't be used, or what people said to it was lost: that count is for everyone. */
+	/** The AI program behind an agent can't be used, or what people said to it was lost: that is for everyone. */
 	private static ForPeople programTrouble(String displayName, String provider, String severity, String code, String message) {
-		if (MESSAGES_NOT_TAKEN.equals(code)) {
-			Component line = voiceLine(displayName, readableNotice(message), AgentVoice.LANTERN);
+		if (LOST_WORDS.contains(code)) {
+			Component line = voiceLine(displayName, readableNotice(message), severity.equals("error") ? AgentVoice.REDSTONE : AgentVoice.LANTERN);
 			return new ForPeople(line, line);
 		}
 		int color = severity.equals("error") ? AgentVoice.REDSTONE : AgentVoice.LANTERN;

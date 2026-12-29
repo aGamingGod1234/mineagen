@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { AgentPlanner } from './agent-planner.mjs';
 import { AgentRegistry, AgentRegistryError, DynamicAgentState } from './agent-registry.mjs';
+import { lostOrderNotice } from './protocol-readable.mjs';
 import { ActiveGoalSupervisor } from './active-goal-supervisor.mjs';
 import { MAX_LEASE_TIMEOUT_MS, ORDER_ALIVE_MS, actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
 import { AgentWorkspaceManager } from './agent-workspace.mjs';
@@ -869,11 +870,13 @@ export class DynamicCoordinator extends EventEmitter {
 				};
 				if (!acceptedStillCurrent()) return;
 				this.#publishVerbose(record.agentId, record.goalRevision, 'lifecycle', `Goal lifecycle operation '${message.payload.operation}' accepted.`, connectionEpoch);
+				if (message.payload.orderLost && message.payload.operation !== 'dequeue') {
+					await this.#sendForEpoch(connectionEpoch, 'agent_notice', record.agentId, lostOrderNotice(message.payload.operation === 'queue'));
+				}
 				if (message.payload.operation === 'dead') {
 					void this.#installDeadStatePlan(record, message.payload.death, connectionEpoch).catch((error) => this.#reportAgentError(record.agentId, error, connectionEpoch));
 				}
-				const resumesGoal = ['start', 'replace', 'resume', 'steer'].includes(message.payload.operation)
-					|| message.payload.operation === 'respawn' && record.state === DynamicAgentState.STARTING;
+				const resumesGoal = record.state === DynamicAgentState.STARTING && ['start', 'replace', 'resume', 'steer', 'respawn'].includes(message.payload.operation);
 				const activatesQueuedGoal = message.payload.operation === 'complete' && record.state === DynamicAgentState.STARTING;
 				if (resumesGoal || activatesQueuedGoal) {
 					this.#goalSupervisor.activate(this.#supervisionKey(record));
@@ -899,7 +902,7 @@ export class DynamicCoordinator extends EventEmitter {
 				onAdmitted: () => {
 					const previous = this.#registry.get(message.agentId);
 					record = this.#registry.applyGoalControl(message.agentId, message.payload);
-					if (['start','replace','steer'].includes(message.payload.operation)) this.#taskViews.begin(record, { fresh: ['start','replace'].includes(message.payload.operation) });
+					if (!message.payload.orderLost && ['start','replace','steer'].includes(message.payload.operation)) this.#taskViews.begin(record, { fresh: ['start','replace'].includes(message.payload.operation) });
 					if (message.payload.operation === 'dead') this.#traceDeath(record, message.payload.death);
 					// The death screen's respawn target is where the next body appears: the plan's spawn:bed fact.
 					if (message.payload.operation === 'dead') void this.#taskViews.observe(record, { ready: false, player: { dead: true }, ...(message.payload.death ? { death: message.payload.death } : {}) }).catch(() => {});
@@ -930,53 +933,57 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#listen('conversationDropped', (message) => this.#messageIntake?.missed(message, message.error), { lifecycle: true });
 		this.#listen('conversation_wake', (message, connectionEpoch) => {
 			return this.#enqueueAgent(message.agentId, async () => {
-				this.#publishVerbose(message.agentId, message.payload.event.goalRevision, 'conversation', `Conversation wake '${message.payload.event.kind}' received.`, connectionEpoch);
-				const fingerprint = JSON.stringify({ agentId: message.agentId, event: message.payload.event, control: message.payload.control });
-				const existing = this.#conversationWakeTransactions.get(message.payload.transactionId);
-				if (existing !== undefined) {
-					if (existing.fingerprint !== fingerprint) {
-						throw new ProtocolV2Error('TRANSACTION_COLLISION', `Conversation wake '${message.payload.transactionId}' changed during replay`);
-					}
-					const record = this.#registry.applyConversationWake(message.agentId, message.payload.control);
-					this.#goalSupervisor.activate(this.#supervisionKey(record));
-					await this.#sendForEpoch(connectionEpoch, 'conversation_wake_ack', message.agentId, {
-						transactionId: message.payload.transactionId,
-						goalRevision: record.goalRevision,
-					});
-					await this.#sendForEpoch(connectionEpoch, 'agent_ready', record.agentId, { goalRevision: record.goalRevision });
-					return;
+				const { agentId, payload: { event, control, transactionId } } = message;
+				const readableChat = event.text !== null && !control.orderLost;
+				this.#publishVerbose(agentId, event.goalRevision, 'conversation', `Conversation wake '${event.kind}' received.`, connectionEpoch);
+				const fingerprint = JSON.stringify({ agentId, event, control });
+				const existing = this.#conversationWakeTransactions.get(transactionId);
+				if (existing !== undefined && existing.fingerprint !== fingerprint) {
+					throw new ProtocolV2Error('TRANSACTION_COLLISION', `Conversation wake '${transactionId}' changed during replay`);
 				}
-				const previous = this.#registry.get(message.agentId);
-				if (previous !== null) {
-					await this.#pendingConversationInbox(message.agentId).checkWake(this.#serverInstanceId, message.payload.event,
-						{ transactionId: message.payload.transactionId, fingerprint });
+				const previous = this.#registry.get(agentId);
+				if (previous !== null && existing === undefined && readableChat) {
+					await this.#pendingConversationInbox(agentId).checkWake(this.#serverInstanceId, event, { transactionId, fingerprint });
 					if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
 				}
 				let record;
 				try {
-					record = this.#registry.applyConversationWake(message.agentId, message.payload.control);
+					record = this.#registry.applyConversationWake(agentId, control);
 				} catch (error) {
 					if (error instanceof AgentRegistryError && ['STALE_GOAL_REVISION', 'GOAL_REVISION_COLLISION', 'INVALID_AGENT_STATE'].includes(error.code)) return;
 					throw error;
 				}
-				if (previous !== null && record.goalRevision > previous.goalRevision) {
-					this.#retireGoalSupervision(previous, message.payload.control.operation);
-					this.#invalidateAcceptedLifecycle(message.agentId);
-					await this.#nativeRuntime.dispose(previous.agentId, 'conversation_wake');
-					if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
+				const advanced = previous !== null && record.goalRevision > previous.goalRevision;
+				if (advanced) {
+					this.#retireGoalSupervision(previous, control.operation);
+					this.#invalidateAcceptedLifecycle(agentId);
 				}
-				await this.#admitConversation(message.agentId, message.payload.event, connectionEpoch,
-					{ transactionId: message.payload.transactionId, fingerprint });
-				this.#goalSupervisor.activate(this.#supervisionKey(record));
-				this.#rememberPendingAttention(record.agentId, record.goalRevision, { priority: 'urgent', trigger: 'conversation_wake' });
-				this.#scheduleNativeConversation(record, message.payload.event, 'conversation_wake');
-				this.#rememberConversationWake(message.payload.transactionId, message.agentId, fingerprint);
-				await this.#sendForEpoch(connectionEpoch, 'conversation_wake_ack', record.agentId, {
-					transactionId: message.payload.transactionId,
-					goalRevision: record.goalRevision,
-				});
-				await this.#sendForEpoch(connectionEpoch, 'agent_ready', record.agentId, { goalRevision: record.goalRevision });
-				this.emit('conversationEvent', { ...message, payload: message.payload.event });
+				const generation = this.#lifecycleGeneration(agentId);
+				const current = () => this.#isConnectionEpochCurrent(connectionEpoch)
+					&& this.#isLifecycleGenerationCurrent(agentId, generation) && this.#registry.get(agentId)?.goalRevision === record.goalRevision;
+				if (advanced) {
+					await this.#nativeRuntime.dispose(agentId, 'conversation_wake');
+					if (!current()) return;
+				}
+				// Only acknowledge an applied order or a confirmed replay. A lost order must never wake the
+				// planner on half a request, and a lost chat line must never be written to the inbox.
+				if (existing === undefined && readableChat) await this.#admitConversation(agentId, event, connectionEpoch, { transactionId, fingerprint });
+				if (!current()) return;
+				if (!control.orderLost) {
+					this.#goalSupervisor.activate(this.#supervisionKey(record));
+					if (existing === undefined) {
+						this.#rememberPendingAttention(agentId, record.goalRevision, { priority: 'urgent', trigger: 'conversation_wake' });
+						if (readableChat) this.#scheduleNativeConversation(record, event, 'conversation_wake');
+					}
+				} else if (advanced) {
+					await this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, lostOrderNotice());
+					if (!current()) return;
+				}
+				if (existing === undefined) this.#rememberConversationWake(transactionId, agentId, fingerprint);
+				await this.#sendForEpoch(connectionEpoch, 'conversation_wake_ack', agentId, { transactionId, goalRevision: record.goalRevision });
+				if (!control.orderLost && current()) await this.#sendForEpoch(connectionEpoch, 'agent_ready', agentId, { goalRevision: record.goalRevision });
+				if (existing !== undefined) return;
+				if (readableChat) this.emit('conversationEvent', { ...message, payload: event });
 				this.emit('goalControl', record);
 			}, { waitForReconciliation: false, connectionEpoch, transactional: true, holdsMessages: true });
 		});
