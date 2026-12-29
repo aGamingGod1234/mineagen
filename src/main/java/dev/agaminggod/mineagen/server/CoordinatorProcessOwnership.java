@@ -272,7 +272,7 @@ final class CoordinatorProcessOwnership {
 		if (ownerAlive(ownership)) return 0;
 		// The recorded identity alone proves ownership: requiring a valid bundle would block cleanup when a broken
 		// generation must be moved out of the way for rollback.
-		return reapOrphanedRecord(root, ownership, PosixCoordinatorSession::terminateExisting);
+		return reapOrphanedRecord(root, ownership, PosixCoordinatorSession::terminateExisting, PosixCoordinatorSession::exists);
 	}
 
 	static synchronized int reapOrphaned(Path runtimeRoot, String activeGenerationId) throws IOException {
@@ -281,7 +281,7 @@ final class CoordinatorProcessOwnership {
 		Ownership ownership = read(root);
 		if (ownership != null && ownerAlive(ownership)) return 0;
 		if (ownership == null) return 0;
-		return reapOrphanedRecord(root, ownership, PosixCoordinatorSession::terminateExisting);
+		return reapOrphanedRecord(root, ownership, PosixCoordinatorSession::terminateExisting, PosixCoordinatorSession::exists);
 	}
 
 	static synchronized int reapOrphaned(Path runtimeRoot, SupervisorIdentity currentSupervisor) throws IOException {
@@ -292,6 +292,15 @@ final class CoordinatorProcessOwnership {
 			Path runtimeRoot,
 			SupervisorIdentity currentSupervisor,
 			PosixSessionTerminator posixTerminator
+	) throws IOException {
+		return reapOrphaned(runtimeRoot, currentSupervisor, posixTerminator, PosixCoordinatorSession::exists);
+	}
+
+	static synchronized int reapOrphaned(
+			Path runtimeRoot,
+			SupervisorIdentity currentSupervisor,
+			PosixSessionTerminator posixTerminator,
+			PosixCoordinatorSession.ProcessProbe probe
 	) throws IOException {
 		Path root = normalizeRoot(runtimeRoot);
 		Path ownershipFile = ownershipFile(root);
@@ -304,13 +313,14 @@ final class CoordinatorProcessOwnership {
 		if (ownerAlive(ownership, currentSupervisor)) return 0;
 		return reapOrphanedRecord(root, ownership, java.util.Objects.requireNonNull(
 				posixTerminator, "POSIX session terminator must not be null"
-		));
+		), probe);
 	}
 
 	private static int reapOrphanedRecord(
 			Path root,
 			Ownership ownership,
-			PosixSessionTerminator posixTerminator
+			PosixSessionTerminator posixTerminator,
+			PosixCoordinatorSession.ProcessProbe probe
 	) throws IOException {
 		Path expectedMain = root.resolve("coordinator/src/dynamic-main.mjs").normalize();
 		int reaped = 0;
@@ -319,17 +329,19 @@ final class CoordinatorProcessOwnership {
 			return 1;
 		}
 		if (ownership.posixSessionIdentity().isPresent()) {
-			PosixCoordinatorSession.Termination termination = posixTerminator.terminate(
-					root, ownership.launchId(), ownership.posixSessionIdentity().orElseThrow()
-			);
-			if (termination == PosixCoordinatorSession.Termination.TERMINATED) {
-				clearIfMatching(root, ownership);
-				return 1;
+			ProcessIdentity session = ownership.posixSessionIdentity().orElseThrow();
+			posixTerminator.terminate(root, ownership.launchId(), session);
+			// A clean wrapper removes the claim only after draining the group. A missing handle or even a
+			// successful signal does not prove that happened. Unknown file status also keeps the record.
+			Path claim = PosixCoordinatorSession.claimFile(root, ownership.launchId());
+			if (!Files.notExists(claim, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+				if (!Files.isRegularFile(claim, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+						|| (probe.exists(session.pid()) && !reusedSessionPid(session, claim))
+						|| probe.exists(-ownership.pid())) {
+					throw new IOException("Recorded POSIX coordinator session disappeared before proving group cleanup");
+				}
+				Files.deleteIfExists(claim);
 			}
-			if (Files.exists(PosixCoordinatorSession.claimFile(root, ownership.launchId()))) {
-				throw new IOException("Recorded POSIX coordinator session disappeared before proving group cleanup");
-			}
-			// The wrapper drops its claim only once the process group is empty, so no wrapper and no claim means cleaned up.
 			clearIfMatching(root, ownership);
 			return 1;
 		}
@@ -343,6 +355,20 @@ final class CoordinatorProcessOwnership {
 		}
 		clearIfMatching(root, ownership);
 		return reaped;
+	}
+
+	/**
+	 * The wrapper always has the claim as its second argument. Require a different start and a
+	 * different complete argument before treating a live PID as reused. Clocks alone can shift.
+	 */
+	private static boolean reusedSessionPid(ProcessIdentity session, Path claim) {
+		ProcessHandle.Info info = ProcessHandle.of(session.pid()).map(ProcessHandle::info).orElse(null);
+		if (info == null || info.startInstant().map(start -> start.toEpochMilli() == session.startedAtEpochMs()).orElse(true)) {
+			return false;
+		}
+		String[] args = info.arguments().orElse(null);
+		return args != null && args.length >= 3 && !args[1].isEmpty()
+				&& java.util.Arrays.stream(args).noneMatch(argument -> argumentMatchesMain(argument, claim));
 	}
 
 	static void clear(Path runtimeRoot, Process process, String generationId, String launchId) throws IOException {
@@ -427,17 +453,22 @@ final class CoordinatorProcessOwnership {
 		}
 	}
 
-	private static boolean ownerAlive(Ownership ownership) {
+	private static boolean ownerAlive(Ownership ownership) throws IOException {
 		if (ownership.ownerStartedAtEpochMs() <= 0L) {
 			// A legacy record has no owner start identity: only this process may keep it alive, never a reused PID.
 			return ownership.ownerPid() == ProcessHandle.current().pid();
 		}
-		return ProcessHandle.of(ownership.ownerPid())
-				.map(handle -> handle.isAlive() && sameStart(handle, ownership.ownerStartedAtEpochMs()))
-				.orElse(false);
+		Optional<ProcessHandle> owner = ProcessHandle.of(ownership.ownerPid()).filter(ProcessHandle::isAlive);
+		if (owner.isPresent()) {
+			// An unreadable start time cannot establish that another live server's PID was reused.
+			return owner.get().info().startInstant()
+					.map(start -> start.toEpochMilli() == ownership.ownerStartedAtEpochMs()).orElse(true);
+		}
+		return ownership.posixSessionIdentity().isPresent() && PosixCoordinatorSession.supported()
+				&& ownership.ownerPid() <= Integer.MAX_VALUE && PosixCoordinatorSession.exists(ownership.ownerPid());
 	}
 
-	private static boolean ownerAlive(Ownership ownership, SupervisorIdentity currentSupervisor) {
+	private static boolean ownerAlive(Ownership ownership, SupervisorIdentity currentSupervisor) throws IOException {
 		java.util.Objects.requireNonNull(currentSupervisor, "current supervisor identity must not be null");
 		// A coordinator owned by another live server JVM (two servers sharing a package root) is not an orphan,
 		// whatever its supervisor. Only within this JVM does a different supervisor mean a retired generation.
