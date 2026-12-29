@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector4f;
@@ -35,6 +36,8 @@ public final class GroundSightVerification {
 		lowGround();
 		farGround();
 		farBelow();
+		underTheRoof();
+		farFaces();
 		holes();
 		shading();
 		sidesBetween();
@@ -277,7 +280,9 @@ public final class GroundSightVerification {
 						boolean glows = shown.getValue().getLightEmission() > 0;
 						if (glows) shows++;
 						else if (land.containsKey(pos)) dark++;
-						if (glows && !free(pos, lamplit)) check(false, "a lamp behind the land shows at " + pos + " from " + camera);
+						// Lava shows by its surface.
+						boolean surface = shown.getValue().is(Blocks.LAVA) && lamplit.state(pos.getX(), pos.getY() + 1, pos.getZ()).isAir() && free(pos.above(), lamplit);
+						if (glows && !surface && !free(pos, lamplit)) check(false, "a lamp behind the land shows at " + pos + " from " + camera);
 						if (lit.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos.above()) > 0 && !free(pos.above(), lamplit)) check(false, "its glow shows at " + pos.above() + " from " + camera);
 						if (plateau) check(!glows && lit.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos.above()) == 0, "nothing past the plateau's edge glows, at " + pos + " from " + camera);
 					}
@@ -392,6 +397,112 @@ public final class GroundSightVerification {
 			check(!GroundSight.sees(GroundFar.sightline(tall), EYE, List.of(middle)), "the dragon high up behind a pillar does not show");
 			check(GroundSight.sees(GroundFar.sightline(tall), EYE, List.of(middle, wing)), "it does once a wing comes out beside it, from " + camera);
 		}
+	}
+
+	/** The Nether: a ledge over a sea of lava, with a roof 40 blocks up over it all. */
+	private static void underTheRoof() {
+		for (GroundCamera camera : GroundCamera.values()) {
+			java.util.function.Function<BlockPos, BlockState> sea = at -> {
+				int row = at.getX() * camera.ax + at.getZ() * camera.az + at.getX() * camera.bx + at.getZ() * camera.bz, side = at.getX() * camera.ax + at.getZ() * camera.az - at.getX() * camera.bx - at.getZ() * camera.bz;
+				// The bot's ledge, the shore under it, and a pillar in the sea with an ore on the far side.
+				if (at.getY() < 0 && row >= -1 || at.getY() > 40) return Blocks.NETHERRACK.defaultBlockState();
+				if (row >= -60 && row <= -56 && Math.abs(side) <= 4 && at.getY() < 5) return row == -60 ? Blocks.NETHER_GOLD_ORE.defaultBlockState() : Blocks.BLACKSTONE.defaultBlockState();
+				return at.getY() < -30 ? Blocks.LAVA.defaultBlockState() : Blocks.AIR.defaultBlockState();
+			};
+			GroundFar drawn = GroundFar.under(null, BlockPos.ZERO, camera, roofed(sea), 96, EYE);
+			check(drawn != null && drawn.key == GroundFar.under(null, BlockPos.ZERO, camera, roofed(sea), 96, EYE).key, "the land below a ledge shows, and looks the same the next time, from " + camera);
+			int lava = 0, dark = 0;
+			for (var block : drawn.blocks.long2ObjectEntrySet()) {
+				BlockPos at = BlockPos.of(block.getLongKey());
+				BlockState real = sea.apply(at);
+				if (block.getValue().is(Blocks.LAVA)) lava++;
+				if (block.getValue() == RealGroundBlocks.MOUTH) dark++;
+				check(block.getValue() == real || block.getValue() == RealGroundBlocks.MOUTH, "every block is the world's own, or darkness: " + block.getValue());
+				check(!real.is(Blocks.LAVA) || at.getY() == -31, "only the sea's surface");
+				check(!block.getValue().is(Blocks.NETHER_GOLD_ORE), "the ore behind the pillar does not show, from " + camera);
+			}
+			check(lava > 400, "the sea of lava shows: " + lava + ", from " + camera);
+			check(dark > 0 && dark < lava, "what the pillar hides from the bot is dark: " + dark + ", from " + camera);
+			check(drawn.state(0, 9, 0).isAir() && drawn.state(camera.x(3, 3), 41, camera.z(3, 3)).isAir(), "the roof is not in the picture");
+			BlockPos behind = new BlockPos(camera.x(-37, -37), -30, camera.z(-37, -37));
+			BlockPos clear = new BlockPos(camera.x(-31, -43), -30, camera.z(-31, -43));
+			check(drawn.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, behind) == 0, "the pillar hides the glow behind it");
+			check(drawn.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, clear) == 7, "visible lava keeps its glow");
+			check(drawn.holds(camera.x(-31, -43) + .5, -30, camera.z(-31, -43) + .5), "a strider on the sea stands on land that is drawn");
+			// Walls all round the bot's room: whatever caves there are beyond, nothing of them shows.
+			java.util.function.Function<BlockPos, BlockState> shut = at -> Math.max(Math.abs(at.getX()), Math.abs(at.getZ())) <= 4 && (at.getY() < 0 || at.getY() > 3) || Math.max(Math.abs(at.getX()), Math.abs(at.getZ())) == 4 ? Blocks.NETHERRACK.defaultBlockState() : sea.apply(at);
+			check(GroundFar.under(null, BlockPos.ZERO, camera, roofed(shut), 96, EYE) == null, "from a closed room nothing beyond shows, from " + camera);
+		}
+	}
+
+	/** Check the section compiler's block and light reads, including cells that did not enter the drawn list. */
+	private static void farFaces() {
+		BlockState slab = Blocks.STONE_SLAB.defaultBlockState();
+		BlockState top = slab.setValue(BlockStateProperties.SLAB_TYPE, SlabType.TOP);
+		BlockState ore = Blocks.NETHER_GOLD_ORE.defaultBlockState();
+		BlockState air = Blocks.AIR.defaultBlockState();
+		for (GroundCamera camera : GroundCamera.values()) {
+			BlockPos target = new BlockPos(camera.x(-28, -28), -22, camera.z(-28, -28));
+			// Leave a visible block on this side of the gap so a hidden target cannot empty the whole picture.
+			BlockPos near = new BlockPos(camera.x(-12, -12), -12, camera.z(-12, -12));
+			Map<BlockPos, BlockState> blocks = new HashMap<>();
+			blocks.put(near, Blocks.STONE.defaultBlockState());
+			for (BlockState exposed : List.of(ore, slab, top)) {
+				blocks.put(target, exposed);
+				GroundFar drawn = GroundFar.under(null, BlockPos.ZERO, camera, roofed(at -> blocks.getOrDefault(at, air)), 64, EYE);
+				check(drawn != null && drawn.getBlockState(target) == exposed, "exposed block remains visible: " + exposed + " from " + camera);
+			}
+			blocks.put(target, ore);
+			GroundFar.Land missing = roofed(at -> blocks.getOrDefault(at, air), 16);
+			GroundFar.Land floor = roofed(at -> at.getY() == -16 ? slab : blocks.getOrDefault(at, air));
+			for (GroundFar.Land blocked : List.of(missing, floor)) {
+				GroundFar drawn = GroundFar.under(null, BlockPos.ZERO, camera, blocked, 64, EYE);
+				check(drawn != null && drawn.getBlockState(near).is(Blocks.STONE), "the near block stays visible from " + camera);
+				check(drawn.getBlockState(target) != ore, "no ore through missing land or a slab floor from " + camera);
+				check(drawn.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, target.above()) == 0, "no glow through the gap or floor");
+			}
+			for (Direction side : Direction.values()) blocks.put(target.relative(side), Blocks.NETHERRACK.defaultBlockState());
+			blocks.put(target.above(), slab);
+			GroundFar covered = GroundFar.under(null, BlockPos.ZERO, camera, roofed(at -> blocks.getOrDefault(at, air)), 64, EYE);
+			check(covered != null && covered.getBlockState(target) != ore, "the flat bottom of a slab covers ore");
+			blocks.put(target.above(), Blocks.NETHERRACK.defaultBlockState());
+			blocks.put(target, Blocks.LAVA.defaultBlockState());
+			GroundFar buried = GroundFar.under(null, BlockPos.ZERO, camera, roofed(at -> blocks.getOrDefault(at, air)), 64, EYE);
+			check(buried != null && !buried.getBlockState(target).is(Blocks.LAVA), "the section compiler cannot read buried lava");
+		}
+	}
+
+	private static GroundFar.Land roofed(java.util.function.Function<BlockPos, BlockState> blocks) {
+		return roofed(blocks, -1);
+	}
+
+	private static GroundFar.Land roofed(java.util.function.Function<BlockPos, BlockState> blocks, int missingRadius) {
+		return new GroundFar.Land() {
+			@Override
+			public int ground(int dx, int dz) {
+				return Math.max(Math.abs(dx), Math.abs(dz)) == missingRadius ? GroundFar.NONE : 60;
+			}
+
+			@Override
+			public int top(int dx, int dz) {
+				return 60;
+			}
+
+			@Override
+			public int light(int dx, int dy, int dz) {
+				return 7;
+			}
+
+			@Override
+			public int lamp(int dx, int dy, int dz) {
+				return 7;
+			}
+
+			@Override
+			public BlockState state(int dx, int dy, int dz) {
+				return blocks.apply(new BlockPos(dx, dy, dz));
+			}
+		};
 	}
 
 	private static GroundFar.Land far(java.util.function.ToIntFunction<BlockPos> height, Map<BlockPos, BlockState> land) {
