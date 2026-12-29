@@ -432,7 +432,8 @@ test('repeated Minecraft proposal rejection ends with an explicit operator-visib
 		await eventually(() => run.bridge.sent.some((message) => message.type === 'agent_error'));
 		const report = run.bridge.sent.find((message) => message.type === 'agent_error');
 		assert.equal(report.payload.code, 'GOAL_SPEC_TRANSLATION_REJECTED');
-		assert.match(report.payload.message, /pending draft requires operator correction or cancellation/i);
+		assert.match(report.payload.message, /new task was refused/i);
+		assert.equal(run.bridge.sent.find((message) => message.type === 'agent_notice').payload.requestId, requestId);
 		assert.equal(timers.pendingCount, 0);
 	} finally {
 		await run.coordinator.stop();

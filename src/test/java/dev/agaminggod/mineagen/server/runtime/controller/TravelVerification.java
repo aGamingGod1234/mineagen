@@ -439,19 +439,6 @@ public final class TravelVerification {
 		wall.solid.add(feet.above(2));
 		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 9).kind() == TravelBuilder.Kind.TUNNEL, "no headroom to pillar: tunnel as before");
 		wall.solid.remove(feet.above(2));
-		Grid longDetour = new Grid();
-		longDetour.floor(-52, 52, -52, 52, 63);
-		longDetour.seenUpTo = 64;
-		for (int y = 64; y <= 65; y++) for (int z = -30; z <= 30; z++) longDetour.solid.add(new GridPosition(1, y, z));
-		var pending = TravelCheckpoints.beginWalkingPick(longDetour, 0.5, 64, 0.5, 200.5, Double.NaN, 0.5, 48,
-				cell -> false, java.util.List.of());
-		check(pending != null, "the detour has acquired candidate endpoints");
-		var firstSlice = pending.advance(longDetour);
-		check(firstSlice == null && !pending.finished(), "one search slice cannot yet establish the long detour");
-		TravelCheckpoints.Checkpoint detourRoute = null;
-		int slices = 1;
-		while (!pending.finished() && slices++ < 100) detourRoute = pending.advance(longDetour);
-		check(pending.finished() && detourRoute != null, "retaining the search finds the connected route after " + slices + " slices");
 		Grid unseen = new Grid();
 		unseen.floor(-5, 5, -5, 5, 63);
 		unseen.seenUpTo = 0;

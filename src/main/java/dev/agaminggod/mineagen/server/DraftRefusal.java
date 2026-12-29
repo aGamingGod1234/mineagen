@@ -20,14 +20,16 @@ public final class DraftRefusal {
 	private DraftRefusal() {
 	}
 
-	public static void end(AgentManager manager, AgentId agentId, UUID draftId, String code, String message) {
-		if (!FINAL.contains(code)) return;
+	public static boolean end(AgentManager manager, AgentId agentId, UUID draftId, String code, String message) {
+		if (!FINAL.contains(code)) return false;
 		PendingGoalDraft draft = manager.goalDraft(draftId).orElse(null);
-		if (draft == null || !draft.agentId().equals(agentId)) return;
-		manager.removeGoalDraft(draftId);
+		if (draft == null || !draft.agentId().equals(agentId) || !draft.intent().acceptsCoordinatorProposal()) return false;
+		if (!manager.removeGoalDraft(draftId)) return false;
 		ServerPlayer asker = manager.server() == null ? null : manager.server().getPlayerList().getPlayer(draft.requestingPlayerId());
-		if (asker == null) return;
-		var record = manager.registry().require(agentId);
-		asker.sendSystemMessage(Component.literal(CommandVoice.refusal(code, message, CommandVoice.Who.of(manager.displayName(record), record))));
+		if (asker != null) {
+			var record = manager.registry().require(agentId);
+			asker.sendSystemMessage(Component.literal(CommandVoice.refusal(code, message, CommandVoice.Who.of(manager.displayName(record), record))));
+		}
+		return true;
 	}
 }

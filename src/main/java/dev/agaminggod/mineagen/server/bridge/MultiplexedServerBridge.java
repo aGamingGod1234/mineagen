@@ -25,6 +25,7 @@ import dev.agaminggod.mineagen.server.AgentSavedData;
 import dev.agaminggod.mineagen.server.AgentRuntimeRouter;
 import dev.agaminggod.mineagen.server.AgentChatReporter;
 import dev.agaminggod.mineagen.server.AgentChatSanitizer;
+import dev.agaminggod.mineagen.server.DraftRefusal;
 import dev.agaminggod.mineagen.server.GoalVerificationDedupe;
 import dev.agaminggod.mineagen.server.AgentManager;
 import dev.agaminggod.mineagen.server.GoalControl;
@@ -45,6 +46,7 @@ import dev.agaminggod.mineagen.server.perception.ObservationBlockTags;
 import dev.agaminggod.mineagen.server.perception.ObservationDispatchQueue;
 import dev.agaminggod.mineagen.server.perception.AttentionFactDelta;
 import dev.agaminggod.mineagen.server.perception.AttentionSignalPolicy;
+import dev.agaminggod.mineagen.server.perception.IdleStillness;
 import dev.agaminggod.mineagen.server.perception.ServerObservationCollector;
 import dev.agaminggod.mineagen.server.perception.ServerObservationWireBudget;
 import dev.agaminggod.mineagen.server.runtime.ActionTimelines;
@@ -110,6 +112,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	public static final int AGENT_QUEUE_CAP = 32;
 	/** Default idle heartbeat spacing; urgent and explicitly requested observations are unaffected. */
 	public static final int DEFAULT_HEARTBEAT_MIN_INTERVAL_TICKS = 10;
+	/** Between two looks at a bot with nothing to do that is safe and has not changed for a while. */
+	static final int RESTING_HEARTBEAT_INTERVAL_TICKS = 40;
 	/** planning_state's optional step status; coordinator/src/protocol-v2.mjs exports the same name and bound. */
 	public static final String STEP_STATUS_FIELD = "stepStatus";
 	public static final int STEP_STATUS_MAX_LENGTH = 80;
@@ -199,6 +203,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private final LongSupplier nanoTime;
 	/** System.nanoTime of the last tick start; 0 before the first. */
 	private volatile long lastTickNanos;
+	/** When an empty dedicated server last ran a tick of its {@code pause-when-empty-seconds} pause; 0 before the first. */
+	private volatile long lastEmptyPauseTickNanos;
 	private final GoalVerificationDedupe goalVerifications;
 	private final BoundedServerTaskQueue serverTasks = new BoundedServerTaskQueue(
 			SERVER_TASK_BULK_CAP + SERVER_TASK_URGENT_RESERVE + SERVER_TASK_CONTROL_RESERVE,
@@ -425,6 +431,14 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		drainServerTasks();
 	}
 
+	/**
+	 * One tick of vanilla's empty-server pause, in which no world tick runs. Coordinator work stays queued for the first
+	 * world tick after it, as in a single-player pause; server thread only.
+	 */
+	public void emptyPauseTick() {
+		lastEmptyPauseTickNanos = System.nanoTime();
+	}
+
 	public void endTick() {
 		flushPublicChat();
 		// Physics run after startTick returns, so urgent input is applied before these expensive world reads.
@@ -452,8 +466,28 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				queueObservation(agentId);
 			}
 		}
-		observationPublication.scheduleIdleHeartbeat(observationAgents);
+		observationPublication.scheduleIdleHeartbeat(observationAgents, restingAgents());
 		observationPublication.drain(this::sendObservation);
+	}
+
+	/**
+	 * Bots that may be looked at less often: no task, no action, no reflex running, nobody steering them, and a body that is
+	 * safe and still. Decided again every tick, so whatever ends it makes the next look due at once.
+	 */
+	private Set<AgentId> restingAgents() {
+		Set<AgentId> still = observations.stillness().still();
+		if (still.isEmpty()) return Set.of();
+		Set<AgentId> resting = new HashSet<>();
+		for (AgentId agentId : still) {
+			if (actionExecutor.activeRequest(agentId) == null && (reflexes == null || reflexes.firingRule(agentId) == null)
+					&& !dev.agaminggod.mineagen.server.pov.AgentControlReservations.isReserved(manager.server(), agentId)) resting.add(agentId);
+		}
+		return resting;
+	}
+
+	/** Something was said to, asked of or done to this bot: it is looked at as often as a busy one for a while. */
+	private void stir(AgentId agentId, int ticks) {
+		if (observations != null) observations.stillness().stir(agentId, ticks);
 	}
 
 	/** Compatibility entry point for verification and embedders that do not expose tick phases. */
@@ -684,12 +718,15 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		if (!authenticated()) {
 			throw new AgentDomainException("COORDINATOR_DISCONNECTED", COORDINATOR_OFFLINE_MESSAGE);
 		}
-		if (!catalogLoaded) {
-			throw new AgentDomainException("MODEL_CATALOG_UNAVAILABLE", "AI provider model catalog has not loaded yet");
-		}
+		// Read first: a whole catalog arriving in between must not make the partial one look whole.
+		boolean whole = catalogLoaded;
 		Set<String> catalog = catalogProfiles;
 		String requestedProfile = profile.provider() + "\u0000" + profile.model() + "\u0000" + profile.reasoning();
 		if (!catalog.contains(requestedProfile)) {
+			// Until the whole catalog is here, a missing model may belong to an AI program that has not answered yet.
+			if (!whole) {
+				throw new AgentDomainException("MODEL_CATALOG_UNAVAILABLE", "AI provider model catalog has not loaded yet");
+			}
 			long providerProfileCount = catalog.stream()
 					.filter(candidate -> candidate.startsWith(profile.provider() + "\u0000"))
 					.count();
@@ -1009,7 +1046,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private volatile boolean pauseAnnounced;
 
 	/**
-	 * Announces a single-player pause start or end at once as an unprompted heartbeat; waiting for the next heartbeat
+	 * Announces a pause's start or end at once as an unprompted heartbeat; waiting for the next heartbeat
 	 * reply would let a program with seconds left time out before the coordinator held its deadline.
 	 */
 	private void pauseWatchLoop() {
@@ -1020,8 +1057,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				Thread.currentThread().interrupt();
 				return;
 			}
-			net.minecraft.server.MinecraftServer server = manager == null ? null : manager.server();
-			announcePause(server != null && server.isPaused());
+			announcePause(serverPaused());
 		}
 	}
 
@@ -1034,23 +1070,41 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
+	/**
+	 * Whether the world stands still on purpose: a single-player pause, or a dedicated server with nobody on it. Vanilla's
+	 * isPaused() covers only the first. The second counts only while its pause ticks keep coming, so a server that hangs
+	 * during it is reported as not ticking again.
+	 */
+	private boolean serverPaused() {
+		net.minecraft.server.MinecraftServer server = manager == null ? null : manager.server();
+		if (server != null && server.isPaused()) return true;
+		long emptyPauseTick = lastEmptyPauseTickNanos;
+		return emptyPauseTick != 0L && emptyPauseTick - lastTickNanos > 0L
+				&& (System.nanoTime() - emptyPauseTick) / 1_000_000L < HEARTBEAT_DIRECT_AFTER_MS;
+	}
+
+	/** The newest world tick, or empty-pause tick if that is later: either shows the server thread is alive. */
+	private long lastServerThreadNanos() {
+		long worldTick = lastTickNanos;
+		long emptyPauseTick = lastEmptyPauseTickNanos;
+		return emptyPauseTick != 0L && emptyPauseTick - worldTick > 0L ? emptyPauseTick : worldTick;
+	}
+
 	/** Without a tick this long, a heartbeat is answered off the server thread (see {@link #accept}). */
 	static final long HEARTBEAT_DIRECT_AFTER_MS = 5_000L;
 
 	private boolean answersHeartbeatOffThread() {
 		long last = lastTickNanos;
 		if (last == 0L) return false;
-		net.minecraft.server.MinecraftServer server = manager == null ? null : manager.server();
-		return server != null && server.isPaused() || (System.nanoTime() - last) / 1_000_000L >= HEARTBEAT_DIRECT_AFTER_MS;
+		return serverPaused() || (System.nanoTime() - last) / 1_000_000L >= HEARTBEAT_DIRECT_AFTER_MS;
 	}
 
 	JsonObject heartbeatPayload() {
-		net.minecraft.server.MinecraftServer server = manager == null ? null : manager.server();
-		return heartbeatPayload(server != null && server.isPaused());
+		return heartbeatPayload(serverPaused());
 	}
 
 	JsonObject heartbeatPayload(boolean paused) {
-		long last = lastTickNanos;
+		long last = lastServerThreadNanos();
 		long ageMs = last == 0L ? 0L : Math.max(0L, (System.nanoTime() - last) / 1_000_000L);
 		JsonObject payload = new JsonObject();
 		payload.addProperty("tickAgeMs", ageMs);
@@ -1281,6 +1335,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			case "heartbeat" -> send("heartbeat", "server", session != null && session.tickClock ? heartbeatPayload() : new JsonObject());
 			default -> throw new BridgeProtocolException("UNKNOWN_MESSAGE_TYPE", envelope.type());
 		}
+		if (!"server".equals(envelope.agentId())) stir(AgentId.parse(envelope.agentId()), IdleStillness.STILL_TICKS);
 	}
 
 	/** The coordinator's complete reflex rule set for one agent; rules are not tied to a goal revision. */
@@ -1419,10 +1474,9 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			if (activatedResult.isPresent()) {
 				recordActivatedGoalSpecRequest(requestId, agentId, decodedPredicate);
 				if (player != null) {
-					String operation = activatedResult.orElseThrow().operation() == dev.agaminggod.mineagen.server.goal.GoalDraftResolution.Operation.QUEUE
-							? "queued" : "started";
-					player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-							"Validated goal " + operation + ": " + summary));
+					boolean queued = activatedResult.orElseThrow().operation() == dev.agaminggod.mineagen.server.goal.GoalDraftResolution.Operation.QUEUE;
+					player.sendSystemMessage(net.minecraft.network.chat.Component.literal(dev.agaminggod.mineagen.server.CommandVoice.taken(
+							manager.displayName(manager.registry().require(agentId)), queued, summary)));
 				}
 				sendGoalSpecResult(agentId, requestIdValue, "accepted", "PROPOSAL_ACTIVATED");
 				return;
@@ -1434,8 +1488,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			sendGoalSpecResult(agentId, requestIdValue, "accepted", duplicate ? "PROPOSAL_ALREADY_STAGED" : "PROPOSAL_STAGED");
 		} catch (AgentDomainException | BridgeProtocolException exception) {
 			String code = exception instanceof AgentDomainException domain ? domain.code() : ((BridgeProtocolException) exception).code();
+			if (DraftRefusal.end(manager, agentId, requestId, code, exception.getMessage())) bumpRegistryPublicationRevision();
 			sendGoalSpecResult(agentId, requestIdValue, "rejected", code);
-			dev.agaminggod.mineagen.server.DraftRefusal.end(manager, agentId, requestId, code, exception.getMessage());
 		}
 	}
 
@@ -1466,7 +1520,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		char lastCharacter = cleanSummary.charAt(cleanSummary.length() - 1);
 		String sentence = ".!?".indexOf(lastCharacter) >= 0 ? cleanSummary : cleanSummary + ".";
 		return "Proposed goal for \"" + draft.originalRequest() + "\": " + sentence
-				+ " Confirm or cancel draft " + draft.draftId() + ".";
+				+ " To go ahead, type /mineagen goal confirm " + draft.draftId()
+				+ ". To drop it, type /mineagen goal cancel " + draft.draftId() + ".";
 	}
 
 	private void recordActivatedGoalSpecRequest(UUID requestId, AgentId agentId, GoalPredicate predicate) {
@@ -1833,6 +1888,13 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private void acceptAgentNotice(BridgeEnvelope envelope) {
 		AgentId agentId = AgentId.parse(envelope.agentId());
 		AgentNotice notice = decodeAgentNotice(envelope.payload());
+		if (notice.requestId() != null) {
+			// A late or repeated refusal must never discard a different order or a proposal awaiting confirmation.
+			PendingGoalDraft draft = manager.goalDraft(notice.requestId()).orElse(null);
+			if (draft == null || !draft.agentId().equals(agentId) || !draft.intent().acceptsCoordinatorProposal()
+					|| draft.proposedPredicate().isPresent() || !manager.removeGoalDraft(draft.draftId())) return;
+			bumpRegistryPublicationRevision();
+		}
 		AgentRecord record = null;
 		try {
 			if (manager.registry().contains(agentId)) record = manager.registry().require(agentId);
@@ -1883,20 +1945,32 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	}
 
 	static AgentNotice decodeAgentNotice(JsonObject payload) {
-		requireKeys(payload, Set.of("severity", "code", "message"), "agent_notice");
+		String code = requiredString(payload, "code", 128);
+		boolean refusal = code.equals("TASK_NOT_READ");
+		requireKeys(payload, refusal ? Set.of("severity", "code", "message", "requestId")
+				: Set.of("severity", "code", "message"), "agent_notice");
 		String severity = requiredString(payload, "severity");
 		if (!AgentChatReporter.NOTICE_SEVERITIES.contains(severity)) {
 			throw new BridgeProtocolException("INVALID_AGENT_NOTICE", "agent_notice.severity is not supported");
 		}
-		String code = requiredString(payload, "code", 128);
+		UUID requestId = null;
+		if (refusal) {
+			String id = requiredString(payload, "requestId", 36);
+			try {
+				requestId = UUID.fromString(id);
+				if (!severity.equals("warning") || !requestId.toString().equalsIgnoreCase(id)) throw new IllegalArgumentException();
+			} catch (IllegalArgumentException invalid) {
+				throw new BridgeProtocolException("INVALID_AGENT_NOTICE", "TASK_NOT_READ requires a warning with a goal request UUID", invalid);
+			}
+		}
 		String message = requiredString(payload, "message", AgentChatReporter.MAX_NOTICE_LENGTH);
 		if (message.codePoints().anyMatch(codePoint -> codePoint < 0x20 || codePoint == 0x7f)) {
 			throw new BridgeProtocolException("INVALID_AGENT_NOTICE", "agent_notice.message must be plain text");
 		}
-		return new AgentNotice(severity, code, message);
+		return new AgentNotice(severity, code, message, requestId);
 	}
 
-	static record AgentNotice(String severity, String code, String message) { }
+	static record AgentNotice(String severity, String code, String message, UUID requestId) { }
 
 	/** What acceptAgentNotice did with one envelope; `known` is false when the agent was logged only. */
 	static record AcceptedAgentNotice(AgentId agentId, boolean known, AgentNotice notice) { }
@@ -1911,6 +1985,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 
 	public boolean requestTaskView(AgentId agentId) {
 		if (!authenticated()) return false;
+		// Asked every half second while somebody has this bot's page open.
+		stir(agentId, IdleStillness.STILL_TICKS);
 		JsonObject payload = new JsonObject();
 		payload.addProperty("goalRevision", manager.registry().require(agentId).goalRevision());
 		send("task_view_request", agentId.toString(), payload);
@@ -2218,7 +2294,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 
 	static List<AgentControlModelOption> decodeCatalog(JsonObject payload) {
 		try {
-			requireKeysAllowing(payload, Set.of("refreshedAtEpochMs", "models"), Set.of("providers"), "catalog_snapshot");
+			requireKeysAllowing(payload, Set.of("refreshedAtEpochMs", "models"), Set.of("providers", "partial"), "catalog_snapshot");
 			requiredLong(payload, "refreshedAtEpochMs");
 			JsonArray models = requiredArray(payload, "models", AgentControlModelOption.MAX_OPTIONS);
 			ArrayList<AgentControlModelOption> decoded = new ArrayList<>(models.size());
@@ -2282,6 +2358,16 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 
 	private void acceptCatalog(JsonObject payload) {
 		List<AgentControlModelOption> decoded = decodeCatalog(payload);
+		if (payload.has("partial") && requiredBoolean(payload, "partial")) {
+			// The AI programs that answered first: their bots may play and respawn. Everything else, the summon menu
+			// included, goes on waiting for the whole catalog, and one already here is not touched.
+			if (!catalogLoaded) {
+				HashSet<String> answered = new HashSet<>(catalogProfiles);
+				answered.addAll(profileKeys(payload.getAsJsonArray("models")));
+				catalogProfiles = Set.copyOf(answered);
+			}
+			return;
+		}
 		catalogProviders = decodeCatalogProviders(payload);
 		if (decoded.isEmpty()) {
 			synchronized (publicationLock) {
@@ -2295,7 +2381,19 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			}
 			return;
 		}
-		JsonArray models = payload.getAsJsonArray("models");
+		catalogProfiles = profileKeys(payload.getAsJsonArray("models"));
+		catalogModels = decoded;
+		catalogLoaded = true;
+		// Server-side summon suggestions read the same discovered catalog.
+		AgentControlCatalog.installRuntimeCatalog(decoded, catalogProviders);
+		catalogDiscoveryPending = false;
+		catalogDiscoveryAttempts = 0;
+		catalogDiscoveryRetryAtNanos = 0L;
+		catalogDiscoveryGeneration = 0L;
+		catalogDiscoveryFailureCode = null;
+	}
+
+	private static Set<String> profileKeys(JsonArray models) {
 		HashSet<String> profiles = new HashSet<>();
 		for (var element : models) {
 			JsonObject model = element.getAsJsonObject();
@@ -2309,16 +2407,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				profiles.add(provider + "\u0000" + wireModel + "\u0000" + normalizedEffort);
 			}
 		}
-		catalogProfiles = Set.copyOf(profiles);
-		catalogModels = decoded;
-		catalogLoaded = true;
-		// Server-side summon suggestions read the same discovered catalog.
-		AgentControlCatalog.installRuntimeCatalog(decoded, catalogProviders);
-		catalogDiscoveryPending = false;
-		catalogDiscoveryAttempts = 0;
-		catalogDiscoveryRetryAtNanos = 0L;
-		catalogDiscoveryGeneration = 0L;
-		catalogDiscoveryFailureCode = null;
+		return Set.copyOf(profiles);
 	}
 
 	private void publishCatalogDiscoveryRetry() {
@@ -2588,6 +2677,10 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		result.addProperty("observedAtEpochMs", System.currentTimeMillis());
 		result.addProperty("executionStarted", false);
 		result.addProperty("physicalAttempted", false);
+		Session target = session;
+		// A new order can pass this command on its way here, and the coordinator then no longer knows the old order's steps.
+		if (target != null && target.authenticated.get()) result.addProperty("replayProof", actionResultReplayProof(
+				secret, target.clientNonce, target.serverNonce, serverInstanceId, identity.agentId(), identity.goalRevision(), identity.actionId()));
 		send("action_result", identity.agentId(), result);
 		BridgeTap.result(AgentId.parse(identity.agentId()), identity.actionType(), "FAILED", result.get("reasonCode").getAsString());
 		return true;
@@ -2794,6 +2887,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	void publishConversationEvent(ConversationEvent event, Optional<dev.agaminggod.mineagen.agent.goal.GoalSpec> wakeGoal) {
 		Objects.requireNonNull(event, "event must not be null");
 		Optional<dev.agaminggod.mineagen.agent.goal.GoalSpec> checkedWakeGoal = Objects.requireNonNull(wakeGoal, "wakeGoal must not be null");
+		stir(event.agentId(), IdleStillness.TALK_TICKS);
 		try {
 			if (checkedWakeGoal.isEmpty()) {
 				synchronized (publicationLock) {
@@ -2959,6 +3053,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		Objects.requireNonNull(draft, "draft must not be null");
 		// A draft staged after handshake capture must either invalidate that snapshot or use the live session.
 		bumpRegistryPublicationRevision();
+		// An order given while the bot rests: it starts only once the coordinator has read it.
+		stir(draft.agentId(), IdleStillness.TALK_TICKS);
 		synchronized (publicationLock) {
 			Session active = session;
 			if (active == null || !active.open.get() || !active.authenticated.get()
@@ -3291,6 +3387,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	}
 
 	private void queueUrgentObservation(AgentId agentId) {
+		stir(agentId, IdleStillness.STILL_TICKS);
 		if (!manager.isCoordinatorVisible(agentId)) return;
 		if (!observationPublication.offerUrgent(agentId)) {
 			LOGGER.debug("Urgent observation request deferred for {}", agentId);
@@ -3955,7 +4052,14 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 
 		void scheduleIdleHeartbeat(List<AgentId> agents) {
+			scheduleIdleHeartbeat(agents, Set.of());
+		}
+
+		/** {@code resting} agents wait the longer interval since their last delivery; the set is read anew every tick. */
+		void scheduleIdleHeartbeat(List<AgentId> agents, Set<AgentId> resting) {
 			Objects.requireNonNull(agents, "agents must not be null");
+			Objects.requireNonNull(resting, "resting must not be null");
+			int restingExtra = Math.max(0, RESTING_HEARTBEAT_INTERVAL_TICKS - heartbeatMinimumIntervalTicks);
 			List<AgentId> roster = agents.stream()
 					.map(Objects::requireNonNull)
 					.distinct()
@@ -3972,7 +4076,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				for (int offset = 0; offset < roster.size(); offset++) {
 					int index = (start + offset) % roster.size();
 					AgentId agentId = roster.get(index);
-					if (urgent.contains(agentId) || !heartbeatDue(agentId)) continue;
+					if (urgent.contains(agentId) || !heartbeatDue(agentId, resting.contains(agentId) ? restingExtra : 0)) continue;
 					try {
 						boolean queued = queue.offer(agentId) || queue.contains(agentId);
 						if (queued) {
@@ -3990,15 +4094,15 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			}
 		}
 
-		private boolean heartbeatDue(AgentId agentId) {
+		private boolean heartbeatDue(AgentId agentId, int extraTicks) {
 			Long due = nextHeartbeatTick.get(agentId);
-			return due == null || due <= heartbeatTick;
+			return due == null || due <= heartbeatTick - extraTicks;
 		}
 
 		/** Whether the agent's last delivery is younger than the heartbeat interval, so a heartbeat is still to come. */
 		boolean heartbeatWindowOpen(AgentId agentId) {
 			synchronized (lifecycleLock) {
-				return published.hasDelivered(agentId) && !heartbeatDue(agentId);
+				return published.hasDelivered(agentId) && !heartbeatDue(agentId, 0);
 			}
 		}
 

@@ -42,6 +42,7 @@ public final class BridgeIntegrationFindingsVerification {
         EXPORTED.clear();
         summaries();
         busyAgent();
+        refusedTranslation();
         deadControls();
         publication();
         return assertions;
@@ -127,6 +128,48 @@ public final class BridgeIntegrationFindingsVerification {
             eq("INVALID_TRANSITION", refusal(() -> registry.requireRoomForTask(id, false)), "a dead bot is not promised a start");
         }
         System.out.println("PASS a new task never ends the one a bot is on by being refused");
+    }
+
+    private static void refusedTranslation() throws Exception {
+        try (Fixture f = fixture()) {
+            var registry = f.manager.registry();
+            AgentId id = registry.create("gpt-6-astra", "high", Optional.empty(), 1_000L).agentId();
+            AgentRecord busy = registry.start(id, "Find diamonds", 1_001L).after();
+            var notices = new ArrayList<MultiplexedServerBridge.AcceptedAgentNotice>();
+            f.bridge.setAgentNoticeHookForVerification(notices::add);
+            UUID refused = UUID.randomUUID(), other = UUID.randomUUID();
+            for (UUID request : List.of(refused, other)) {
+                f.manager.stageGoalDraft(new PendingGoalDraft(request, id, UUID.randomUUID(),
+                        "Get an iron pickaxe", List.of("minecraft:iron_pickaxe"), Optional.empty(), DraftIntent.TRANSLATE_QUEUE,
+                        1_002L, busy.goalRevision(), PendingGoalDraft.expectedGoalIdFor(busy)));
+            }
+            unread(f, AgentId.random(), refused);
+            unread(f, id, UUID.randomUUID());
+            eq(2, f.manager.goalDrafts().size(), "wrong agent or request leaves both orders alone");
+            eq(0, notices.size(), "no spurious notice for another player's order");
+            unread(f, id, refused);
+            unread(f, id, refused);
+            eq(1, notices.size(), "a replayed refusal is silent");
+            eq(true, f.manager.goalDraft(refused).isEmpty(), "unread order removed from saved drafts");
+            Object snapshot = invoke(f.bridge, "captureHandshakeSnapshot", new Class<?>[]{boolean.class}, true);
+            eq(List.of(f.manager.goalDraft(other).orElseThrow()), field(snapshot, "goalSpecRequests"),
+                    "only the other player's order is translated after reconnect");
+            var staged = f.manager.updateGoalDraftProposal(other, id, new GoalPredicate.InventoryContains("minecraft:iron_pickaxe", 1));
+            unread(f, id, other);
+            eq(staged, f.manager.goalDraft(other).orElseThrow(), "late refusal cannot cancel a staged translation");
+            eq(1, notices.size(), "no late failure after a proposal");
+            eq(busy, registry.require(id), "current order, revision and queue are unchanged");
+        }
+    }
+
+    private static void unread(Fixture f, AgentId agent, UUID request) throws Exception {
+        JsonObject notice = new JsonObject();
+        notice.addProperty("severity", "warning");
+        notice.addProperty("code", "TASK_NOT_READ");
+        notice.addProperty("message", "Please rephrase the new task.");
+        notice.addProperty("requestId", request.toString());
+        invoke(f.bridge, "acceptAgentNotice", new Class<?>[]{BridgeEnvelope.class},
+                new BridgeEnvelope(2, "fixture", agent.toString(), "agent_notice", "m", notice));
     }
 
     private static String refusal(Runnable call) {

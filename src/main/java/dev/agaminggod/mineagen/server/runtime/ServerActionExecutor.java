@@ -40,6 +40,7 @@ import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
 import dev.agaminggod.mineagen.mixin.EntityPlayerActionPackAccessor;
 import dev.agaminggod.mineagen.server.voice.VoiceRequest;
 import dev.agaminggod.mineagen.server.voice.VoiceSubsystemRuntime;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -387,6 +388,8 @@ public final class ServerActionExecutor {
 			pathfindingRoundRobinCursor++;
 			for (int offset = 0; offset < actions.size(); offset++) {
 				ActiveAction action = actions.get((start + offset) % actions.size());
+				// Another body's action ended this one earlier in the tick (its blast killed this body): its result is out.
+				if (active.get(action.request().agentId()) != action) continue;
 				long sinceLastLoop = action.lastLoopMs == 0L ? 0L : Math.max(0L, now - action.lastLoopMs);
 				action.lastLoopMs = now;
 				if (paused.contains(action.request().agentId())) {
@@ -430,6 +433,16 @@ public final class ServerActionExecutor {
 							LOGGER.warn("Action {} {} failed with ACTION_EXCEPTION", action.request().type().wireName(), action.request().actionId(), exception);
 						result = action.result(ServerActionState.FAILED, failureReason(exception), safeMessage(exception), now)
 							.withCause(placementCause(action.request(), exception));
+					}
+					// The action's own blow ended it (a bed blast or thorns killed the body, and the death cancelled the action):
+					// that result is out. A second, different one is refused for ever and would block every later order, respawn too.
+					if (active.get(action.request().agentId()) != action) {
+						try {
+							action.cleanup();
+						} catch (RuntimeException exception) {
+							LOGGER.warn("Action {} ended inside its own tick and its cleanup failed", action.request().actionId(), exception);
+						}
+						continue;
 					}
 					if (result != null) {
 						finish(action, result);
@@ -2793,7 +2806,7 @@ public final class ServerActionExecutor {
 		BlockHitResult blocker = BreakSightline.visibleBlocker(player.level(), CollisionContext.of(player),
 				player.getEyePosition(), target, breakRayTarget(player));
 		BlockPos gated = FailureBlocker.sightBlocker(player.level(), CollisionContext.of(player),
-				player.getEyePosition(), target, breakRayTarget(player), player.level()::isLoaded);
+				player.getEyePosition(), target, breakRayTarget(player), cell -> ReadyChunks.ready(player.level(), cell));
 		if (blocker != null && gated != null && gated.equals(blocker.getBlockPos())) {
 			BlockPos at = blocker.getBlockPos();
 			message.append("; ").append(inTheWay(player, at));
@@ -2942,7 +2955,11 @@ public final class ServerActionExecutor {
 
 	private static HitResult breakRayTarget(ServerPlayer player) {
 		double reach = player.blockInteractionRange();
-		return Tracer.rayTrace(player, 1.0F, reach, false);
+		Vec3 eye = player.getEyePosition(1.0F);
+		// Ground the game is still making is not reached: reading it would hold the whole server until it is made.
+		ObservationVisibility.ReadyLine line = ObservationVisibility.readyLine(player.level(), eye, player.getViewVector(1.0F), reach);
+		if (line.end() == null) return BlockHitResult.miss(eye, Direction.UP, BlockPos.containing(eye));
+		return Tracer.rayTrace(player, 1.0F, line.whole() ? reach : eye.distanceTo(line.end()), false);
 	}
 
 	private static ServerActionObservation rejectedBreakObservation(
@@ -3101,7 +3118,7 @@ public final class ServerActionExecutor {
 	) {
 		ServerLevel level = player.level();
 		if (face == null) throw new AgentDomainException("INVALID_FACE", "Interaction face is invalid");
-		if (!level.hasChunkAt(position)) throw new AgentDomainException("TARGET_NOT_LOADED", "Target chunk is not loaded");
+		if (!ReadyChunks.ready(level, position)) throw new AgentDomainException("TARGET_NOT_LOADED", "Target chunk is not loaded");
 		if (!player.isWithinBlockInteractionRange(position, 0.0D)) {
 			throw new AgentDomainException("TARGET_TOO_FAR", "Block interaction target is out of reach");
 		}
@@ -3757,6 +3774,12 @@ public final class ServerActionExecutor {
 				return null;
 			} else if (mode == Mode.BREAK) {
 				physicalAttempted = true;
+				// Before any read there: a teleport or a pearl moved the body and the block's ground may be unloaded.
+				if (BreakSightline.carriedAway(player.getEyePosition(), block)) {
+					// The last look at the block was taken where the body no longer stands.
+					lastObservation = null;
+					return result(ServerActionState.FAILED, "TARGET_TOO_FAR", "The body was moved far from the target block; no break credited", now);
+				}
 				if (clearingPlant != null) {
 					if (elapsed >= timeoutMs) return result(ServerActionState.TIMED_OUT, "ACTION_TIMED_OUT", "Timed out clearing the obstructing plant", now);
 					BlockState state = player.level().getBlockState(clearingPlant);

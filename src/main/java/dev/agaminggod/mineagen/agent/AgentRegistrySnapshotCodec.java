@@ -43,6 +43,11 @@ public final class AgentRegistrySnapshotCodec {
 	}
 
 	public AgentRegistry.Snapshot decode(String encoded) {
+		return decode(encoded, null);
+	}
+
+	/** Goes on without an agent it can't read and names it to {@code leftOut}; when that is null, one such agent fails the whole. */
+	public AgentRegistry.Snapshot decode(String encoded, java.util.function.Consumer<String> leftOut) {
 		try {
 			JsonObject root = requireObject(JsonParser.parseString(encoded), "root");
 			int schemaVersion = requireInt(root, "schema_version");
@@ -55,13 +60,19 @@ public final class AgentRegistrySnapshotCodec {
 				if (hasRetiredProvider(agent)) {
 					String provider = agent.getAsJsonObject("profile").get("provider").getAsString().strip().toLowerCase(java.util.Locale.ROOT);
 					LOGGER.warn("Saved agent {} was not loaded: {}", agent.get("agent_id"), AgentValidators.removedProviderMessage(provider));
+					if (leftOut != null) leftOut.accept(savedName(agent) + " (" + AgentValidators.removedProviderMessage(provider) + ")");
 					continue;
 				}
-				AgentRecord record = decodeRecord(agent);
-				if (record.queuedGoals().size() > queueLimit) {
-					throw failure("PERSISTED_QUEUE_TOO_LARGE", "Persisted queue exceeds configured limit");
+				try {
+					AgentRecord record = decodeRecord(agent);
+					if (record.queuedGoals().size() > queueLimit) {
+						throw failure("PERSISTED_QUEUE_TOO_LARGE", "Persisted queue exceeds configured limit");
+					}
+					records.add(record);
+				} catch (RuntimeException unreadable) {
+					if (leftOut == null) throw unreadable;
+					leftOut.accept(savedName(agent) + " (" + unreadable.getMessage() + ")");
 				}
-				records.add(record);
 			}
 			java.util.LinkedHashMap<String, AgentId> legacyAliases = new java.util.LinkedHashMap<>();
 			if (root.has("legacy_aliases")) {
@@ -96,6 +107,12 @@ public final class AgentRegistrySnapshotCodec {
 		} catch (JsonParseException | IllegalStateException | NumberFormatException exception) {
 			throw failure("INVALID_PERSISTED_DATA", "Invalid persisted agent data: " + exception.getMessage());
 		}
+	}
+
+	private static String savedName(JsonObject agent) {
+		JsonElement name = agent.get("profile") instanceof JsonObject profile ? profile.get("user_name") : null;
+		if (name == null || !name.isJsonPrimitive()) name = agent.get("agent_id");
+		return name == null || !name.isJsonPrimitive() ? "an agent without a name" : name.getAsString();
 	}
 
 	private static JsonObject encodeRecord(AgentRecord record) {

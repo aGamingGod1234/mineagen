@@ -872,7 +872,7 @@ test('evaluates exact chat, action arguments, lifecycle, and read-only RCON asse
 	assert.equal(result.results.length, 4);
 });
 
-test('classifies timeout, terminal ERROR/DEAD, skipped profiles, assertion mismatch, and cleanup failure', async (t) => {
+test('classifies timeout, terminal ERROR/DEAD, skipped profiles, assertion mismatch, and cleanup failure', async () => {
 	const make = async (statusText, overrides = {}) => {
 		let clock = 0;
 		const rcon = {
@@ -895,7 +895,6 @@ test('classifies timeout, terminal ERROR/DEAD, skipped profiles, assertion misma
 	assert.equal(catalogRejected.classification, 'SKIPPED_PROFILE');
 	assert.equal((await make('state=COMPLETED', { scenario: { assert: [{ type: 'chat', message: 'missing' }] } })).classification, 'ASSERTION_MISMATCH');
 	assert.equal((await make('state=COMPLETED', { close: async () => { throw new Error('port still open'); } })).classification, 'CLEANUP_FAILURE');
-	await t.test('reports remain serializable', () => assert.doesNotThrow(() => JSON.stringify({ status: 'PASSED' })));
 });
 
 test('writes a bounded plain JSON report to the scenario directory', async () => {

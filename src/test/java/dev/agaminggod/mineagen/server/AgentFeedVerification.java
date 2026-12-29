@@ -54,6 +54,7 @@ public final class AgentFeedVerification {
 		check(feed.problem("sol", "PROVIDER_FAILED", "Provider unavailable", 30_002), "provider failure bypasses previous problem");
 		check(feed.problem("sol", "AGENT_DEAD", "Died", 30_003), "death bypasses previous problem");
 		check(feed.problem("sol", "CRITICAL_FAILURE", "Critical failure", 30_004), "critical failure bypasses previous problem");
+		check(AgentFeedPolicy.severe("PROCESS_EXITED") && AgentFeedPolicy.severe("PROCESS_IO_ERROR"), "a dead AI program is told the same way whichever sign of it comes first");
 		check(!feed.problem("sol", "Another ordinary error", 30_005), "severe events do not consume or reset ordinary throttle");
 		check(feed.danger("opus", 20, 20, true).isEmpty(), "healthy baseline is quiet");
 		check(feed.danger("opus", 6, 6, true).size() == 2, "health and hunger crossings both warn");
