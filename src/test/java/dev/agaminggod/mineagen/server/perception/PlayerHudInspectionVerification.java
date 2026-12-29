@@ -127,6 +127,8 @@ public final class PlayerHudInspectionVerification {
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }
 		Entity candidate;
+		@Override public boolean hasChunk(int x, int z) { return true; }
+		@Override public boolean hasChunkAt(BlockPos position) { return true; }
 		FixtureLevel() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
 		@Override public List<Entity> getEntities(Entity source, AABB area, Predicate<? super Entity> predicate) { return predicate.test(candidate) ? List.of(candidate) : List.of(); }
 		@Override public net.minecraft.world.level.block.state.BlockState getBlockState(BlockPos position) { return net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(); }

@@ -1,8 +1,13 @@
 package dev.agaminggod.mineagen.compat;
 
+import com.mojang.brigadier.StringReader;
+import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import java.util.List;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.arguments.ScoreHolderArgument;
+import net.minecraft.commands.arguments.SerializableArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.HolderSet;
@@ -12,6 +17,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundOpenSignEditorPacket;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.tags.TagKey;
@@ -30,6 +36,22 @@ public final class TestCompat {
 	public static final boolean ANGLES_ROUND_TO_NEAREST = true;
 
 	private TestCompat() {
+	}
+
+	/** Spawn cost filtering only applies to 26.3. */
+	public static int verifyTarget() {
+		return 0;
+	}
+
+	public static Identifier argumentName(ArgumentType<?> argument) {
+		return BuiltInRegistries.COMMAND_ARGUMENT_TYPE.getKey(SerializableArgument.unwrapOrThrow(argument).type());
+	}
+
+	public static void parseScoreHolder(StringReader reader) throws CommandSyntaxException {
+		var context = new net.minecraft.commands.ParseContext.Simple(PermissionSet.ALL_PERMISSIONS,
+				net.minecraft.core.RegistryAccess.EMPTY, net.minecraft.world.flag.FeatureFlags.VANILLA_SET,
+				net.minecraft.commands.arguments.ValidationWrapper.Provider.IMMEDIATE);
+		ScoreHolderArgument.scoreHolder().parse(reader, context);
 	}
 
 	public static CommandSourceStack commandSource(CommandSource source, Vec3 position, Vec2 rotation, ServerLevel level, PermissionSet permissions, Component name) {

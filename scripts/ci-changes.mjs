@@ -41,9 +41,22 @@ function matchesGlob(file, pattern) {
 	return new RegExp(`^${regex}$`).test(file);
 }
 
+// Read by people and agents only: no build, package or test opens them.
+const ROOT_DOCS = new Set([
+	'AGENTS.md',
+	'ARCHITECTURE.md',
+	'CLAUDE.md',
+	'CONTRIBUTING.md',
+	'DESIGN.md',
+	'DEVELOPMENT.md',
+	'PRODUCT.md',
+	'README.md',
+	'SECURITY.md',
+]);
+
 export function isDocOnly(file) {
 	if (file.startsWith('docs/')) return !file.startsWith('docs/distribution/');
-	return file.startsWith('evals/') || file.startsWith('ops/') || file === 'README.md'
+	return file.startsWith('evals/') || file.startsWith('ops/') || ROOT_DOCS.has(file)
 		|| file === '.github/pull_request_template.md';
 }
 

@@ -26,21 +26,21 @@ public final class AgentSummonNameVerification {
 		try {
 			directory = Files.createTempDirectory("arena-summon-names-");
 			UUID cachedId = UUID.randomUUID();
-			assertFalse(AgentPlayerNameReservations.isReserved(directory, null, "CapabilityProbe"),
+			assertFalse(AgentPlayerNameReservations.isReserved(AgentPlayerNameReservations.savedPlayers(directory), null, "CapabilityProbe"),
 					"uncached offline name is available without resolving or synthesizing a profile");
-			assertFalse(AgentPlayerNameReservations.isReserved(directory, cachedId, "EXISTINGONLINE"),
+			assertFalse(AgentPlayerNameReservations.isReserved(AgentPlayerNameReservations.savedPlayers(directory), cachedId, "EXISTINGONLINE"),
 					"a global cached name without this world's artifacts does not reserve the name");
 			String savedName = "SavedHuman";
 			UUID savedId = AgentIdentity.offlinePlayerUuid(savedName);
 			Path playerData = Files.createDirectories(directory.resolve("playerdata"));
 			Path saved = playerData.resolve(savedId + ".dat");
 			Files.write(saved, new byte[0]);
-			assertTrue(AgentPlayerNameReservations.isReserved(directory, null, savedName),
+			assertTrue(AgentPlayerNameReservations.isReserved(AgentPlayerNameReservations.savedPlayers(directory), null, savedName),
 					"even unreadable player data reserves its offline identity");
 			Files.delete(saved);
 			Path backup = playerData.resolve(savedId + ".dat_old");
 			Files.write(backup, new byte[0]);
-			assertTrue(AgentPlayerNameReservations.isReserved(directory, null, savedName),
+			assertTrue(AgentPlayerNameReservations.isReserved(AgentPlayerNameReservations.savedPlayers(directory), null, savedName),
 					"backup player data also protects a disconnected player's identity");
 			Files.delete(backup);
 			WorldPlayerNames names = new WorldPlayerNames();

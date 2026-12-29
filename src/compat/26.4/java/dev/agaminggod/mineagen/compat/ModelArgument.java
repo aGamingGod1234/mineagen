@@ -1,33 +1,24 @@
 package dev.agaminggod.mineagen.compat;
 
 import com.mojang.brigadier.StringReader;
-import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import dev.agaminggod.mineagen.server.AgentModelArgumentType;
+import net.minecraft.commands.arguments.ScoreHolderArgument;
 import net.minecraft.commands.arguments.SerializableArgument;
-import net.minecraft.core.Registry;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
 
-/** The model argument as this Minecraft version sends it to clients. */
-public final class ModelArgument implements SerializableArgument.ContextFree<String> {
+/** The server reads a model name. The command packet carries the game's own single score holder. */
+public final class ModelArgument implements SerializableArgument.BrigadierWrapper<String> {
 	private static final ModelArgument INSTANCE = new ModelArgument();
-	private static final SerializableArgument.Type<ModelArgument> TYPE = SerializableArgument.singletonType(INSTANCE);
 
 	private ModelArgument() {
 	}
 
-	public static ArgumentType<String> argument() {
-		return INSTANCE.toBrigadier();
+	public static ModelArgument model() {
+		return INSTANCE;
 	}
 
-	public static void register(Identifier id) {
-		Registry.register(BuiltInRegistries.COMMAND_ARGUMENT_TYPE, id, TYPE);
-	}
-
-	/** Whether the argument unpacks to the type that is registered, which is how a client reads it back. */
-	public static boolean travels() {
-		return SerializableArgument.unwrapOrThrow(argument()).type() == TYPE;
+	public static void register() {
+		// 26.4 asks the wrapper directly. There is no class lookup or registry entry to install.
 	}
 
 	@Override
@@ -36,7 +27,9 @@ public final class ModelArgument implements SerializableArgument.ContextFree<Str
 	}
 
 	@Override
-	public SerializableArgument.Type<ModelArgument> type() {
-		return TYPE;
+	@SuppressWarnings("unchecked")
+	public SerializableArgument<String> argument() {
+		// Only the wire representation uses the score holder result type. Brigadier calls parse above on the server.
+		return (SerializableArgument<String>) (SerializableArgument<?>) new ScoreHolderArgument(false);
 	}
 }

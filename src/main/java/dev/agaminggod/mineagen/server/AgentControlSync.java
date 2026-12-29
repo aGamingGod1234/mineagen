@@ -100,12 +100,15 @@ public final class AgentControlSync {
 			try {
 				ProviderApiKeyStore.update(canControl, localHost, ProviderApiKeyStore.runtimeRoot(), provider, key);
 				saved = true;
-				answer = "Provider API key updated. Scanning model CLIs...";
+				// Nothing tries the key here, so this must not read as proof that it works.
+				answer = key.isEmpty() ? "API key removed." : "API key saved. You'll know it works when your agent answers.";
 			} catch (ProviderApiKeyStore.LocalOnlyException refused) {
 				answer = ProviderApiKeyStore.LOCAL_ONLY_MESSAGE;
 			} catch (RuntimeException failure) {
 				// Never attach the exception or payload: neither diagnostics nor chat may echo credentials.
-				answer = "API key change rejected. Operator permission and a valid key are required; check server file access.";
+				answer = !canControl ? "The API key wasn't changed. Cheats have to be on in this world."
+						: failure instanceof IllegalArgumentException ? "That doesn't look like an API key. Copy it again and paste all of it."
+						: "The API key couldn't be saved. Check that Minecraft can write to its own folder.";
 			}
 			boolean accepted = saved;
 			String message = answer;

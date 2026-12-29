@@ -1,0 +1,5 @@
+# #798 Stop saving the unchanged list of stations at every walk save
+
+- **Problem:** Each time a walking bot saved its path, it also saved the world's list of bots and stations again, although in 91% to 99% of those saves only a counter in the list had moved. The obvious fix, "skip the list if it looks the same", forgot a furnace that was placed while a save was being written: 20 of 40 were gone after a restart, in a test that forced that timing.
+- **Solution:** The list is skipped when nothing but its counter changed. What counts as "already saved" is worked out from the same moment as the text that goes to disk, so a change that arrives during the save is never mistaken for a saved one.
+- **Result:** Forced disk writes went from 4,345 to 2,382 an hour early in a game (-45%) and from 4,104 to 2,083 late (-49%). Measured by playing the looks of one recorded game through the old and the new code, 3 times each with the same counts; the writes were counted, not timed. Furnaces lost in the forced-timing test: 0 of 40.

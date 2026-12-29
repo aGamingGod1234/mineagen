@@ -120,6 +120,16 @@ test('a spot the walk could not reach is not offered again, and the next spot is
 		assert.equal(first.find.portal.failed, undefined);
 	});
 });
+test('walks that end a block short of their floor do not go back and forth between two floors', async () => {
+	const b = body();
+	// Two floors just over three blocks either side of the start, and a passage farther on. Each walk ends a block short, within three of the start.
+	// The last floor lies three blocks past where the walk before it ends, beside the floor that walk asked for: it is still walked to.
+	b.frontier = () => ({ candidates: [3, -4, 9, 11].map(x => ({ x, y: 32, z: 0 })) });
+	b.after = (type, args) => { b.o.player.x = args.x - Math.sign(args.x); };
+	const r = await searchFor(target, b, { timeoutMs: 60_000 });
+	assert.deepEqual(b.calls.map(c => c.args.x), [3.5, -3.5, 9.5, 11.5]);
+	assert.equal(r.reasonCode, 'FIND_BLOCKED');
+});
 test('a search hands back after a few dead spots in one call', async () => {
 	await withEnv('MINEAGEN_PORTAL_SKIP_FAILED', undefined, async () => {
 		const b = body();

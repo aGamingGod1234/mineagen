@@ -980,7 +980,7 @@ public final class ServerRestController implements ServerController {
 		return wool.entrySet().stream().filter(entry -> entry.getValue() >= 3).max(java.util.Map.Entry.comparingByValue()).map(java.util.Map.Entry::getKey).orElse(null);
 	}
 
-	private static int count(ServerPlayer player, java.util.function.Predicate<ItemStack> wanted) {
+	static int count(ServerPlayer player, java.util.function.Predicate<ItemStack> wanted) {
 		int total = 0;
 		for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
 			ItemStack stack = player.getInventory().getItem(slot);
@@ -990,7 +990,7 @@ public final class ServerRestController implements ServerController {
 	}
 
 	/** A crafting table the body has seen within reach of its eyes, or null. */
-	private static BlockPos tableInReach(ServerPlayer player) {
+	static BlockPos tableInReach(ServerPlayer player) {
 		BlockPos eye = BlockPos.containing(player.getEyePosition());
 		var seen = SeenTerrain.of(player);
 		BlockPos best = null;
@@ -1027,20 +1027,20 @@ public final class ServerRestController implements ServerController {
 		return 0;
 	}
 
-	private static boolean open(ServerPlayer player, BlockPos at) {
+	static boolean open(ServerPlayer player, BlockPos at) {
 		BlockState state = SeenTerrain.of(player).known(at.getX(), at.getY(), at.getZ());
 		return state != null && state.canBeReplaced() && state.getFluidState().isEmpty()
 				&& player.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, new net.minecraft.world.phys.AABB(at)).isEmpty();
 	}
 
-	private static boolean solid(ServerPlayer player, BlockPos at) {
+	static boolean solid(ServerPlayer player, BlockPos at) {
 		BlockState state = SeenTerrain.of(player).known(at.getX(), at.getY(), at.getZ());
 		// Mud's top sits 2 pixels low but holds a body like any floor (rest.softGround).
 		return state != null && (state.isCollisionShapeFullBlock(player.level(), at) || softGround && state.is(Blocks.MUD));
 	}
 
 	/** A seen full block a player can dig out to stand in: no fluid, no block entity, not bedrock or leaves, nothing that falls. */
-	private static boolean diggable(ServerPlayer player, BlockPos at) {
+	static boolean diggable(ServerPlayer player, BlockPos at) {
 		BlockState state = SeenTerrain.of(player).known(at.getX(), at.getY(), at.getZ());
 		if (state == null || state.hasBlockEntity() || state.is(Blocks.BEDROCK) || state.is(net.minecraft.tags.BlockTags.LEAVES)
 				|| state.getDestroySpeed(player.level(), at) < 0.0F) return false;

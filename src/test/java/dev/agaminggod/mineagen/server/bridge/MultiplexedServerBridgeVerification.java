@@ -177,6 +177,7 @@ public final class MultiplexedServerBridgeVerification {
 		verifyInventoryMarker(registered.getFirst().agentId());
 		verifyConversationAttention(registered.getFirst().agentId());
 		verifyObservationCadence(candidates);
+		verifyRestingCadence(candidates);
 		verifyObservationPublicationLifecycle(registered.getFirst().agentId());
 		int dropSampleAssertions = verifyDropAheadSamplePublication(registered.getFirst().agentId());
 		verifyFullThreatSetAttention(registered.getFirst().agentId());
@@ -184,6 +185,7 @@ public final class MultiplexedServerBridgeVerification {
 		verifyInspectionPublication(registered.getFirst().agentId());
 		verifyInspectionWireBudget(registered.getFirst().agentId());
 		verifyEmptyCatalogRequestsLiveDiscovery();
+		verifyPartialCatalogIsNotTheWholeOne();
 		verifyRegistryFramingLocal();
 		verifyRealBridgeSessionLifecycle();
 		verifyPreauthOverflowPreservesIncumbentHandshake();
@@ -206,7 +208,7 @@ public final class MultiplexedServerBridgeVerification {
 		verifyPendingRegistrationMarkerIsFenced();
 		verifyAtomicPublicationRacesSessionClose();
 		verifyObservationWriterRacesSessionClose();
-		return 407 + dropSampleAssertions;
+		return 410 + dropSampleAssertions;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -700,6 +702,18 @@ public final class MultiplexedServerBridgeVerification {
 					assertTrue(!"action_result".equals(codec.decode(replacementReader.readLine()).type()),
 							"acknowledged terminal result is not replayed again");
 				}
+
+				// A new order went out while the AI side sent this one, so its refusal reaches an AI side that has already
+				// forgotten the old order's steps. Without the proof that side closes the line, for every bot.
+				BridgeEnvelope late = tapCommand(started, "late-for-the-old-order");
+				writeEnvelope(replacement, codec, new BridgeEnvelope(2, replacementAck.serverInstanceId(), late.agentId(), late.type(), late.messageId(), late.payload()));
+				BridgeEnvelope refusal = pollBridgeResponseOfType(bridge, replacement, replacementReader, codec, "action_result", null);
+				assertEquals("STALE_REVISION", refusal.payload().get("reasonCode").getAsString(), "a step of the old order is refused");
+				assertTrue(refusal.payload().has("replayProof"), "a refused step carries the proof every other result has");
+				assertEquals(MultiplexedServerBridge.actionResultReplayProof(
+						secret, replacementExchange.clientNonce(), replacementExchange.serverNonce(),
+						replacementAck.serverInstanceId(), late.agentId(), started.goalRevision(), "late-for-the-old-order"
+				), refusal.payload().get("replayProof").getAsString(), "the proof is that of this step and this connection");
 			}
 		} catch (Exception exception) {
 			throw new AssertionError("terminal replay disconnect revision verification failed", exception);
@@ -913,6 +927,55 @@ public final class MultiplexedServerBridgeVerification {
 		assertEquals("Get dirt", freshPayload.get("goal").getAsString(), "paused replacement transmits new goal");
 		assertEquals(replacement.fingerprint(), freshPayload.getAsJsonObject("goalSpec").get("fingerprint").getAsString(), "paused replacement transmits its new contract");
 	}
+	/** Half a catalog lets the bots it names respawn and changes nothing else; the whole one takes over. */
+	private static void verifyPartialCatalogIsNotTheWholeOne() {
+		MultiplexedServerBridge bridge = null;
+		Path secretFile = null;
+		try {
+			String secret = "0123456789abcdef0123456789abcdef";
+			secretFile = Files.createTempFile("mineagen-partial-catalog-secret-", ".txt");
+			Files.writeString(secretFile, secret);
+			bridge = new MultiplexedServerBridge(uninitializedManager(), 0, secretFile, ServerSocket::new, System::nanoTime);
+			bridge.start();
+			BridgeEnvelopeCodec codec = new BridgeEnvelopeCodec();
+			AgentProfile claude = new AgentProfile("claude", "claude-opus-5-5", "high", "priority", Optional.empty(), 0, dev.agaminggod.mineagen.agent.AgentGameMode.SURVIVAL);
+			AgentProfile codex = new AgentProfile("codex", "gpt-5.6-sol", "high", Optional.empty(), 0);
+			String claudeModel = """
+					{"provider":"claude","id":"claude:opus","model":"claude-opus-5-5","displayName":"Opus","reasoningEfforts":["high"],"serviceTiers":[]}""";
+			String codexModel = """
+					{"provider":"codex","id":"codex:sol","model":"gpt-5.6-sol","displayName":"Sol","reasoningEfforts":["high"],"serviceTiers":["priority"]}""";
+			try (Socket socket = new Socket(MultiplexedServerBridge.LOOPBACK_HOST, bridge.boundPortForVerification());
+				 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+				socket.setSoTimeout(2_000);
+				String server = authenticate(socket, reader, codec, secret, "hello-partial-catalog").serverInstanceId();
+				MultiplexedServerBridge live = bridge;
+				for (String[] step : new String[][] {
+						{"partial", "{\"refreshedAtEpochMs\":1,\"partial\":true,\"models\":[" + claudeModel + "]}"},
+						{"second partial", "{\"refreshedAtEpochMs\":1,\"partial\":true,\"models\":[" + codexModel + "]}"},
+						{"whole", "{\"refreshedAtEpochMs\":2,\"models\":[" + claudeModel + "," + codexModel + "]}"},
+						{"late partial", "{\"refreshedAtEpochMs\":3,\"partial\":true,\"models\":[" + claudeModel + "]}"}}) {
+					writeEnvelope(socket, codec, new BridgeEnvelope(2, server, "server", "catalog_snapshot", step[0].replace(' ', '-'),
+							com.google.gson.JsonParser.parseString(step[1]).getAsJsonObject()));
+					awaitServerTaskCount(bridge, 1, step[0] + " catalog reaches the server-task handoff");
+					bridge.tick();
+					assertDoesNotThrow(() -> live.validateProfile(claude), step[0] + " catalog accepts the bot of the AI program that answered");
+					assertEquals(step[0].endsWith("partial") && !step[0].startsWith("late") ? 0 : 2, bridge.catalogModels().size(), step[0] + " catalog: only the whole one fills the summon menu");
+					if (step[0].equals("partial")) {
+						assertThrowsDomain(() -> live.validateProfile(codex), "MODEL_CATALOG_UNAVAILABLE");
+					} else {
+						assertDoesNotThrow(() -> live.validateProfile(codex), step[0] + " catalog leaves the other AI program's bot accepted");
+					}
+				}
+			}
+		} catch (Exception exception) {
+			throw new AssertionError("partial catalog verification failed", exception);
+		} finally {
+			dev.agaminggod.mineagen.control.TestCatalog.install();
+			if (bridge != null) bridge.close();
+			if (secretFile != null) secretFile.toFile().delete();
+		}
+	}
+
 	private static void verifyEmptyCatalogRequestsLiveDiscovery() {
 		MultiplexedServerBridge bridge = null;
 		Path secretFile = null;
@@ -1170,8 +1233,8 @@ public final class MultiplexedServerBridgeVerification {
 					Optional.empty(), DraftIntent.CONFIRM_TRANSLATION, 1_001L, idle.goalRevision(), Optional.empty()
 			);
 			assertEquals(
-					"Proposed goal for \"Get a good pickaxe\": Goal set: obtain minecraft:iron_pickaxe. Confirm or cancel draft "
-							+ requestId + ".",
+					"Proposed goal for \"Get a good pickaxe\": Goal set: obtain minecraft:iron_pickaxe. To go ahead, type /mineagen goal confirm "
+							+ requestId + ". To drop it, type /mineagen goal cancel " + requestId + ".",
 					MultiplexedServerBridge.goalProposalMessage(draft, "Goal set:\n obtain minecraft:iron_pickaxe"),
 					"player goal proposal is a readable sentence without raw predicate JSON"
 			);
@@ -1956,6 +2019,7 @@ public final class MultiplexedServerBridgeVerification {
 						assertTrue("heartbeat".equals(paused.type()) && paused.payload().get("paused").getAsBoolean(), "the pause is announced at once");
 						BridgeEnvelope resumed = codec.decode(reader.readLine());
 						assertTrue("heartbeat".equals(resumed.type()) && !resumed.payload().get("paused").getAsBoolean(), "one announcement per change, then the resume");
+						verifyEmptyServerPause(bridge, lastTick, socket, reader, codec, hello.serverInstanceId());
 					}
 				}
 			} catch (Exception exception) {
@@ -1965,6 +2029,43 @@ public final class MultiplexedServerBridgeVerification {
 				deleteIfExists(secretFile);
 			}
 		}
+	}
+
+	/**
+	 * Vanilla's pause of a server with nobody on it runs its own tick instead of a world tick and leaves isPaused() false.
+	 * It is told as a pause while those ticks keep coming, and as a server that stopped ticking once they stop.
+	 */
+	private static void verifyEmptyServerPause(MultiplexedServerBridge bridge, java.lang.reflect.Field lastTick, Socket socket,
+			BufferedReader reader, BridgeEnvelopeCodec codec, String serverInstanceId) throws Exception {
+		java.lang.reflect.Field emptyPauseTick = MultiplexedServerBridge.class.getDeclaredField("lastEmptyPauseTickNanos");
+		emptyPauseTick.setAccessible(true);
+		long minuteAgo = System.nanoTime() - 60_000_000_000L;
+		lastTick.setLong(bridge, minuteAgo);
+		assertTrue(!bridge.heartbeatPayload().get("paused").getAsBoolean(), "a server with no tick and no pause tick is not paused");
+		bridge.emptyPauseTick();
+		JsonObject paused = nextHeartbeat(reader, codec);
+		assertTrue(paused.get("paused").getAsBoolean(), "the empty server's pause is announced unprompted");
+		writeEnvelope(socket, codec, new BridgeEnvelope(2, serverInstanceId, "server", "heartbeat", "empty-pause", new JsonObject()));
+		JsonObject answered = nextHeartbeat(reader, codec);
+		assertTrue(answered.get("paused").getAsBoolean() && answered.get("tickAgeMs").getAsLong() < 5_000L,
+				"a heartbeat during the pause says paused, with the age of the last pause tick");
+		// The server thread hangs during the pause: its pause ticks stop, and the age counts from the last of them.
+		emptyPauseTick.setLong(bridge, System.nanoTime() - 16_000_000_000L);
+		JsonObject hung = nextHeartbeat(reader, codec);
+		assertTrue(!hung.get("paused").getAsBoolean() && hung.get("tickAgeMs").getAsLong() >= 16_000L,
+				"an empty server that hangs is reported as not ticking, not as paused");
+		// Somebody joins: the first world tick is newer than the last pause tick.
+		bridge.emptyPauseTick();
+		assertTrue(nextHeartbeat(reader, codec).get("paused").getAsBoolean(), "the pause ticks run again");
+		lastTick.setLong(bridge, System.nanoTime());
+		assertTrue(!nextHeartbeat(reader, codec).get("paused").getAsBoolean(), "the first world tick ends the pause");
+	}
+
+	private static JsonObject nextHeartbeat(BufferedReader reader, BridgeEnvelopeCodec codec) throws java.io.IOException {
+		BridgeEnvelope next = codec.decode(reader.readLine());
+		for (int skipped = 0; !"heartbeat".equals(next.type()) && skipped < 8; skipped++) next = codec.decode(reader.readLine());
+		assertEquals("heartbeat", next.type(), "a heartbeat follows");
+		return next.payload();
 	}
 
 	private static void verifyPlanFactsWireCapability() {
@@ -5097,6 +5198,56 @@ public final class MultiplexedServerBridgeVerification {
 			assertTrue(cleanupPublication.takeHeartbeat(agentId), "fresh session starts with a due heartbeat");
 		});
 		assertEquals(List.of(agents.get(0)), freshSession, "session replacement does not delay first observation");
+	}
+
+	/** Counts looks: bots that rest are looked at a quarter as often, and the tick one stops resting its look is due. */
+	private static void verifyRestingCadence(List<AgentId> candidates) {
+		int normal = MultiplexedServerBridge.DEFAULT_HEARTBEAT_MIN_INTERVAL_TICKS, resting = MultiplexedServerBridge.RESTING_HEARTBEAT_INTERVAL_TICKS;
+		List<AgentId> four = candidates.subList(0, 4);
+		assertEquals(4 * (400 / normal), looks(four, 400, tick -> Set.of()).size(), "four busy bots are looked at every " + normal + " ticks each");
+		assertEquals(4 * (400 / resting), looks(four, 400, tick -> Set.copyOf(four)).size(), "four resting bots are looked at every " + resting + " ticks each");
+		AgentId busy = four.get(1);
+		List<AgentId> mixed = looks(four, 400, tick -> Set.of(four.get(0), four.get(2), four.get(3)));
+		assertEquals(400 / normal, java.util.Collections.frequency(mixed, busy), "a busy bot among resting ones keeps its own pace");
+
+		// One bot, looked at on tick 1: whatever wakes it brings a look no later than it would have come without any rest.
+		AgentId one = four.getFirst();
+		for (int wakes = 2; wakes <= resting + 5; wakes++) {
+			int wakeTick = wakes;
+			int always = firstLookFrom(one, wakeTick, tick -> Set.of());
+			int rested = firstLookFrom(one, wakeTick, tick -> tick < wakeTick ? Set.of(one) : Set.of());
+			assertTrue(rested <= wakeTick + normal && (rested <= always || rested - wakeTick <= normal),
+					"woken on tick " + wakeTick + " it was looked at on tick " + rested + ", without rest on tick " + always);
+			if (wakeTick > 1 + normal && wakeTick <= 1 + resting) assertEquals(wakeTick, rested, "a look that is overdue comes on the waking tick itself");
+		}
+	}
+
+	private static int firstLookFrom(AgentId agent, int from, java.util.function.IntFunction<Set<AgentId>> resting) {
+		List<Integer> ticks = new ArrayList<>();
+		looks(List.of(agent), from + 100, tick -> resting.apply(tick), ticks);
+		return ticks.stream().filter(tick -> tick >= from).findFirst().orElseThrow();
+	}
+
+	private static List<AgentId> looks(List<AgentId> agents, int ticks, java.util.function.IntFunction<Set<AgentId>> resting) {
+		return looks(agents, ticks, resting, new ArrayList<>());
+	}
+
+	private static List<AgentId> looks(List<AgentId> agents, int ticks, java.util.function.IntFunction<Set<AgentId>> resting, List<Integer> atTicks) {
+		MultiplexedServerBridge.ObservationPublication publication = new MultiplexedServerBridge.ObservationPublication(16, 1);
+		Object session = new Object();
+		MultiplexedServerBridge.onSessionAccepted(publication, session);
+		List<AgentId> looked = new ArrayList<>();
+		for (int tick = 1; tick <= ticks; tick++) {
+			int now = tick;
+			publication.scheduleIdleHeartbeat(agents, resting.apply(tick));
+			publication.drain(agentId -> {
+				publication.takeHeartbeat(agentId);
+				publication.publish(agentId, session, observation("00000000-0000-0000-0000-000000000002", 1_000L + now), (ignoredAgent, ignoredPayload) -> true, true);
+				looked.add(agentId);
+				atTicks.add(now);
+			});
+		}
+		return looked;
 	}
 
 	private static void verifyInspectionQueryValidation() {

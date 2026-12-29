@@ -49,12 +49,18 @@ One source tree builds a separate mod JAR for each 26.x drop. The default is 26.
 | `26.3` (default) | 26.3 | 26.3, Fabric API 0.165.0, Carpet 26.3+v260915 | `mineagen-<version>.jar` |
 | `26.4` | 26.4, 26.4.1 | 26.4.1, Fabric API 0.170.1, Carpet 26.4.1+v261219 | `mineagen-<version>+mc26.4.jar` |
 
+Fetch the dependencies for your target, then choose one Gradle command.
+
 ```bash
 ./scripts/fetch-libs.sh 26.2
-./gradlew -Pmc=26.2 check build verifyMixinTargets
+./gradlew -Pmc=26.2 classes testClasses verifyMixinTargets   # compile and check mixin targets
+./gradlew -Pmc=26.2 assemble                                 # package the mod JAR
+./gradlew -Pmc=26.2 build verifyMixinTargets verifyPovPorts  # full Java checks and build
 ```
 
-`gradle/mc/<target>.properties` overrides `gradle.properties` for every project. Minecraft API differences go through per-target shims under `src/compat/<target>/` (`McCompat`, `McClientCompat`, `McBlocks`, `McEntityTypes`, and the test bases), along with the mixins that only one drop needs. The 26.1, 26.2 and 26.4 targets keep their dependency lockfiles under `gradle/locks/<target>/`; the default 26.3 target uses the `gradle.lockfile` in each project. `verifyMixinTargets` (Python 3) checks every mixin's target class, method, `@At`, `@Accessor` and `@Invoker` against that drop's real classes. `verifyPovMixins` then applies them under Fabric. CI runs the full check for all four targets and uploads each target's mod JARs. The Windows release defaults to 26.3; source runtime preparation accepts `-Target` and guards against mixing prepared targets.
+`build` includes `check`. Keep `verifyPovPorts` for 26.1 and 26.2 to check lighting and map visibility. Omit it for 26.3 and 26.4. CI runs server boots, script tests and the 26.3 scripted game separately.
+
+`gradle/mc/<target>.properties` overrides `gradle.properties` for every project. Minecraft API differences go through per-target shims under `src/compat/<target>/` (`McCompat`, `McClientCompat`, `McBlocks`, `McEntityTypes`, and the test bases), along with the mixins that only one drop needs. The 26.1, 26.2 and 26.4 targets keep their dependency lockfiles under `gradle/locks/<target>/`; the default 26.3 target uses the `gradle.lockfile` in each project. `verifyMixinTargets` (Python 3) checks every mixin's target class, method, `@At`, `@Accessor` and `@Invoker` against that drop's real classes. `verifyPovMixins` then applies them under Fabric. CI checks the targets affected by the change and uploads their mod JARs on pushes. The Windows release defaults to 26.3; source runtime preparation accepts `-Target` and guards against mixing prepared targets.
 
 ## Prepare the source-checkout runtime
 

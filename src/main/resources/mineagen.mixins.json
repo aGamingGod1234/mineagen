@@ -43,7 +43,8 @@
     "ServerCommonPacketListenerImplAccessor",
     "FixtureHostMainMixin",
     "FixtureHostDedicatedServerMixin",
-    "FixtureHostMinecraftServerMixin"
+    "FixtureHostMinecraftServerMixin",
+    "MinecraftServerEmptyPauseMixin"
   ],
   "injectors": {
     "defaultRequire": 1

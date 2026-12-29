@@ -1,13 +1,20 @@
 package dev.agaminggod.mineagen.compat;
 
+import com.mojang.brigadier.StringReader;
+import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.arguments.ScoreHolderArgument;
+import net.minecraft.commands.synchronization.ArgumentTypeInfos;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundOpenSignEditorPacket;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.tags.TagKey;
@@ -24,6 +31,22 @@ public final class TestCompat {
 	public static final boolean ANGLES_ROUND_TO_NEAREST = false;
 
 	private TestCompat() {
+	}
+
+	/** Checks of code that only some targets have. */
+	public static int verifyTarget() {
+		return 0;
+	}
+
+	public static Identifier argumentName(ArgumentType<?> argument) {
+		var type = argument == ModelArgument.model()
+				? ModelArgument.networkInfo().unpack(ModelArgument.model()).type()
+				: ArgumentTypeInfos.unpack(argument).type();
+		return BuiltInRegistries.COMMAND_ARGUMENT_TYPE.getKey(type);
+	}
+
+	public static void parseScoreHolder(StringReader reader) throws CommandSyntaxException {
+		ScoreHolderArgument.scoreHolder().parse(reader);
 	}
 
 	public static CommandSourceStack commandSource(CommandSource source, Vec3 position, Vec2 rotation, ServerLevel level, PermissionSet permissions, Component name) {

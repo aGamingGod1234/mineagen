@@ -300,7 +300,7 @@ Memory is its own layer, kept per agent under the coordinator's workspace. It le
 |---|---|---|
 | Notebook | `model-notebook.mjs`, `notebook-action-journal.mjs` | The model's own notes, kept apart from server receipts, saved as a checksummed log |
 | Task memory | `task-memory-store.mjs` | Places, routes, progress, lessons, deaths and trails, through the `taskMemory` tool |
-| Observed memory | `observed-memory-store.mjs` | Where things were seen, in 8-block cells |
+| Observed memory | `observed-memory-store.mjs`, `seen-save.mjs` | Where things were seen, in 8-block cells; each save adds only what changed |
 | Chat | `conversation-memory.mjs` | Chat history, and which messages wake the agent |
 | Experience | `experience-runtime.mjs`, `experience-lessons.mjs`, `experience-store.mjs` | **Flag-gated: `MINEAGEN_EXPERIENCE=lessons`**, off by default. Lessons from death and failure reviews, as rule ids with fixed-vocabulary slots, kept per player profile outside the checkout and carried into later games on other seeds |
 
@@ -399,8 +399,8 @@ flowchart LR
 
 | Workflow | What it runs |
 |---|---|
-| `.github/workflows/coordinator.yml` | The gate, then (unless only docs changed) the offline stake, the contract tests and `npm test` in two shards beside `./gradlew verifyCore`. The required `Coordinator (Linux)` job passes only when all of them pass |
-| `.github/workflows/reliability.yml` | For each of 26.1, 26.2, 26.3 and 26.4: `./gradlew -Pmc=<target> check build verifyMixinTargets` and a live server boot. Windows jobs run only when the `WINDOWS_CI` repository variable is `on` |
+| `.github/workflows/coordinator.yml` | The required Linux check covers privacy and the jobs selected for the change. Shared Java changes on a ready pull request run the Node tests, the build, mixin verification and a live server boot for 26.1, 26.2, 26.3 and 26.4. The scripted game runs on 26.3. |
+| `.github/workflows/reliability.yml` | Windows checks, including package verification for all four targets when requested, run only when the `WINDOWS_CI` repository variable is `on`. |
 | `.github/workflows/release.yml` | On a version tag: builds the mod JARs for every target, checksums them, and adds the Windows package |
 
 ## Tests

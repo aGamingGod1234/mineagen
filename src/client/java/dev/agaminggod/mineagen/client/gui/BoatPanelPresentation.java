@@ -96,7 +96,7 @@ public final class BoatPanelPresentation {
 		return value < 1D ? String.format(Locale.ROOT, "$%.3f", value) : String.format(Locale.ROOT, "$%.2f", value);
 	}
 
-	/** Always Codex, Claude and boat; missing or signed-out rows offer sign-in. */
+	/** Always Codex, Claude and boat; signed-out rows offer sign-in. */
 	public static List<ProviderRow> providerRows(List<AgentControlProvider> scanned, BoatAccount.Status boat) {
 		return List.of(modelRow("codex", find(scanned, "codex")), modelRow("claude", find(scanned, "claude")), boatRow(boat));
 	}
@@ -110,9 +110,11 @@ public final class BoatPanelPresentation {
 		String name = "screen.mineagen.provider." + id;
 		String signIn = "screen.mineagen.provider.sign_in_" + id;
 		String action = "sign_in:" + id;
-		if (row == null) return new ProviderRow(id, name, "screen.mineagen.provider.status.missing", Tone.ERROR, true, action, signIn);
+		// Nothing has looked yet, so a tool that is signed in must not read as signed out.
+		if (row == null) return new ProviderRow(id, name, "screen.mineagen.provider.status.missing", Tone.MUTED, false, action, signIn);
+		// Its sign-in would only fail: there is no program to start.
 		if (Boolean.FALSE.equals(row.installed())) {
-			return new ProviderRow(id, name, "screen.mineagen.provider.status.not_installed", Tone.ERROR, true, action, signIn);
+			return new ProviderRow(id, name, "screen.mineagen.provider.status.not_installed", Tone.ERROR, false, action, signIn);
 		}
 		if (row.installed() == null) return new ProviderRow(id, name, "screen.mineagen.provider.status.checking", Tone.MUTED, false, action, signIn);
 		if (Boolean.FALSE.equals(row.signedIn()) && !row.apiKeySaved()) {

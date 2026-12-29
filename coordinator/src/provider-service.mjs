@@ -361,7 +361,12 @@ export class ProviderService extends EventEmitter {
 		}
 	}
 
-	async reconcile(records) {
+	/**
+	 * Resolves when every provider has settled. A provider that answers while others are still busy is committed at once
+	 * and goes to `onProvider`; its agents can be created, replaced and removed from then on. Anything in doubt (a
+	 * failure, an agent two providers claim, a newer mutation) waits for the final commit, which decides and reports.
+	 */
+	async reconcile(records, { onProvider = null } = {}) {
 		const lifecycleGeneration = this.#lifecycleGeneration;
 		this.#assertActive(lifecycleGeneration);
 		if (!Array.isArray(records)) throw new TypeError('provider reconciliation records must be an array');
@@ -369,8 +374,16 @@ export class ProviderService extends EventEmitter {
 		for (const { controller } of this.#activeReconciliations.values()) controller.abort(providerError('STALE_RECONCILIATION', 'Provider reconciliation was superseded'));
 		const controller = new AbortController();
 		this.#activeReconciliations.set(reconciliationGeneration, { controller });
-		let agentFence = null;
+		const agentFences = new Map();
 		let mutationTokens = [];
+		const releaseAgent = (token) => {
+			const fence = agentFences.get(token.agentId);
+			agentFences.delete(token.agentId);
+			fence.release();
+			if (this.#reconcilingAgents.get(token.agentId) === fence) this.#reconcilingAgents.delete(token.agentId);
+			this.#pruneAgentMutation(token);
+		};
+		let finished = false;
 		try {
 		const availableProviders = [...this.#services.keys()];
 		const groups = new Map(availableProviders.map((provider) => [provider, []]));
@@ -395,9 +408,12 @@ export class ProviderService extends EventEmitter {
 				if (entry !== undefined) blockers.add(entry.promise);
 			}
 		}
-		let releaseAgentFence;
-		agentFence = { promise: new Promise((resolve) => { releaseAgentFence = resolve; }), release: releaseAgentFence };
-		for (const agentId of affectedAgentIds) this.#reconcilingAgents.set(agentId, agentFence);
+		for (const agentId of affectedAgentIds) {
+			const fence = {};
+			fence.promise = new Promise((resolve) => { fence.release = resolve; });
+			agentFences.set(agentId, fence);
+			this.#reconcilingAgents.set(agentId, fence);
+		}
 		mutationTokens = [...affectedAgentIds].map((agentId) => this.#beginAgentMutation(agentId, lifecycleGeneration));
 		const mutationByAgentId = new Map(mutationTokens.map((token) => [token.agentId, token]));
 		await Promise.allSettled([...blockers]);
@@ -412,7 +428,7 @@ export class ProviderService extends EventEmitter {
 			if (profile?.provider !== undefined && affectedByProvider.has(profile.provider)) affectedByProvider.get(profile.provider).add(agentId);
 			else for (const provider of availableProviders) affectedByProvider.get(provider).add(agentId);
 		}
-		const settled = await Promise.all(selectedProviders.map(async (provider) => {
+		const reconcileProvider = async (provider) => {
 			try {
 				return { provider, result: await this.#execute(provider, () => this.#services.get(provider).reconcile(groups.get(provider), {
 					signal: controller.signal,
@@ -426,12 +442,66 @@ export class ProviderService extends EventEmitter {
 			} catch (error) {
 				return { provider, error };
 			}
+		};
+		const contested = contestedProviders(this.#assignments, groups);
+		const awaited = new Set(selectedProviders);
+		const handedOver = new Set();
+		const handOver = async (provider, result) => {
+			const catalog = await this.catalog.refresh({ providers: [provider] });
+			// The last provider keeps nobody waiting: the final commit takes it.
+			if (finished || awaited.size === 1) return;
+			this.#assertReconciliationCurrent(reconciliationGeneration, lifecycleGeneration);
+			const tokens = [...affectedByProvider.get(provider)].map((agentId) => mutationByAgentId.get(agentId));
+			if (tokens.some((token) => !this.#acceptsAgentMutation(token))) return;
+			this.#commitRoster([{ provider, result }], groups, (assigned) => assigned !== provider);
+			awaited.delete(provider);
+			handedOver.add(provider);
+			this.#recordLive(provider, 'reconcile');
+			// An agent without a known provider counts for all of them and stays fenced to the end.
+			for (const token of tokens) if (!selectedProviders.some((other) => other !== provider && affectedByProvider.get(other).has(token.agentId))) releaseAgent(token);
+			onProvider({ provider, valid: result.valid ?? [], invalid: result.invalid ?? [], catalog });
+		};
+		const settled = await Promise.all(selectedProviders.map(async (provider) => {
+			const outcome = await reconcileProvider(provider);
+			if (outcome.error !== undefined) awaited.delete(provider);
+			else if (onProvider !== null && selectedProviders.length > 1 && !contested.has(provider)) {
+				void handOver(provider, outcome.result).catch(() => { /* the final commit checks again and reports */ });
+			}
+			return outcome;
 		}));
 		this.#assertReconciliationCurrent(reconciliationGeneration, lifecycleGeneration);
+		const failures = settled.filter(({ error }) => error !== undefined);
+		const catalog = await this.catalog.refresh({ providers: selectedProviders, fallbackProviders: failures.map(({ provider }) => provider) });
+		this.#assertReconciliationCurrent(reconciliationGeneration, lifecycleGeneration);
+		// An agent handed over already may have changed since then; that is no longer this reconciliation's business.
+		if (mutationTokens.some((token) => agentFences.has(token.agentId) && !this.#acceptsAgentMutation(token))) throw providerError('STALE_RECONCILIATION', 'Provider reconciliation session mutations were superseded');
+		finished = true;
+		const remaining = settled.filter(({ provider }) => !handedOver.has(provider));
+		this.#commitRoster(remaining, groups, (assigned) => handedOver.has(assigned));
+		for (const { provider, result } of remaining) if (result !== undefined) this.#recordLive(provider, 'reconcile');
+		return {
+			valid: settled.flatMap(({ result }) => result?.valid ?? []),
+			invalid: [
+				...settled.flatMap(({ result }) => result?.invalid ?? []),
+				...failures.flatMap(({ provider, error }) => groups.get(provider).map((profile) => providerFailure(profile, error))),
+			],
+			removed: settled.flatMap(({ result }) => result?.removed ?? []),
+			catalog,
+			recovery: this.recoverySnapshot(),
+		};
+		} finally {
+			finished = true;
+			for (const token of mutationTokens) if (agentFences.has(token.agentId)) releaseAgent(token);
+			this.#activeReconciliations.delete(reconciliationGeneration);
+		}
+	}
+
+	/** Replaces the sessions of the settled providers with what they answered; those of a provider that `keeps` accepts stay. */
+	#commitRoster(settled, groups, keeps) {
 		const previousAssignments = this.#assignments;
 		const previousAgents = this.#acceptedAgents;
-		const nextAssignments = new Map();
-		const nextAgents = new Map();
+		const nextAssignments = new Map([...previousAssignments].filter(([, { provider }]) => keeps(provider)));
+		const nextAgents = new Map([...previousAgents].filter(([agentId]) => nextAssignments.has(agentId)));
 		for (const { provider, result, error } of settled) {
 			if (error !== undefined) {
 				const desiredAgentIds = new Set(groups.get(provider).map(({ agentId }) => agentId));
@@ -464,29 +534,8 @@ export class ProviderService extends EventEmitter {
 				if (agent !== null && agent !== undefined) nextAgents.set(normalized.agentId, agent);
 			}
 		}
-		const failures = settled.filter(({ error }) => error !== undefined);
-		const catalog = await this.catalog.refresh({ providers: selectedProviders, fallbackProviders: failures.map(({ provider }) => provider) });
-		this.#assertReconciliationCurrent(reconciliationGeneration, lifecycleGeneration);
-		if (mutationTokens.some((token) => !this.#acceptsAgentMutation(token))) throw providerError('STALE_RECONCILIATION', 'Provider reconciliation session mutations were superseded');
 		this.#assignments = nextAssignments;
 		this.#acceptedAgents = nextAgents;
-		for (const { provider, result } of settled) if (result !== undefined) this.#recordLive(provider, 'reconcile');
-		return {
-			valid: settled.flatMap(({ result }) => result?.valid ?? []),
-			invalid: [
-				...settled.flatMap(({ result }) => result?.invalid ?? []),
-				...failures.flatMap(({ provider, error }) => groups.get(provider).map((profile) => providerFailure(profile, error))),
-			],
-			removed: settled.flatMap(({ result }) => result?.removed ?? []),
-			catalog,
-			recovery: this.recoverySnapshot(),
-		};
-		} finally {
-			agentFence?.release();
-			if (agentFence !== null) for (const [agentId, entry] of this.#reconcilingAgents) if (entry === agentFence) this.#reconcilingAgents.delete(agentId);
-			for (const token of mutationTokens) this.#pruneAgentMutation(token);
-			this.#activeReconciliations.delete(reconciliationGeneration);
-		}
 	}
 
 	async #execute(provider, operation, boundary, { recordSuccess = true, outcomeIdentity = boundary, acceptResult = () => true, onStaleResult = null, onStaleError = null } = {}) {
@@ -1024,6 +1073,13 @@ function normalizeProviderSelection(values, services, { defaultToAll }) {
 		if (!selected.includes(provider)) selected.push(provider);
 	}
 	return selected;
+}
+
+/** Providers with an agent that another provider claims too: which one keeps it is only known when all have settled. */
+function contestedProviders(assignments, groups) {
+	const claims = new Map([...assignments].map(([agentId, { provider }]) => [agentId, new Set([provider])]));
+	for (const [provider, records] of groups) for (const { agentId } of records) claims.set(agentId, (claims.get(agentId) ?? new Set()).add(provider));
+	return new Set([...claims.values()].filter((providers) => providers.size > 1).flatMap((providers) => [...providers]));
 }
 
 function profilesMatch(left, right) {

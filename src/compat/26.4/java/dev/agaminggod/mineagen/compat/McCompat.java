@@ -40,6 +40,10 @@ public final class McCompat {
 	private McCompat() {
 	}
 
+	/** The server holds the debug-world flag from 26.4 onwards. */
+	public static boolean isDebugWorld(ServerLevel level) {
+		return level.getServer() != null && level.getServer().getWorldData().isDebugWorld();
+	}
 
 	public static void setPermanentlyInvulnerable(Entity entity, boolean invulnerable) {
 		entity.setPermanentlyInvulnerable(invulnerable);

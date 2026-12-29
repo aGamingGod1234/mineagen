@@ -2,7 +2,7 @@ import path from 'node:path';
 import { environmentValue } from './provider-environment.mjs';
 import { rememberCredential } from './provider-key-redaction.mjs';
 import { visibleToolResult } from './player-visible-facts.mjs';
-import { CodexStdioTransport, CodexProtocolError, codexTurnError, isCodexAllowanceError, listCodexModels } from './codex-app-server.mjs';
+import { CodexStdioTransport, CodexProtocolError, codexTurnError, isCodexAllowanceError, isCodexRefusal, listCodexModels } from './codex-app-server.mjs';
 import { presentFailures, toolErrorResult } from './failure-schema.mjs';
 import { DEFAULT_AGENT_CAP, DEFAULT_SERVICE_TIER } from './constants.mjs';
 import { ModelCatalogCache } from './model-catalog-cache.mjs';
@@ -750,7 +750,7 @@ export class SharedCodexAgent {
 				...(collector.compaction ? { compaction: true } : {}),
 				...(isRateLimitError(error) ? { rateLimited: true } : {}),
 			});
-			if (['PLANNING_TIMEOUT', 'TURN_OUTPUT_LIMIT', 'PROVIDER_SETTINGS_MISMATCH'].includes(error?.code)) {
+			if (error?.providerRefused || ['PLANNING_TIMEOUT', 'TURN_OUTPUT_LIMIT', 'PROVIDER_SETTINGS_MISMATCH'].includes(error?.code)) {
 				try { await this.interrupt(); } catch { /* original timeout remains authoritative */ }
 			}
 			throw error;
@@ -1054,7 +1054,7 @@ export class SharedCodexAgent {
 			if (result.emptyReply && result.toolCalls === 0) this.#observationViews.forgetEventView();
 			return result;
 		} catch (error) {
-			if (['PLANNING_TIMEOUT', 'PROVIDER_SETTINGS_MISMATCH', 'TURN_NOTIFICATION_OVERFLOW', 'TOOL_RESPONSE_DELIVERY_FAILED'].includes(error?.code)) {
+			if (error?.providerRefused || ['PLANNING_TIMEOUT', 'PROVIDER_SETTINGS_MISMATCH', 'TURN_NOTIFICATION_OVERFLOW', 'TOOL_RESPONSE_DELIVERY_FAILED'].includes(error?.code)) {
 				// Overflow abandons collection, not the provider turn.
 				try { await this.interrupt(); } catch {}
 			}
@@ -1273,6 +1273,14 @@ export class SharedCodexAgent {
 	}
 }
 
+/**
+ * Codex says it was refused five times in a row and starts the next of five more rounds. The turn ends here instead: a
+ * busy provider gets 5 calls from us and not 30, and the next try comes after the wait all bots share.
+ */
+function codexStillRefused(method, params) {
+	return method === 'error' && params?.willRetry === true && isCodexRefusal(params.error?.codexErrorInfo ?? null);
+}
+
 function createTurnCollector(transport, threadId, maxDecisionBytes, onVerbose) {
 	const reasoning = new Map();
 	let expectedTurnId = null;
@@ -1324,11 +1332,10 @@ function createTurnCollector(transport, threadId, maxDecisionBytes, onVerbose) {
 		}
 		if (method === 'thread/tokenUsage/updated') tokens = codexTokenUsage(params?.tokenUsage?.last);
 		if (method === 'thread/compacted' || method === 'item/completed' && params?.item?.type === 'contextCompaction') compaction = true;
+		if (codexStillRefused(method, params)) rejectPromise(codexTurnError(params.error, 'Codex turn refused'));
 		if (method === 'turn/completed') {
 			if (params?.turn?.status === 'failed') {
-				const error = new CodexProtocolError('TURN_FAILED', params.turn.error?.message ?? 'Codex turn failed');
-				error.codexErrorInfo = params.turn.error?.codexErrorInfo ?? null;
-				rejectPromise(error);
+				rejectPromise(codexTurnError(params.turn.error, 'Codex turn failed'));
 			}
 			else if (lastMessage === null && streamedMessage.length === 0) rejectPromise(new CodexProtocolError('MISSING_AGENT_MESSAGE', 'Codex turn completed without an agent message'));
 			else resolvePromise(lastMessage ?? streamedMessage);
@@ -1791,6 +1798,11 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 			return;
 		}
 		if (params?.threadId !== threadId || expectedTurnId === null || notificationTurnId(params) !== expectedTurnId) return;
+		if (codexStillRefused(method, params) && !settled && completionStatus === null) {
+			settled = true;
+			rejectPromise(codexTurnError(params.error, 'Codex native turn refused'));
+			return;
+		}
 		onProviderActivity();
 		if (['item/agentMessage/delta', 'item/reasoning/summaryTextDelta'].includes(method) && typeof params.delta === 'string') {
 			if (method === 'item/agentMessage/delta') {

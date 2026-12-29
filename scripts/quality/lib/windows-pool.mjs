@@ -109,9 +109,10 @@ export function windowsBatchDir(root, batchName, runId = `${process.pid}-${rando
 const psQuote = text => `'${String(text).replace(/'/g, "''")}'`;
 const encode = script => Buffer.from(script, 'utf16le').toString('base64');
 
-function run(command, args, { timeoutMs = 10 * 60_000, label = args.at(-1) } = {}) {
+function run(command, args, { timeoutMs = 10 * 60_000, label = args.at(-1), signal } = {}) {
 	return new Promise((resolve, reject) => {
-		execFile(command, args, { timeout: timeoutMs, maxBuffer: 64 * 2 ** 20, windowsHide: true }, (error, stdout, stderr) => {
+		signal?.throwIfAborted();
+		execFile(command, args, { timeout: timeoutMs, maxBuffer: 64 * 2 ** 20, windowsHide: true, signal }, (error, stdout, stderr) => {
 			if (error) reject(new Error(`${command} ${label} failed (${error.code ?? error.signal}): ${String(stderr || stdout).trim().split('\n').slice(-3).join(' ').slice(0, 400)}`));
 			else resolve(String(stdout).replace(/\r/g, ''));
 		});
@@ -126,7 +127,7 @@ export function powershell(host, script, options) {
 	return run('ssh', [...SSH, host, `powershell -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand ${encode(body)}`], { label: host, ...options });
 }
 const upload = (host, local, remotePath) => run('scp', ['-q', ...SSH, local, `${host}:${remotePath}`], { timeoutMs: 15 * 60_000 });
-const download = (host, remotePath, local) => run('scp', ['-q', ...SSH, `${host}:${remotePath}`, local], { timeoutMs: 15 * 60_000 });
+const download = (host, remotePath, local, { signal } = {}) => run('scp', ['-q', ...SSH, `${host}:${remotePath}`, local], { timeoutMs: 15 * 60_000, signal });
 
 /**
  * The pool room-batch-run.mjs drives. hosts from parseWindowsHosts; bundle: { codeTar, helper, jars: {arm: localPath},
@@ -307,9 +308,9 @@ $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($r.ProcessId)"
 		},
 		// Let SSH errors propagate so the runner keeps its silence grace period instead of treating a hiccup as a dead PC.
 		async alive(vm) { return /ok/.test(await runPs(vm.host, `'ok'`, { timeoutMs: 60_000 })) ? true : null; },
-		async fetch(vm, room, roomsDir) {
-			await runPs(vm.host, `Set-Location -LiteralPath ${psQuote(vm.outDir)}; tar ${PACK_EXCLUDES.map(item => `--exclude=${psQuote(item)}`).join(' ')} -czf ${psQuote(`${room}.tgz`)} ${psQuote(room)}; if ($LASTEXITCODE -ne 0) { throw "tar exited $LASTEXITCODE" }`);
-			return stageRoom({ roomsDir, room, download: local => runDownload(vm.host, `${vm.outDir}/${room}.tgz`, local) });
+		async fetch(vm, room, roomsDir, { signal } = {}) {
+			await runPs(vm.host, `Set-Location -LiteralPath ${psQuote(vm.outDir)}; tar ${PACK_EXCLUDES.map(item => `--exclude=${psQuote(item)}`).join(' ')} -czf ${psQuote(`${room}.tgz`)} ${psQuote(room)}; if ($LASTEXITCODE -ne 0) { throw "tar exited $LASTEXITCODE" }`, { signal });
+			return stageRoom({ roomsDir, room, signal, download: local => runDownload(vm.host, `${vm.outDir}/${room}.tgz`, local, { signal }) });
 		},
 		async keepAlive() {},
 		// runBatch starts no room on this worker from then on, and stops and re-queues the one it plays.

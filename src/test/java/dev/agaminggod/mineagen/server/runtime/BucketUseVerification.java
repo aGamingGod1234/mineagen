@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime;
 
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.perception.LavaSpread;
+import dev.agaminggod.mineagen.server.perception.RegistryIds;
 import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
@@ -25,6 +26,15 @@ public final class BucketUseVerification {
 
 	public static int verify() {
 		assertions = 0;
+		// 26.4 gives a source and its flow the same Fluid object. Caching either name must leave the other intact.
+		for (var block : java.util.List.of(Blocks.WATER, Blocks.LAVA)) {
+			String name = block == Blocks.WATER ? "water" : "lava";
+			FluidState still = block.defaultBlockState().getFluidState();
+			FluidState stream = block.defaultBlockState().setValue(LiquidBlock.LEVEL, 2).getFluidState();
+			check(RegistryIds.fluidId(stream).equals("minecraft:flowing_" + name), "a stream is named as flowing " + name);
+			check(RegistryIds.fluidId(still).equals("minecraft:" + name), "a source keeps its own name for " + name);
+			check(RegistryIds.fluidId(stream).equals("minecraft:flowing_" + name), "the cached stream stays distinct from its source");
+		}
 		Item empty = Items.BUCKET, water = Items.WATER_BUCKET;
 		BlockPos source = new BlockPos(78, 40, 112), obsidian = new BlockPos(79, 40, 112);
 		// Lava cast beside its water coolant: from the far side, the fresh obsidian hides the water's center.

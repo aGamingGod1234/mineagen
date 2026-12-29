@@ -25,6 +25,7 @@ import java.util.function.Predicate;
  */
 public final class GameThreadWaitVerification {
 	private static final String SAVED = "Minecraft reads this small file once after a start, at the first use, and keeps it in memory";
+	private static final String MIGRATED = "once in the life of a bot from an early version: its progress must lie under its new name before its old body goes";
 	/** Right as they are. A place allows everything at and below it, "place > call" only that call, "lock X" the wait for that lock. */
 	private static final Map<String, String> ALLOWED = Map.ofEntries(
 			Map.entry("AgentServerRuntime.start", "the server starts, nobody plays yet"),
@@ -38,6 +39,10 @@ public final class GameThreadWaitVerification {
 			Map.entry("DurableActionJournal.recoverFailedAppend", "after a failed write"),
 			Map.entry("lock JournalDiskSync.file", "only that rewrite and closing the record wait for a running force"),
 			Map.entry("RouteMemory.finishWrites", "saves at the stop"),
+			Map.entry("GoneForGood.clear", "deletes Mineagen's files when the server has stopped, after /mineagen removeall confirm"),
+			Map.entry("RouteMemory.awaitWrites", "only after 'save-all flush', whose word is that everything lies on the disk when it answers; Minecraft waits for its own files in the same command"),
+			Map.entry("OfflineAgentPlayers.stageConnectedLegacyMigration", MIGRATED),
+			Map.entry("OfflineAgentPlayers.completeConnectedLegacyMigration", MIGRATED),
 			Map.entry("CoordinatorProcessSupervisor.terminateForShutdown", "ends the AI side's process at the stop"),
 			Map.entry("CoordinatorProcessSupervisor.OwnedProcessChild.isAlive", "only tests start the AI side this way"),
 			Map.entry("CoordinatorProcessSupervisor.OwnedMaintenanceWorker.close", "ends its own thread at the stop"),
@@ -57,19 +62,11 @@ public final class GameThreadWaitVerification {
 	private static final String BRIDGE = "when the link to the AI side is set up: at the start, when its port or secret changed, and at each new try after a failed one: ";
 	/** Not right, but known, with how often it happens. Take a mended one off; one that no longer waits does not fail here. */
 	private static final Map<String, String> KNOWN = Map.ofEntries(
-			Map.entry("CoordinatorProcessOwnership.sameStart", "every tick, except on Windows: asks the system when the AI side's process began"),
-			Map.entry("RouteMemory.awaitWrites", "after 'save-all flush': up to 30 s for the walked ways of every player"),
-			Map.entry("RouteMemory.load", "a player's first tick on this server start: reads their walked ways"),
 			Map.entry("Watcher.appendRaw", "with the watch switch on, which only tests use: at every episode and danger row"),
 			Map.entry("AgentServerRuntime.explicitSecretObservation", "a server whose AI side is started by hand: every tick asks for the date of the secret's file"),
 			Map.entry("VoiceSubsystemRuntime.legacyConfiguration", "the voice side starts, and again at growing pauses while its secret is missing"),
-			Map.entry("CoordinatorProcessSupervisor.isPackageRoot", "each time the AI side's settings are looked over: where it is installed"),
 			Map.entry("CoordinatorProcessSupervisor.configureSharedVoiceEndpoint", "the AI side's settings were read anew"),
 			Map.entry("CoordinatorProcessSupervisor.acceptOwnedDependencyFingerprint", "a new AI side was found good, or was rolled back"),
-			Map.entry("AgentPlayerNameReservations.hasArtifacts", "somebody makes a bot: asks for up to 14 files"),
-			Map.entry("OfflineAgentPlayers.copyIdentityFile", "once for a bot of an old version"),
-			Map.entry("OfflineAgentPlayers.stageConnectedLegacyMigration", "once for a bot of an old version"),
-			Map.entry("OfflineAgentPlayers.completeConnectedLegacyMigration", "once for a bot of an old version"),
 			Map.entry("MultiplexedServerBridge.defaultActionJournal", BRIDGE + "reads the whole order record"),
 			Map.entry("MultiplexedServerBridge.readSecret", BRIDGE + "reads the secret's file"),
 			Map.entry("MultiplexedServerBridge.start", BRIDGE + "opens the port"),
@@ -77,47 +74,15 @@ public final class GameThreadWaitVerification {
 	);
 	/** Ask Minecraft whether ground is there and then look at it, which stops the game while that ground is still being made. Each is one single call, so whatever is new beside or below it is still named. */
 	private static final Set<String> KNOWN_GROUND = Set.of(
-			"AdvancedInteractionService.requireBlockPreflight > ServerLevel.hasChunkAt",
-			"AgentManager.findRecoverySpawn > ServerLevel.getChunk",
-			"AgentManager.recoveryColumn > ServerLevel.getHeightmapPos",
-			"BreakExposureEvidence.capture > LevelReader.hasChunkAt",
-			"DeathSiteSight.facts > ServerLevel.hasChunkAt",
-			"EdgeExposure.glance > Level.hasChunkAt",
-			"FailureBlocker.blocker > Level.isLoaded",
-			"FarSight.Sight.loadedPath > ServerLevel.hasChunkAt",
-			"FurnaceMemory.probe > ServerLevel.hasChunkAt",
-			"HearingPerception.mood > ServerLevel.hasChunkAt",
-			"MinecraftNavigationWorld.acquiredState > ServerLevel.hasChunk",
-			"ObservationVisibility.hasLoadedSightPath > LevelReader.hasChunkAt",
-			"ObservationVisibility.hasLoadedSightPath > ServerLevel.hasChunkAt",
-			"PlayerTextInteraction.writeSign > ServerLevel.hasChunkAt",
-			"PortalFrameSight.observe > ServerLevel.hasChunkAt",
 			"ReadyChunks.pending > Level.hasChunkAt",
 			"ReadyChunks.ready > Level.hasChunk",
 			"ReadyChunks.ready > Level.hasChunkAt",
 			"ReadyChunks.state > ServerLevel.hasChunkAt",
-			"SeenTerrain.1.live > ServerLevel.hasChunk",
-			"SeenTerrain.feel > ServerLevel.hasChunk",
-			"ServerActionExecutor.hiddenBreakTargetMessage > Level.isLoaded",
-			"ServerActionExecutor.interactBlock > ServerLevel.hasChunkAt",
 			"ServerDigController.plan > ServerLevel.getHeight",
-			"ServerEscapeController.connectedWater > Level.isLoaded",
-			"ServerEscapeController.standable > Level.isLoaded",
-			"ServerObservationCollector.blocks > ServerLevel.hasChunkAt",
 			"ServerObservationCollector.collect > ServerLevel.getHeight",
-			"ServerObservationCollector.hasLoadedChunk > ServerLevel.hasChunkAt",
-			"ServerObservationCollector.inspectionSection > ServerLevel.hasChunkAt",
-			"ServerObservationCollector.rawSpatialObservation > ServerLevel.hasChunkAt",
-			"ServerObservationCollector.sightedNow > ServerLevel.hasChunkAt",
 			"ServerObservationCollector.skyOpenAt > Level.getHeight",
-			"ServerObservationCollector.spatialObservation > ServerLevel.hasChunkAt",
 			"ServerRestController.underground > ServerLevel.getHeight",
-			"ServerSpawnerHoldController.inViewFortressSpawner > ServerLevel.hasChunkAt",
-			"ServerSpawnerHoldController.seenFortressSpawner > ServerLevel.hasChunkAt",
-			"ServerTravelController.trailGround > Level.hasChunkAt",
-			"SightedFeatures.sample > ServerLevel.getHeight",
-			"SightedFeatures.sample > ServerLevel.hasChunkAt",
-			"VoidColumn.below > Level.hasChunkAt"
+			"SightedFeatures.sample > ServerLevel.getHeight"
 	);
 
 	private static final Set<String> ALWAYS = Set.of("java/nio/file/Files", "java/io/FileInputStream", "java/io/FileOutputStream",

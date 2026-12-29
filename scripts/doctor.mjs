@@ -61,7 +61,7 @@ export function exportLine(name, value) {
 	return `export ${name}='${String(value).replaceAll("'", `'\\''`)}'`;
 }
 
-/** Every libs/ JAR a checksum file names, for all three Minecraft targets, with its state. */
+/** Every libs/ JAR a checksum file names, for all Minecraft targets, with its state. */
 export function libsState(root) {
 	const libs = path.join(root, 'libs');
 	return readdirSync(libs).filter(name => /^checksums.*\.sha256$/.test(name)).sort().flatMap(sums =>

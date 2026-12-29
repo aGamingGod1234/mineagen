@@ -19,6 +19,11 @@ public final class McClientCompat {
 	private McClientCompat() {
 	}
 
+	/** Where this version keeps the switch that lets a world's host use operator commands. */
+	public static String allowCheats(boolean hardcore) {
+		return "Press Esc, Open to LAN, turn on Allow Cheats and start it.";
+	}
+
 	public static final InputConstants.Type KEYBOARD = InputConstants.Type.KEYSYM;
 
 	/** Before 26.3 the HUD blinks the hearts while invulnerableTime is positive. */
