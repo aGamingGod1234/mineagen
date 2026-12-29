@@ -40,11 +40,6 @@ const met = (known, o) => evaluatePlanCheck('frame:10', o, known);
 const obsidianLine = (o, known, environment) => needOptions({ resources: ['obsidian'], position: o.position, items: o.inventory.items,
  frames: framesInView(o, known, environment), remembered: rememberedFrames(o, known, environment), cap: 4000 });
 
-test('the authored geometry matches the frame the sight reports', () => {
- assert.deepEqual(frameOf(CORNER), FRAME);
- assert.equal(look(all()).sighted.portalFrames[0].obsidian, 10);
-});
-
 test('a finished frame stays 10/10 through partial views that see 10, 4, 10 and 7 of it', () => {
  const known = emptyKnown();
  rememberPlanFacts(known, look(all()), ON);

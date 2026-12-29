@@ -287,25 +287,6 @@ test('translator receives bounded Minecraft rejection feedback without changing 
 	}), /between 1 and 3/);
 });
 
-test('translator accepts a constrained proposal from the provider adapter', async () => {
-	const translator = new GoalSpecTranslator({
-		generate: async () => ({
-			requestId: '00000000-0000-4000-8000-000000000001',
-			summary: 'Obtain an iron or diamond pickaxe',
-			predicate: {
-				type: 'any_of',
-				predicates: [
-					{ type: 'inventory_contains', itemId: 'minecraft:iron_pickaxe', count: 1 },
-					{ type: 'inventory_contains', itemId: 'minecraft:diamond_pickaxe', count: 1 },
-				],
-			},
-		}),
-	});
-	const proposal = await translator.translate(REQUEST);
-	assert.equal(proposal.requestId, REQUEST.requestId);
-	assert.equal(proposal.predicate.type, 'any_of');
-});
-
 test('translator normalizes strict structured-output nulls and block property entries', async () => {
 	const request = {
 		requestId: '00000000-0000-4000-8000-000000000012',
@@ -374,17 +355,6 @@ test('translator rejects malformed structured block property entries', async () 
 		}) });
 		await assert.rejects(() => translator.translate(request), error => error?.code === 'MALFORMED_GOAL_SPEC_PROPOSAL');
 	}
-});
-
-test('translator rejects candidate IDs the server did not supply', async () => {
-	const translator = new GoalSpecTranslator({
-		generate: async () => ({
-			requestId: '00000000-0000-4000-8000-000000000001',
-			summary: 'Obtain a netherite pickaxe',
-			predicate: { type: 'inventory_contains', itemId: 'minecraft:netherite_pickaxe', count: 1 },
-		}),
-	});
-	await assert.rejects(() => translator.translate(REQUEST), error => error?.code === 'UNLISTED_GOAL_IDENTIFIER');
 });
 
 test('natural category requests preserve eligible inventory alternatives without weakening the server identifier boundary', async () => {

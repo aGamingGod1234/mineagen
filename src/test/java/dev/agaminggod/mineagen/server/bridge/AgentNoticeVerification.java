@@ -43,7 +43,7 @@ public final class AgentNoticeVerification {
 		verifyStrictSchema();
 		verifyChatPresentation();
 		verifyNoticeIsAcceptedForIdleAndUnknownAgents();
-		return 34;
+		return 36;
 	}
 
 	private static void verifyStrictSchema() {
@@ -95,6 +95,11 @@ public final class AgentNoticeVerification {
 		assertEquals("[Claude Sonnet 5.5] My AI can't answer right now.",
 				AgentChatReporter.noticeFor(false, false, "Claude Sonnet 5.5", "claude", "warning", "PROVIDER_ACCOUNT_PROBLEM", details).getString(),
 				"a person who is no operator reads none of it");
+		String blocked = "Codex has no usage left right now. I'll carry on by myself when it's back.";
+		assertEquals("[Ada] " + blocked, AgentChatReporter.noticeFor(false, true, "Ada", "codex", "warning", "PROVIDER_BLOCKED", blocked).getString(),
+				"an operator reads why the bot stands still, as written");
+		assertEquals("[Ada] My AI can't answer right now.", AgentChatReporter.noticeFor(false, false, "Ada", "codex", "warning", "PROVIDER_BLOCKED", blocked).getString(),
+				"another player reads that it can't answer");
 	}
 
 	private static void verifyNoticeIsAcceptedForIdleAndUnknownAgents() {

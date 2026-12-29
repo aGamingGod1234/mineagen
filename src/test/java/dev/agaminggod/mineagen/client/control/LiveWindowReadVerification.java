@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.client.control;
 
 import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertThrows;
 import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 
 import com.google.gson.JsonArray;
@@ -43,12 +44,17 @@ public final class LiveWindowReadVerification {
 	}
 
 	public static int verify() {
-		int[] checks = { 0 };
+		StringBuilder repeated = new StringBuilder("abcabcabc");
+		assertThrows(AssertionError.class, () -> olderStart(repeated, "", 6), "a blank redraw fails immediately");
+		assertThrows(AssertionError.class, () -> olderStart(repeated, "ab", 6), "a redraw cannot skip a line");
+		assertEquals(3, olderStart(repeated, "abc", 6), "the nearest earlier copy continues the log");
+		int[] checks = { 3 };
 		try {
 			SwingUtilities.invokeAndWait(() -> {
 				Function<String, String> names = LiveAgentWindows.names;
 				Map<String, Object> before = new HashMap<>();
-				String[] fields = { "latest", "roster", "lastSnapshot", "receivedAt", "displayName", "provider", "selected", "waitingStatus", "detailText", "graph" };
+				String[] fields = { "latest", "roster", "lastSnapshot", "receivedAt", "displayName", "provider", "selected",
+						"waitingStatus", "detailText", "graph", "terminalHits", "planHits" };
 				try {
 					for (String field : fields) before.put(field, field(field).get(null));
 					LiveAgentWindows.names = id -> "Bot " + id;
@@ -65,6 +71,14 @@ public final class LiveWindowReadVerification {
 			throw new AssertionError(exception);
 		}
 		return checks[0];
+	}
+
+	/** The last match before the part already read must reach that part, even for repeated lines. */
+	private static int olderStart(StringBuilder all, String shown, int boundary) {
+		assertTrue(!shown.isEmpty(), "scrolling back must show log text");
+		int start = all.lastIndexOf(shown, boundary - 1);
+		assertTrue(start >= 0 && start + shown.length() >= boundary, "a notch back shows older lines without a gap");
+		return start;
 	}
 
 	private static java.lang.reflect.Field field(String name) throws ReflectiveOperationException {
@@ -138,7 +152,11 @@ public final class LiveWindowReadVerification {
 		/** What can be read. Only bots' cards, from {@code cards} down, may be cut off: they can be scrolled. */
 		private List<DrawnText.Text> read(JPanel panel, IntSupplier cards) {
 			DrawnText paper = new DrawnText(width, height);
-			panel.paint(paper);
+			try {
+				panel.paint(paper);
+			} finally {
+				paper.dispose();
+			}
 			List<DrawnText.Text> texts = new ArrayList<>(paper.texts());
 			for (DrawnText.Text text : texts) {
 				if (!text.whole() && text.place().getMaxY() <= cards.getAsInt()) throw new AssertionError(at("\"" + text.words() + "\" can be read whole, at " + text.place()));
@@ -221,16 +239,11 @@ public final class LiveWindowReadVerification {
 				List<DrawnText.Text> back = read(terminal, strip);
 				assertTrue(back.stream().anyMatch(text -> text.words().startsWith("Scrolled back")), at("the window says it is scrolled back"));
 				String shown = lines(back, bottom, tags);
-				int start = all.indexOf(shown);
-				int more = -1;
-				// Where the older part goes on with what was already read.
-				for (int from = start; from >= 0; from = all.indexOf(shown, from + 1)) if (from < all.length() - seen.length() && from + shown.length() >= all.length() - seen.length()) more = from;
-				assertTrue(more >= 0, at("a notch back shows older lines without a gap"));
-				seen = all.substring(more);
+				seen = all.substring(olderStart(all, shown, all.length() - seen.length()));
 			}
 			for (int notch = 0; notch < notches; notch++) wheel(terminal, 1);
 			assertEquals(newest, lines(read(terminal, strip), bottom, tags), at("turning the wheel back ends at the newest line"));
-			return 8 + notches + cards;
+			return 8 + 4 * notches + cards;
 		}
 
 		private void heading(DrawnText.Text text, String start) {
@@ -296,7 +309,7 @@ public final class LiveWindowReadVerification {
 				throw new AssertionError(exception);
 			}
 			assertTrue(found > 0, at("at least one bot's card can be clicked"));
-			return found;
+			return found + 1;
 		}
 
 		/** The plan window: steps as cards, each right of or in a lower row than what it needs first. */
@@ -351,7 +364,7 @@ public final class LiveWindowReadVerification {
 			}
 			if (count == 0) {
 				assertTrue(texts.stream().anyMatch(text -> text.words().equals("Waiting for the agent's plan")), at("the window waits for a plan"));
-				return 7;
+				return 8;
 			}
 			assertTrue(LiveAgentWindows.detailText().startsWith("Select a step."), at("nothing is picked at first"));
 			Map<String, DrawnText.Text> cards = new HashMap<>();
@@ -361,9 +374,11 @@ public final class LiveWindowReadVerification {
 				assertEquals(1, found.size(), at("one card says " + first));
 				cards.put(step.get("id").getAsString(), found.getFirst());
 			}
+			int dependencies = 0;
 			for (JsonObject step : steps) {
 				DrawnText.Text card = cards.get(step.get("id").getAsString());
 				for (var needed : step.getAsJsonArray("dependsOn")) {
+					dependencies++;
 					DrawnText.Text before = cards.get(needed.getAsString());
 					assertTrue(before.place().getX() < card.place().getX() || before.place().getMaxY() < card.place().getY(),
 							at(card.words() + " stands after " + before.words()));
@@ -393,7 +408,7 @@ public final class LiveWindowReadVerification {
 							&& text.place().getMaxY() < graph.getY() + graph.getHeight())
 					.sorted(Comparator.comparingDouble((DrawnText.Text text) -> text.place().getY())).map(text -> text.words().replace(" ", "")).collect(Collectors.joining());
 			assertTrue(beside.length() > 20 && cut(beside, told), at("the details beside the plan: " + beside));
-			return 9 + 4 * count;
+			return 9 + 4 * count + dependencies;
 		}
 
 		private static String says(JsonObject step) {

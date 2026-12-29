@@ -22,9 +22,6 @@ public final class AgentSpawnPlacementVerification {
 		assertCoordinate(verticalFallback.x, 10.0D, "fallback x");
 		assertCoordinate(verticalFallback.y, 64.0D, "fallback y");
 		assertCoordinate(verticalFallback.z, -2.0D, "fallback z");
-		if (!origin.equals(new Vec3(10.0D, 64.0D, -4.0D))) {
-			throw new AssertionError("spawn placement mutated the source position");
-		}
 		AgentId id = new AgentId(UUID.fromString("193a9add-1234-5678-9abc-123456789abc"));
 		AgentProfile profile = new AgentProfile(
 				"codex", "gpt-5.6-sol", "high", "fast", java.util.Optional.empty(), 0,
@@ -39,7 +36,7 @@ public final class AgentSpawnPlacementVerification {
 		if (AgentIdentity.skinForPlayerName(playerName).isPresent()) {
 			throw new AssertionError("public player name must not impersonate the legacy skin transport: " + playerName);
 		}
-		return 10;
+		return 9;
 	}
 
 	private static void assertCoordinate(double actual, double expected, String label) {

@@ -548,7 +548,7 @@ public final class LavaSpread {
 								for (int z = z0; z <= z1; z++) {
 									BlockState state = section.getBlockState(lx, ly, z & 15);
 									if (!isLavaState(state)) continue;
-									if (!spreadable(level, x, y, z, at)) continue;
+									if (!spreadable(chunkSource, chunk, x, y, z, at)) continue;
 									if (lava(seen.known(x, y, z))) {
 										if (seeds == null) seeds = new LongArrayList(8);
 										seeds.add(BlockPos.asLong(x, y, z));
@@ -589,6 +589,17 @@ public final class LavaSpread {
 		if (open(level.getBlockState(at.set(x, y - 1, z)))) return true;
 		for (int d = 0; d < 4; d++) {
 			if (open(level.getBlockState(at.set(x + SIDES_X[d], y, z + SIDES_Z[d])))) return true;
+		}
+		return false;
+	}
+
+	/** As above through chunks that can be read now: a side in ground still being made is not waited for and lets nothing in yet. */
+	static boolean spreadable(net.minecraft.server.level.ServerChunkCache chunks, LevelChunk chunk, int x, int y, int z, BlockPos.MutableBlockPos at) {
+		if (open(chunk.getBlockState(at.set(x, y - 1, z)))) return true;
+		for (int d = 0; d < 4; d++) {
+			int nx = x + SIDES_X[d], nz = z + SIDES_Z[d];
+			LevelChunk side = nx >> 4 == x >> 4 && nz >> 4 == z >> 4 ? chunk : chunks.getChunkNow(nx >> 4, nz >> 4);
+			if (side != null && open(side.getBlockState(at.set(nx, y, nz)))) return true;
 		}
 		return false;
 	}

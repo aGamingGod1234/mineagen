@@ -188,25 +188,51 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
  */
 export const PACK_EXCLUDES = ['secret.txt', '.fabric', '*/server/server.jar', '*/server/libraries', '*/server/versions', '*/server/mods'];
 
+/** A copy that failed because this computer has no space left: Node's own error, or what tar and scp print. */
+export const diskFull = error => error?.code === 'ENOSPC' || /ENOSPC|No space left on device/i.test(error?.message ?? '');
+/** Why tar failed. A file cut off by a full disk is only "Wrote only 8704 of 10240 bytes" to it. */
+export const tarError = (code, said) => new Error(`tar exited ${code}${/No space left on device|Wrote only \d+ of \d+ bytes/.test(said) ? ': No space left on device' : ''}`);
+
+/** Unpacks a .tgz file, or one held in memory, into dir. A full disk is named in the error, so diskFull() can tell it from a broken copy. */
+export function untar(from, dir, signal) {
+	const held = Buffer.isBuffer(from);
+	return new Promise((resolve, reject) => {
+		signal?.throwIfAborted();
+		const tar = spawn('tar', [held ? '-xz' : '-xzf', ...(held ? [] : [from]), '-C', dir], { stdio: [held ? 'pipe' : 'ignore', 'inherit', 'pipe'], env: { ...process.env, LC_ALL: 'C' } });
+		// Wait for tar to close before its caller removes the staging directory.
+		const cancel = () => tar.kill('SIGKILL');
+		signal?.addEventListener('abort', cancel, { once: true });
+		let said = '';
+		tar.stderr.on('data', data => { process.stderr.write(data); said = (said + data).slice(-10_000); });
+		tar.on('error', reject);
+		tar.on('close', code => {
+			signal?.removeEventListener('abort', cancel);
+			if (signal?.aborted) reject(signal.reason);
+			else if (code === 0) resolve();
+			else reject(tarError(code, said));
+		});
+		if (held) { tar.stdin.on('error', () => {}); tar.stdin.end(from); }
+	});
+}
+
 /**
  * A pool's fetch: download(localTgz) copies the room's archive here; it is unpacked into a staging folder and moved into
  * roomsDir/ROOM only once its done.json reads, so a failed copy never leaves rows the merge could count and a retry never
  * inherits an earlier attempt's files. Returns the done.json.
  */
-export async function stageRoom({ roomsDir, room, download }) {
+export async function stageRoom({ roomsDir, room, download, signal }) {
 	await mkdir(roomsDir, { recursive: true });
 	const staging = await mkdtemp(path.join(roomsDir, `.staging-${room}-`));
 	try {
 		const local = path.join(staging, `${room}.tgz`);
+		signal?.throwIfAborted();
 		await download(local);
-		await new Promise((resolve, reject) => {
-			const tar = spawn('tar', ['-xzf', local, '-C', staging], { stdio: 'inherit' });
-			tar.on('error', reject);
-			tar.on('close', code => code === 0 ? resolve() : reject(new Error(`tar exited ${code}`)));
-		});
+		await untar(local, staging, signal);
 		const done = JSON.parse(await readFile(path.join(staging, room, 'done.json'), 'utf8'));
 		if (done.room !== room || typeof done.arms !== 'object') throw new Error(`done.json of ${room} does not describe it`);
+		signal?.throwIfAborted();
 		await rm(path.join(roomsDir, room), { recursive: true, force: true });
+		signal?.throwIfAborted();
 		await rename(path.join(staging, room), path.join(roomsDir, room));
 		return done;
 	} finally { await rm(staging, { recursive: true, force: true }); }

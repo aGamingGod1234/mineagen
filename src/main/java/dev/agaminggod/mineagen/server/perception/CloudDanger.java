@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.perception;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.server.WorldMemory;
+import dev.agaminggod.mineagen.world.LoadedKinds;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -57,7 +58,7 @@ public final class CloudDanger {
 	}
 
 	static String contactSource(ServerPlayer player) {
-		for (AreaEffectCloud cloud : player.level().getEntitiesOfClass(AreaEffectCloud.class, player.getBoundingBox(), AreaEffectCloud::isAlive)) {
+		for (AreaEffectCloud cloud : LoadedKinds.near(player.level(), AreaEffectCloud.class, player.getBoundingBox(), AreaEffectCloud::isAlive)) {
 			if (!inside(cloud.position(), cloud.getRadius(), cloud.getBoundingBox(), player.position(), player.getBoundingBox())) continue;
 			if (cloud.isWaiting() || !magicDamage(player)) continue;
 			var damage = player.getLastDamageSource();
@@ -92,7 +93,7 @@ public final class CloudDanger {
 		Vec3 feet = player.position();
 		AABB reach = player.getBoundingBox().inflate(within, CLOUD_STEP_REACH, within);
 		ObservationVisibility.Frame visibility = null;
-		for (AreaEffectCloud cloud : player.level().getEntitiesOfClass(AreaEffectCloud.class, player.getBoundingBox().inflate(within + 8.0D),
+		for (AreaEffectCloud cloud : LoadedKinds.near(player.level(), AreaEffectCloud.class, player.getBoundingBox().inflate(within + 8.0D),
 				AreaEffectCloud::isAlive)) {
 			if (!cloud.getBoundingBox().intersects(reach)) continue;
 			double edge = Math.hypot(feet.x - cloud.getX(), feet.z - cloud.getZ()) - cloud.getRadius();
@@ -114,7 +115,7 @@ public final class CloudDanger {
 	/** A harmful cloud the body is in now: feet inside its radius and body box through its box, as vanilla applies it. */
 	public static AreaEffectCloud touching(ServerPlayer player) {
 		var known = KNOWN_HARM.get(player);
-		for (AreaEffectCloud cloud : player.level().getEntitiesOfClass(AreaEffectCloud.class, player.getBoundingBox().inflate(1.0D), AreaEffectCloud::isAlive)) {
+		for (AreaEffectCloud cloud : LoadedKinds.near(player.level(), AreaEffectCloud.class, player.getBoundingBox().inflate(1.0D), AreaEffectCloud::isAlive)) {
 			if (!dragon(cloud) && !(known != null && known.contains(cloud))) continue;
 			if (inside(cloud.position(), cloud.getRadius(), cloud.getBoundingBox(), player.position(), player.getBoundingBox())) return cloud;
 		}
@@ -128,7 +129,7 @@ public final class CloudDanger {
 	public static AreaEffectCloud beneath(ServerPlayer player) {
 		var known = KNOWN_HARM.get(player);
 		Vec3 feet = player.position();
-		for (AreaEffectCloud cloud : player.level().getEntitiesOfClass(AreaEffectCloud.class, player.getBoundingBox().inflate(8.0D, 2.0D, 8.0D), AreaEffectCloud::isAlive)) {
+		for (AreaEffectCloud cloud : LoadedKinds.near(player.level(), AreaEffectCloud.class, player.getBoundingBox().inflate(8.0D, 2.0D, 8.0D), AreaEffectCloud::isAlive)) {
 			if (!dragon(cloud) && !(known != null && known.contains(cloud))) continue;
 			double top = cloud.getBoundingBox().maxY, radius = cloud.getRadius() + Math.max(0.0D, cloud.getRadiusPerTick()) * 20.0D + 0.3D;
 			if (top > feet.y + 1.0E-3D || feet.y - top >= 1.0D) continue;
@@ -153,7 +154,7 @@ public final class CloudDanger {
 		Vec3 here = player.position();
 		ObservationVisibility.Frame visibility = null;
 		var known = KNOWN_HARM.get(player);
-		for (AreaEffectCloud cloud : player.level().getEntitiesOfClass(AreaEffectCloud.class, player.getBoundingBox().inflate(16.0D),
+		for (AreaEffectCloud cloud : LoadedKinds.near(player.level(), AreaEffectCloud.class, player.getBoundingBox().inflate(16.0D),
 				AreaEffectCloud::isAlive)) {
 			if (!dragon(cloud) && !(known != null && known.contains(cloud))) continue;
 			double radius = cloud.getRadius() + Math.max(0.0D, cloud.getRadiusPerTick()) * RUN_LEAD_TICKS;
@@ -173,7 +174,7 @@ public final class CloudDanger {
 	static List<Exposure> exposures(ServerPlayer player) { return frame(player).exposures; }
 
 	private static List<Exposure> readExposures(ServerPlayer player) {
-		var clouds = player.level().getEntitiesOfClass(AreaEffectCloud.class, player.getBoundingBox().inflate(2), AreaEffectCloud::isAlive);
+		var clouds = LoadedKinds.near(player.level(), AreaEffectCloud.class, player.getBoundingBox().inflate(2), AreaEffectCloud::isAlive);
 		if (clouds.isEmpty()) return List.of();
 		var visibility = ObservationVisibility.frame(player.level(), player);
 		var motion = player.getDeltaMovement();

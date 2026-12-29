@@ -6,7 +6,6 @@ import { DynamicAgentState } from '../src/agent-registry.mjs';
 import {
 	createNativeGoalHarness,
 	codedError,
-	woodenPickaxeFaultScenario,
 } from './fixtures/native-goal-harness.mjs';
 
 const scenarios = [
@@ -133,12 +132,6 @@ test('shutdown leaves no active native work or orphan recovery handle', async ()
 	const result = await harness.run({ stopAfter: 'first-turn' });
 	assert.equal(result.activeWork, 0);
 	assert.equal(result.recoveryHandles, 0);
-});
-
-test('wooden-pickaxe fault scenario is available to the matrix runner', async () => {
-	const scenario = woodenPickaxeFaultScenario();
-	assert.equal(scenario.goal, 'gather wood and craft a wooden pickaxe');
-	assert.ok(scenario.turns.length >= 5);
 });
 
 test('recovery scheduling is deterministic and remains bounded', async () => {

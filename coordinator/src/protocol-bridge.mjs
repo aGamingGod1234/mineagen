@@ -41,6 +41,10 @@ import {
 } from './protocol-payloads.mjs';
 
 const REVISION_GUARDED_INBOUND_TYPES = new Set(['plan_facts', 'advancement_granted', 'entity_killed', 'observation', 'inspection_result', 'conversation_event', 'action_progress', 'action_result', 'goal_completion_result']);
+// These can honestly name an older goal than the one Minecraft has just told of: an answer names the goal of its question, and a
+// step begun while a goal was stopped goes on when the goal does. Nothing waits for them any more, so they are dropped and
+// reported. An older action_result is still delivered.
+const LATE_BY_GOAL = new Set(['inspection_result', 'goal_completion_result', 'action_progress']);
 const REVISION_GUARDED_OUTBOUND_TYPES = new Set(['agent_ready', 'planning_state', 'goal_completed', 'conversation_wake_ack', 'request_observation', 'inspection_request', 'action_command', 'action_cancel', 'agent_error', 'verbose_event']);
 // Snapshots that the next message of the same type supersedes. Once ready, a payload of one of these that fails validation
 // is dropped and reported instead of closing the session: a reconnect cannot cure an emitter and schema that disagree.
@@ -148,6 +152,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 	#retiredTerminalResultsByKey = new Map();
 	#knownAgentIds = new Set();
 	#retiredAgentIds = new Set();
+	/** Agents removed on this connection: answers about them can still be on their way. */
+	#leftAgentIds = new Set();
 	#observedRevisions = new Map();
 	#payloadRejections = new Map();
 	// Per connection: the last full inventory each agent's observations carried, by hash, and agents owed a full one.
@@ -270,6 +276,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		this.#snapshotRejectionStreaks.clear();
 		this.#resyncRequested.clear();
 		this.#acceptedObservationSequence.clear();
+		this.#leftAgentIds.clear();
 		this.#observedRevisions.clear();
 		this.#inventoryBaselines.clear();
 		this.#inventoryResendRequested.clear();
@@ -395,9 +402,16 @@ export class MultiplexedServerBridge extends EventEmitter {
 			return;
 		}
 		if (envelope.serverInstanceId !== this.#serverInstanceId) throw new ProtocolV2Error('SERVER_INSTANCE_MISMATCH', 'Server instance changed during an authenticated session');
+		const left = envelope.type !== 'agent_registered' && this.#leftAgentIds.has(envelope.agentId);
+		// Minecraft still answers what was asked before it took the bot out. Only how an action ended counts then: it is kept there until acknowledged.
+		if (left && envelope.type !== 'action_result') {
+			this.#reportRejectedPayload(envelope, value, payloadError ?? new ProtocolV2Error('UNKNOWN_AGENT', 'The agent was removed before this message arrived'), connectionEpoch);
+			return;
+		}
 		this.#trackInboundRevision(envelope);
 		try {
-			this.#assertRevision(envelope, REVISION_GUARDED_INBOUND_TYPES);
+			// The last goal seen for a removed agent is forgotten, so its result has nothing to be compared with.
+			if (!left) this.#assertRevision(envelope, REVISION_GUARDED_INBOUND_TYPES);
 		} catch (error) {
 			if (!COSTS_ONLY_ITSELF.has(envelope.type)) throw error;
 			payloadError ??= error;
@@ -411,6 +425,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		}
 		if (envelope.type === 'agent_registered') {
 			this.#retiredAgentIds.delete(envelope.agentId);
+			this.#leftAgentIds.delete(envelope.agentId);
 			if (!this.#knownAgentIds.has(envelope.agentId)) {
 				if (this.#knownAgentIds.size >= MAX_REGISTRY_SNAPSHOT_AGENTS) {
 					throw new ProtocolV2Error('REGISTRY_CAP_EXCEEDED', 'Live agent registry exceeds the bounded protocol capacity');
@@ -424,6 +439,9 @@ export class MultiplexedServerBridge extends EventEmitter {
 		if (envelope.agentId !== 'server' && !this.#knownAgentIds.has(envelope.agentId)
 				&& envelope.type !== 'agent_registered' && !retainedRetiredResult) {
 			throw new ProtocolV2Error('UNKNOWN_AGENT', `Message references unknown agent '${envelope.agentId}'`);
+		}
+		if (LATE_BY_GOAL.has(envelope.type) && envelope.payload.goalRevision < this.#trackedRevision(envelope.agentId)) {
+			payloadError ??= new ProtocolV2Error('STALE_GOAL_REVISION', `The message is about goal revision ${envelope.payload.goalRevision}, and the agent has moved on to ${this.#trackedRevision(envelope.agentId)}`);
 		}
 		const streak = `${envelope.agentId}\0${envelope.type}`;
 		if (payloadError !== null) {
@@ -470,6 +488,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		}
 		if (envelope.type === 'agent_removed') {
 			rememberBounded(this.#retiredAgentIds, envelope.agentId, MAX_TRACKED_TERMINAL_ACTION_IDS);
+			rememberBounded(this.#leftAgentIds, envelope.agentId, MAX_TRACKED_TERMINAL_ACTION_IDS);
 			this.#knownAgentIds.delete(envelope.agentId);
 			this.#observedRevisions.delete(envelope.agentId);
 			this.#terminalActionsByGoal.delete(envelope.agentId);
@@ -857,7 +876,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		const revision = envelope.payload.goalRevision;
 		if (!Number.isSafeInteger(revision) || revision < 0) throw new ProtocolV2Error('INVALID_GOAL_REVISION', `${envelope.type} requires a nonnegative goalRevision`);
 		const current = this.#trackedRevision(envelope.agentId);
-		if (envelope.type === 'action_result' && current !== null && current !== undefined && revision < current) return;
+		if ((envelope.type === 'action_result' || LATE_BY_GOAL.has(envelope.type)) && current !== null && current !== undefined && revision < current) return;
 		if (current !== null && current !== undefined && revision !== current) throw new ProtocolV2Error('STALE_GOAL_REVISION', `Message revision ${revision} does not match current revision ${current}`);
 	}
 

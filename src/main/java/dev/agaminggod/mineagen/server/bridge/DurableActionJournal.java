@@ -1369,7 +1369,8 @@ final class DurableActionJournal implements AutoCloseable {
 	}
 
 	private static AgentDomainException corrupt(String message) {
-		return new AgentDomainException("ACTION_JOURNAL_CORRUPT", "Durable action journal is corrupt: " + message);
+		return new AgentDomainException("ACTION_JOURNAL_CORRUPT", "Durable action journal is corrupt: " + message
+				+ ". To go on, stop the server, delete mineagen-action-journal.json in the world's data folder and start again: the world and the agents stay");
 	}
 
 	private static AgentDomainException corrupt(String message, Exception cause) {

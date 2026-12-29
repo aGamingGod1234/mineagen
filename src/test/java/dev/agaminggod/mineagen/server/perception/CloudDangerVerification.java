@@ -184,6 +184,7 @@ public final class CloudDangerVerification {
 		}
 		@Override public int getMinY() { return -64; }
 		@Override public boolean hasChunkAt(net.minecraft.core.BlockPos at) { return true; }
+		@Override public boolean hasChunk(int x, int z) { return true; }
 		@Override public net.minecraft.world.level.block.state.BlockState getBlockState(net.minecraft.core.BlockPos at) { return net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(); }
 		@Override public net.minecraft.world.level.material.FluidState getFluidState(net.minecraft.core.BlockPos at) { return getBlockState(at).getFluidState(); }
 		@Override public net.minecraft.world.phys.BlockHitResult clip(net.minecraft.world.level.ClipContext context) {

@@ -5,9 +5,10 @@ name: Coordinator
 # a cheap draft pass on the same commit can never satisfy the required check when marked ready.
 #
 # scripts/ci-changes.mjs selects only the layers affected by the diff (failing open to all checks on empty/unreadable
-# diffs or workflow edits). The Minecraft builds start beside the privacy gate, everything else after it. Ready pull
-# requests and main pushes run the Linux Minecraft builds directly (whose check task already runs verifyCore), avoiding a
-# duplicate java-core run.
+# diffs or workflow edits). Every test job starts beside the privacy gate and finds out for itself, with that same script,
+# whether the diff needs it, so no job waits for a runner twice. The required check compares what ran with what the gate
+# asked for. Ready pull requests and main pushes run the Linux Minecraft builds directly (whose check task already runs
+# verifyCore), avoiding a duplicate java-core run. Only the gameplay report waits for permission to publish.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -76,16 +77,45 @@ jobs:
             --base "$PUSH_BEFORE" \
             --github-output "$GITHUB_OUTPUT"
 
-  node-tests:
-    name: Coordinator tests (shard ${{ matrix.shard }}/2)
+  # Only this job can update the PR comment and commit status. Draft and ready runs may overlap on the same
+  # head, so serialize their updates to avoid creating two comments. The required Linux check stays independent.
+  gameplay-stake:
+    name: Gameplay decision report
     needs: gate
-    if: needs.gate.outputs.run_node_tests == 'true'
+    if: needs.gate.result == 'success' && needs.gate.outputs.run_node_tests == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    concurrency: gameplay-stake-${{ github.event.pull_request.number }}
     runs-on: ubuntu-latest
-    # The gameplay stake writes one sticky PR comment and a gameplay-stake commit status.
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: write
       statuses: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Compare the checked-out merge to its base parent and post to the event's PR head.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Install locked coordinator dependencies
+        working-directory: coordinator
+        run: npm ci --ignore-scripts --omit=dev --no-audit --no-fund --prefer-offline
+      - name: Gameplay stake headlines and sticky PR comment
+        # The gameplay-stake commit status carries the result, including crashes.
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/quality/stake-ci.mjs --post-status
+
+  node-tests:
+    name: Coordinator tests (shard ${{ matrix.shard }}/2)
+    outputs:
+      ran_1: ${{ steps.done.outputs.ran_1 }}
+      ran_2: ${{ steps.done.outputs.ran_2 }}
+    runs-on: ubuntu-latest
     # A hung test must not hold the runner for the 6 hour default.
     timeout-minutes: 30
     strategy:
@@ -96,42 +126,43 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          # The gameplay stake reads the merge commit's base parent.
           fetch-depth: 2
           persist-credentials: false
+      - name: Detect whether the diff needs these tests
+        id: changes
+        env:
+          IS_DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          PUSH_BEFORE: ${{ github.event.before || '' }}
+        run: |
+          node scripts/ci-changes.mjs --event "$GITHUB_EVENT_NAME" --draft "$IS_DRAFT" --base "$PUSH_BEFORE" \
+            --github-output "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v5
+        if: steps.changes.outputs.run_node_tests == 'true'
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: coordinator/package-lock.json
       # Match the explicit Python runtime used by Windows packaging tests.
       - uses: actions/setup-python@v6
+        if: steps.changes.outputs.run_node_tests == 'true'
         with:
           python-version: '3.13'
       - name: Install locked coordinator dependencies
+        if: steps.changes.outputs.run_node_tests == 'true'
         working-directory: coordinator
         run: npm ci --ignore-scripts --omit=dev --no-audit --no-fund --prefer-offline
-      # Evaluates the checked-out merge and publishes to the PR head SHA from the event. continue-on-error keeps a
-      # stake failure or crash from skipping the tests below; the gameplay-stake status carries its result. The stake
-      # takes under 2 s, so a 5-minute limit stops a hang from using up the job's 30 minutes before the tests run.
-      - name: Gameplay stake headlines and sticky PR comment
-        if: matrix.shard == 1 && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/quality/stake-ci.mjs --post-status
       # Publication gate, test-scope, private-input, and CI change-detection unit tests.
       - name: Test publication gate and CI scripts
-        if: matrix.shard == 2
+        if: steps.changes.outputs.run_node_tests == 'true' && matrix.shard == 2
         run: node --test scripts/tests/*.test.mjs
       - name: Check model-facing contracts
-        if: matrix.shard == 2
+        if: steps.changes.outputs.run_node_tests == 'true' && matrix.shard == 2
         working-directory: coordinator
         run: npm run test:contracts
       # The whole suite, split by file between the shards. Windows-only tests skip themselves on Linux. The slowest
       # test takes under 20 s here, so a 2-minute limit per test fails a hung test quickly.
       - name: Test coordinator (shard ${{ matrix.shard }}/2)
+        if: steps.changes.outputs.run_node_tests == 'true'
         working-directory: coordinator
         # Set this repository variable only on a runner that holds the private archive. Empty runs the suite without the
         # recording-based tests, which are then skipped by name.
@@ -142,36 +173,53 @@ jobs:
           node scripts/run-public-suite.mjs --test-timeout=120000 --test-shard=${{ matrix.shard }}/2
       # Last, because it adds the development-only checker to node_modules. It also runs when a test failed.
       - name: Check for four sure mistakes
-        if: matrix.shard == 2 && !cancelled()
+        if: steps.changes.outputs.run_node_tests == 'true' && matrix.shard == 2 && !cancelled()
         working-directory: coordinator
         run: |
           npm ci --ignore-scripts --no-audit --no-fund --prefer-offline
           npm run check:mistakes
+      - name: Say that shard ${{ matrix.shard }} ran
+        id: done
+        if: steps.changes.outputs.run_node_tests == 'true'
+        run: echo "ran_${{ matrix.shard }}=true" >> "$GITHUB_OUTPUT"
 
   # Draft PRs and ready PRs that touch only bundled coordinator runtime files (no Java/build changes).
   # Ready Java PRs and main pushes run java-targets below, whose build task already runs verifyCore.
   java-core:
     name: Java core (Linux)
-    needs: gate
-    if: needs.gate.outputs.run_java_core == 'true'
+    outputs:
+      ran_core: ${{ steps.done.outputs.ran_core }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
+          fetch-depth: 2
           persist-credentials: false
+      - name: Detect whether the diff needs these checks
+        id: changes
+        env:
+          IS_DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          PUSH_BEFORE: ${{ github.event.before || '' }}
+        run: |
+          node scripts/ci-changes.mjs --event "$GITHUB_EVENT_NAME" --draft "$IS_DRAFT" --base "$PUSH_BEFORE" \
+            --github-output "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v5
+        if: steps.changes.outputs.run_java_core == 'true'
         with:
           distribution: temurin
           java-version: '25'
       - uses: actions/setup-node@v5
+        if: steps.changes.outputs.run_java_core == 'true'
         with:
           node-version: '22'
       - name: Compute Gradle cache key
+        if: steps.changes.outputs.run_java_core == 'true'
         id: cache-key
         run: echo "hash=$(node scripts/gradle-cache-key.mjs 26.3)" >> "$GITHUB_OUTPUT"
       # Reuse the default-target cache saved by java-targets on main instead of keeping a duplicate core cache.
       - name: Restore the Gradle cache
+        if: steps.changes.outputs.run_java_core == 'true'
         uses: actions/cache/restore@v5
         with:
           path: |
@@ -180,16 +228,20 @@ jobs:
           key: gradle-${{ runner.os }}-mc26.3-${{ steps.cache-key.outputs.hash }}
           restore-keys: gradle-${{ runner.os }}-mc26.3-
       - name: Fetch third-party mod JARs
+        if: steps.changes.outputs.run_java_core == 'true'
         run: ./scripts/fetch-libs.sh
       # jar also checks manifest generation.
       - name: Verify core Java checks and JAR packaging
+        if: steps.changes.outputs.run_java_core == 'true'
         run: ./gradlew verifyCore jar --no-daemon --console=plain -x sourcesJar
+      - name: Say that the Java core ran
+        id: done
+        if: steps.changes.outputs.run_java_core == 'true'
+        run: echo "ran_core=true" >> "$GITHUB_OUTPUT"
 
   java-targets:
     name: Mod on Minecraft ${{ matrix.mc }}
-    # These are the slowest jobs, so they start beside the gate instead of after it. Each finds out for itself, with the
-    # gate's own script, whether the diff needs its Minecraft version, and skips its steps when not. Coordinator (Linux)
-    # still requires the gate, and compares the versions that ran with the versions the gate asked for.
+    # Each skips its steps when the diff does not need its Minecraft version.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     outputs:
       ran_26_1: ${{ steps.done.outputs.ran_26_1 }}
@@ -304,7 +356,7 @@ jobs:
           MC: ${{ matrix.mc }}
         run: echo "ran_${MC/./_}=true" >> "$GITHUB_OUTPUT"
 
-  # The check main requires. Fails unless every upstream job ended in the exact state expected for this event.
+  # The check main requires. Verify the privacy gate and every test job, independently of the gameplay report.
   coordinator-linux:
     # A draft and the ready run can share a commit; a cheap draft result must never satisfy the ready check.
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Coordinator (Linux, draft)' || 'Coordinator (Linux)' }}
@@ -324,32 +376,37 @@ jobs:
           JAVA_CORE: ${{ needs.java-core.result }}
           JAVA_TARGETS: ${{ needs.java-targets.result }}
           WANT_VERSIONS: ${{ needs.gate.outputs.mc_matrix }}
-          RAN: ${{ toJSON(needs.java-targets.outputs) }}
+          NODE_RAN: ${{ toJSON(needs.node-tests.outputs) }}
+          CORE_RAN: ${{ toJSON(needs.java-core.outputs) }}
+          TARGETS_RAN: ${{ toJSON(needs.java-targets.outputs) }}
           TARGETS_START: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
         run: |
           echo "Privacy gate: $GATE | node=$NODE_TESTS (want $RUN_NODE), core=$JAVA_CORE (want $RUN_CORE), targets=$JAVA_TARGETS (want $RUN_TARGETS)"
           [ "$GATE" = success ] || { echo "Privacy gate did not succeed"; exit 1; }
+          # Every test job starts by itself, so its success is not enough: what the gate asked for must also say that it ran.
           check_job() {
-            local label=$1 want=$2 got=$3 expected
-            case "$want" in
+            local label=$1 start=$2 got=$3 want=$4 parts=$5 ran=$6 expected
+            case "$start" in
               true) expected=success ;;
               false) expected=skipped ;;
+              *) echo "$label: missing start"; return 1 ;;
+            esac
+            [ "$got" = "$expected" ] || { echo "$label: expected $expected, got ${got:-empty}"; return 1; }
+            case "$want" in
+              true) [ -n "$parts" ] || { echo "$label: the gate named no parts"; return 1; } ;;
+              false) parts= ;;
               *) echo "$label: missing gate output"; return 1 ;;
             esac
-            if [ "$got" != "$expected" ]; then
-              echo "$label: expected $expected, got ${got:-empty}"
-              return 1
-            fi
+            [ "$ran" = "$parts" ] || { echo "$label: expected '$parts' to run, got '$ran'"; return 1; }
           }
+          # The parts whose output says true, such as "26.1 26.3" for {"ran_26_1":"true","ran_26_2":"","ran_26_3":"true"}.
+          parts_ran() { jq -r 'to_entries | map(select(.value == "true") | .key | ltrimstr("ran_") | sub("_"; ".")) | sort | join(" ")' <<< "$1"; }
+          node_ran=$(parts_ran "$NODE_RAN")
+          core_ran=$(parts_ran "$CORE_RAN")
+          targets_ran=$(parts_ran "$TARGETS_RAN")
+          versions=$([ "$RUN_TARGETS" != true ] || jq -r 'sort | join(" ")' <<< "$WANT_VERSIONS")
           status=0
-          check_job "Coordinator tests" "$RUN_NODE" "$NODE_TESTS" || status=1
-          check_job "Java core" "$RUN_CORE" "$JAVA_CORE" || status=1
-          # The mod jobs always start for a ready pull request, so their own success is not enough: every version the gate
-          # asked for must say that it ran.
-          check_job "Mod builds" "$TARGETS_START" "$JAVA_TARGETS" || status=1
-          [[ "$RUN_TARGETS" =~ ^(true|false)$ ]] || { echo "Mod builds: missing gate output"; status=1; }
-          want=$([ "$RUN_TARGETS" = true ] && jq -r 'sort | join(" ")' <<< "$WANT_VERSIONS" || true)
-          ran=$(jq -r 'to_entries | map(select(.value == "true") | .key | ltrimstr("ran_") | sub("_"; ".")) | sort | join(" ")' <<< "$RAN")
-          [ "$RUN_TARGETS" != true ] || [ -n "$want" ] || { echo "Mod builds: the gate named no versions"; status=1; }
-          [ "$ran" = "$want" ] || { echo "Mod builds: expected '$want' to be built and checked, got '$ran'"; status=1; }
+          check_job "Coordinator tests" true "$NODE_TESTS" "$RUN_NODE" "1 2" "$node_ran" || status=1
+          check_job "Java core" true "$JAVA_CORE" "$RUN_CORE" core "$core_ran" || status=1
+          check_job "Mod builds" "$TARGETS_START" "$JAVA_TARGETS" "$RUN_TARGETS" "$versions" "$targets_ran" || status=1
           exit "$status"
