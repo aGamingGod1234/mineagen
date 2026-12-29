@@ -1,6 +1,6 @@
 # Gameplay decision stake
 
-Run `node scripts/quality/check.mjs` from the repository root for the corpus, or `--incident zombie-hold` for a selected episode. The command prints the same summary as `npm run test:stake` and the Coordinator (Linux) CI job, which runs on drafts too.
+Run `node scripts/quality/check.mjs` from the repository root for the corpus, or `--incident zombie-hold` for a selected episode. The command prints the same summary as `npm run test:stake` and the Gameplay decision report in CI, which runs on drafts too.
 
 This is a change detector with hard coordinator invariants. It uses the actual coordinator, native tool admission and steering, with a scripted planner and in-memory bridge. No provider CLI, Minecraft server or world simulation runs. It shares `HarnessBridge`, `ReplayPlanner`, virtual time and trace collection with the existing decision renderer.
 
@@ -20,11 +20,13 @@ The summary prints holds/notifications/wakes, tool interruption requests, steers
 
 Every triaged gameplay failure adds its replayable window and expected behavior in the same PR as its fix. Otherwise add its ID, missing state and reason under `manifest.json`'s `unreplayable` list and link the lane's friction entry in `docs/gameplay-friction/<pr>-<slug>.md`. Four cases is the seed corpus, not its ceiling. Keep source provenance when equivalent windows are deduplicated. Report runtime above one minute rather than silently removing failures.
 
-The default local command and `coordinator/test/decision-stake.test.mjs` use one formatter. When `GITHUB_STEP_SUMMARY` is present, it is appended automatically; otherwise it is printed to stdout. No separate CI job or VM is added.
+The default local command and `coordinator/test/decision-stake.test.mjs` use one formatter. When `GITHUB_STEP_SUMMARY` is present, it is appended automatically; otherwise it is printed to stdout.
 
 ## PR visibility
 
-The first coordinator test shard in the Coordinator workflow, for drafts and ready PRs alike, publishes one marker comment and a `gameplay-stake` commit status. It evaluates the checked-out tree, which is GitHub's merge of the PR into its base, and publishes to the PR head SHA from the event. The comparison base is that merge's first parent. The step cannot stop the tests after it (`continue-on-error`); the `gameplay-stake` status carries its result, and a crash posts an `error` status. Superseded heads cannot update the current comment. The status links to the Actions summary.
+On drafts and ready PRs from this repository that need coordinator tests, the Gameplay decision report job waits for the privacy gate to pass. It evaluates GitHub's merge of the PR into its base, comparing that merge with its first parent. It scans the rendered report before updating one marker comment and the `gameplay-stake` status on the PR head SHA from the event. If either scan blocks publication, the job writes neither. Superseded heads cannot update the current comment.
+
+The status links to the Actions summary. Public reports and logs use fixed failure descriptions. Run `node scripts/quality/check.mjs` locally to see diagnostic details. A crash posts an `error` status. The test jobs run independently of publication.
 
 Two results are reported separately. **Head passes or fails** sets the status: invariants and expectations on the evaluated tree. **Base comparable** only adds the base → head deltas. A base that cannot be checked out or replayed reads "not comparable" and is neutral: a passing head stays green and a failing head stays red.
 

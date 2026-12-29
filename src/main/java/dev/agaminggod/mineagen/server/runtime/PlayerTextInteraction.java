@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuStackIdentity;
 import dev.agaminggod.mineagen.server.runtime.transaction.ServerTransactionAdapter;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -34,7 +35,7 @@ final class PlayerTextInteraction {
 		List<String> lines = strings(args, "lines", 4, 4, 384);
 		List<String> expected = strings(args, "expectedLines", 4, 4, 384);
 		Runnable preflight = () -> {
-			if (!player.level().hasChunkAt(position) || !player.isWithinBlockInteractionRange(position, 0.0D)
+			if (!ReadyChunks.ready(player.level(), position) || !player.isWithinBlockInteractionRange(position, 0.0D)
 					|| TargetSightline.block(player.level(), net.minecraft.world.phys.shapes.CollisionContext.of(player),
 						player.getEyePosition(), position, player.blockInteractionRange(), null) == null) {
 				throw new AgentDomainException("SIGN_NOT_REACHABLE", "Sign must remain loaded, visible, and within player reach");

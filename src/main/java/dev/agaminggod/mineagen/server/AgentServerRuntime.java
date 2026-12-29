@@ -20,6 +20,8 @@ import dev.agaminggod.mineagen.server.goal.GoalSubmission;
 import dev.agaminggod.mineagen.server.perception.ServerObservationCollector;
 import dev.agaminggod.mineagen.server.pov.PovSessionRuntime;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime;
+import dev.agaminggod.mineagen.world.LoadedKinds;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.List;
@@ -128,8 +130,10 @@ public final class AgentServerRuntime {
 		ServerLifecycleEvents.SERVER_STARTED.register(AgentServerRuntime::start);
 		ServerChunkEvents.CHUNK_LOAD.register((level, chunk, newChunk) ->
 				((WorldMutationRevisionAccess) level).mineagen$recordWorldMutation(chunk.getPos().getWorldPosition()));
-		ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) ->
-				((WorldMutationRevisionAccess) level).mineagen$recordWorldMutation(chunk.getPos().getWorldPosition()));
+		ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
+			((WorldMutationRevisionAccess) level).mineagen$recordWorldMutation(chunk.getPos().getWorldPosition());
+			ReadyChunks.demoted(level, chunk.getPos().pack());
+		});
 		ServerTickEvents.START_SERVER_TICK.register(AgentServerRuntime::startTick);
 		ServerTickEvents.END_SERVER_TICK.register(AgentServerRuntime::endTick);
 		dev.agaminggod.mineagen.server.perception.EyeFlightObservation.register();
@@ -141,7 +145,8 @@ public final class AgentServerRuntime {
 			MultiplexedServerBridge bridge = bridge(server);
 			if (bridge != null) bridge.worldSaving();
 		});
-		ServerLifecycleEvents.SERVER_STOPPING.register(AgentServerRuntime::stop);
+		onServerStopping(AgentServerRuntime::stop);
+		GoneForGood.register();
 		ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resourceManager, success) ->
 				ServerObservationCollector.clearTagCache());
 		// Whatever hurts a player counts as an active threat until 30 s pass without another hit.
@@ -156,6 +161,7 @@ public final class AgentServerRuntime {
 			WorldPlayerNames.get(server).remember(handler.getPlayer().getGameProfile().name(), handler.getPlayer().getUUID());
 			AgentPlayerNameReservations.joined(server, handler.getPlayer().getUUID());
 			if (!(handler.getPlayer() instanceof carpet.patches.EntityPlayerMPFake)) {
+				AgentSavedData.get(server).playerJoined(handler.getPlayer().getUUID());
 				applyMicrophoneChoice(server, handler.getPlayer());
 			}
 			MultiplexedServerBridge bridge = bridge(server);
@@ -174,6 +180,7 @@ public final class AgentServerRuntime {
 		});
 		ServerLivingEntityEvents.AFTER_DEATH.register(AgentServerRuntime::recordAttributedKill);
 		PovSessionRuntime.registerEvents();
+		LoadedKinds.register();
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
 			if (!(entity instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon)) return;
 			var reason = dragon.getRemovalReason();
@@ -439,6 +446,13 @@ public final class AgentServerRuntime {
 		AgentInputRuntime.tick(server);
 	}
 
+	/** Called for each tick of vanilla's empty-server pause, which fires no Fabric tick event; server thread only. */
+	public static void emptyPauseTick(MinecraftServer server) {
+		if (!ACTIVE_SERVERS.contains(server)) return;
+		MultiplexedServerBridge bridge = bridge(server);
+		if (bridge != null) bridge.emptyPauseTick();
+	}
+
 	private static void endTick(MinecraftServer server) {
 		// First, so the operator's view of this tick's physics is not held behind the bridge work below.
 		PovSessionRuntime.endTick(server);
@@ -475,7 +489,10 @@ public final class AgentServerRuntime {
 		manager.maintainChunkTickets();
 		VoiceSubsystemRuntime.tick(server);
 		followSpeechReceiver(server);
-		if (server.getTickCount() % 20 == 0) tellMicrophoneIsOff(server);
+		if (server.getTickCount() % 20 == 0) {
+			tellMicrophoneIsOff(server);
+			manager.tellAboutWaitingDead();
+		}
 		maintainPlanningProgress(manager);
 		if (activeBridge != null) activeBridge.endTick();
 		verifyGoals(server, manager);
@@ -542,12 +559,39 @@ public final class AgentServerRuntime {
 	public static String automationStatus(MinecraftServer server) {
 		CoordinatorProcessSupervisor supervisor = COORDINATORS.get(server);
 		if (supervisor != null && supervisor.failureCode() != null) {
-			return startupFailureStatus(supervisor.failureCode());
+			return CoordinatorProcessSupervisor.SETTINGS_INVALID.equals(supervisor.failureCode())
+					? settingsMistakeStatus(supervisor.failureMessage()) : startupFailureStatus(supervisor.failureCode());
 		}
 		MultiplexedServerBridge bridge = bridge(server);
 		if (bridge != null && bridge.authenticated()) return "Automation ready";
+		if (bridge == null && portTaken(server)) {
+			return "Automation is offline. " + PORT_TAKEN + "Set another bridge.port in mineagen-runtime/runtime/dynamic-agents.json.";
+		}
 		return waitingStatus(supervisor == null ? null : supervisor.snapshot().state(),
 				supervisor != null && supervisor.bridgeSecret() != null, bridge != null);
+	}
+
+	static final String PORT_TAKEN = "Another program or server has Mineagen's port. ";
+	static final String SETTINGS_MISTAKE = "Settings mistake: ";
+	private static final String SETTINGS_FILE = ". File: mineagen-runtime/runtime/dynamic-agents.json";
+
+	private static boolean portTaken(MinecraftServer server) {
+		BridgeSlot slot = BRIDGE_SLOTS.get(server);
+		return slot != null && "BRIDGE_BIND_FAILED".equals(slot.retry().failureCode());
+	}
+
+	/** What is wrong and where, cut to the 160 characters the control snapshot takes. */
+	static String settingsMistakeStatus(String reason) {
+		String start = "Automation is offline. " + SETTINGS_MISTAKE;
+		int room = 160 - start.length() - SETTINGS_FILE.length();
+		String what = reason == null || reason.isBlank() ? "see " + CoordinatorProcessSupervisor.COORDINATOR_ERROR_LOG : reason;
+		return start + (what.length() <= room ? what : what.substring(0, room - 3) + "...") + SETTINGS_FILE;
+	}
+
+	/** The most agents this server's owner allows; never above the game's own limit. */
+	public static int agentLimit(MinecraftServer server) {
+		CoordinatorProcessSupervisor supervisor = COORDINATORS.get(server);
+		return supervisor == null ? dev.agaminggod.mineagen.agent.AgentConstants.DEFAULT_AGENT_LIMIT : supervisor.agentLimit();
 	}
 
 	/** The status with no recorded failure and no authenticated coordinator: still starting, or something that needs the player. */
@@ -562,6 +606,12 @@ public final class AgentServerRuntime {
 	}
 
 	private static String startupFailureStatus(String code) {
+		if ("NODE_RUNTIME_VERSION_UNSUPPORTED".equals(code)) {
+			return "Automation is offline: this computer's Node.js is older than 22. Install Node.js 22+ or set -Dmineagen.nodePath to a newer one, then restart Minecraft.";
+		}
+		if ("NODE_RUNTIME_EXPLICIT_INVALID".equals(code)) {
+			return "Automation is offline: -Dmineagen.nodePath does not lead to a working Node.js 22+. Correct its full path, then restart Minecraft.";
+		}
 		if (code.startsWith("NODE_RUNTIME")) {
 			// The control snapshot rejects a status over 160 characters, which leaves the control center stuck on "Syncing".
 			return "Automation is offline: Node.js 22+ not found. Put it in mineagen-runtime/runtime/toolchains/node or set -Dmineagen.nodePath, then restart Minecraft.";
@@ -763,7 +813,7 @@ public final class AgentServerRuntime {
 		ACTIVE_SERVERS.remove(server);
 		CoordinatorProcessSupervisor supervisor = COORDINATORS.remove(server);
 		BridgeSlot bridgeSlot = BRIDGE_SLOTS.remove(server);
-		endEach(
+		runStopSteps(
 				// Ends POV sessions while the manager can still resume taken-over agents.
 				() -> PovSessionRuntime.release(server),
 				() -> VoiceSubsystemRuntime.close(server),
@@ -774,16 +824,18 @@ public final class AgentServerRuntime {
 		);
 	}
 
-	/**
-	 * Runs every step, also after one that fails, and never throws: Minecraft saves the players and the world only after
-	 * the stopping event, and a failure that leaves the event skips that save.
-	 */
-	public static void endEach(Runnable... steps) {
+	/** Minecraft saves players and the world after this event. An exception escaping any listener skips that save. */
+	public static void onServerStopping(ServerLifecycleEvents.ServerStopping listener) {
+		ServerLifecycleEvents.SERVER_STOPPING.register(server -> runStopSteps(() -> listener.onServerStopping(server)));
+	}
+
+	/** Give every pending cleanup its turn, even if an earlier one failed. */
+	public static void runStopSteps(Runnable... steps) {
 		for (Runnable step : steps) {
 			try {
 				step.run();
 			} catch (Throwable failure) {
-				LOGGER.error("Part of the mod did not stop cleanly; the world is saved all the same", failure);
+				LOGGER.error("Mineagen shutdown step failed. Continuing so Minecraft can save the world.", failure);
 			}
 		}
 	}
@@ -955,6 +1007,12 @@ public final class AgentServerRuntime {
 				String code = exception instanceof BridgeProtocolException protocol
 						? protocol.code()
 						: "JAVA_BRIDGE_START_FAILED";
+				if (!code.equals(retry.failureCode())) {
+					LOGGER.error("Mineagen's link between the game and its AI did not open [{}]: {}. No agent can think until it does; Mineagen keeps trying.{}",
+							code, exception.getMessage(), "BRIDGE_BIND_FAILED".equals(code)
+									? " Another program or a second server on this computer has that port: give this one its own bridge.port and voice.port"
+											+ " in mineagen-runtime/runtime/dynamic-agents.json." : "");
+				}
 				retry.recordFailure(code, exception.getMessage());
 			}
 		}

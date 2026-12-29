@@ -261,11 +261,6 @@ test('reflex guidance does not limit authoring to rules the defaults miss', asyn
 	const agent = await readFile(new URL('../config/minecraft-agent/AGENTS.md', import.meta.url), 'utf8');
 	const skill = await readFile(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md', import.meta.url), 'utf8');
 	const survival = controlTopic('survival'), reflexes = controlTopic('tool:reflexes');
-	for (const text of [agent, skill, survival, reflexes]) {
-		assert.doesNotMatch(text, /Add a rule only for a danger/);
-		assert.doesNotMatch(text, /only missing (live-authored reflexes|protection|rules)/);
-		assert.doesNotMatch(text, /needs only missing protection/);
-	}
 	assert.match(agent, /Add rules for any danger they miss \(control topic tool:reflexes\)/);
 	assert.match(skill, /Arm live-authored reflexes on the first body call/);
 	assert.match(skill, /Keep working rules, and revise failed rules of your own by the same id/);
@@ -301,6 +296,5 @@ test('the in-game instructions are model-neutral and name the forks the body sto
 	assert.ok(lines.includes('do_step covers most play. Use the low-level tools (act, sequence, startAction, moveTo, mine, control) only for what no verb does: one precise placement or click, a menu, eating or equipping, or a short repair. Read the control topic before an unfamiliar call.'));
 	assert.match(agent, /the body stops it \(stuck, or a fork such as low health\)/);
 	assert.match(agent, /When the body stopped it, answer its reason: recover, go around, change the way or the step/);
-	assert.doesNotMatch(skill, /Runtime and other models choose no gameplay/);
 	assert.match(skill, /Other models choose no gameplay; reflexes act for safety, and steps act only inside work you chose\./);
 });

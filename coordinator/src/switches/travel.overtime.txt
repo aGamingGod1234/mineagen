@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: A trip whose timeoutMs runs out goes on for 20 to 40 s more, only while its pace of the last 15 s gets it to the target inside that time. In 24 full games on main 124 trips ran out of time with their distance known; 62 would have arrived within the same time again.
+reader: ServerTravelController.java overtimeEnabled (per tick of a trip)
+retire by: 2027-01-31
+retire test: The random-places round (test-random-places-live.mjs), on against off on one build: more orders finished, no more deaths and no more game time per finished order; then default on.

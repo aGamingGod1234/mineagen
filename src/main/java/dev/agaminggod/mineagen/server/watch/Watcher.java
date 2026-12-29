@@ -7,6 +7,7 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.server.AgentManager;
+import dev.agaminggod.mineagen.server.AgentServerRuntime;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.bridge.BridgeTap;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
@@ -35,7 +36,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.regex.Pattern;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
@@ -187,12 +187,12 @@ public final class Watcher {
 				if (watcher != null) watcher.killed(entity, source);
 			}
 		});
-		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+		AgentServerRuntime.onServerStopping(server -> {
 			Watcher watcher;
 			synchronized (Watcher.class) {
 				watcher = WATCHERS.remove(server);
 			}
-			if (watcher != null) dev.agaminggod.mineagen.server.AgentServerRuntime.endEach(watcher::stop);
+			if (watcher != null) watcher.stop();
 		});
 		BridgeTap.listen(new BridgeTap.Listener() {
 			@Override
