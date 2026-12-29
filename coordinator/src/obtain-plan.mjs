@@ -149,14 +149,19 @@ function planksOf(log, index) {
 	return planks !== short(log) && (index.tags['#planks'] ?? []).includes(planks) ? planks : null;
 }
 
-/**
- * Rough body-time cost of one of each item and the way that achieves it, under what is held and seen. Memoized per
- * planner; a value reached through a cycle is not memoized.
- */
+// Price alternatives and expand the chosen plan under separate ceilings. A long detour through
+// other recipes can precede a short craft, so allow more depth while pricing than when crafting.
+const EXPANSION_LIMIT = 5_000;
+const SEARCH_DEPTH = 48;
+const PLAN_DEPTH = 12;
+const NO_WAY = Object.freeze({ cost: Infinity });
+
+/** Rough body-time cost of one of each item and the way that achieves it, under what is held and seen. */
 class Costs {
 	constructor(index, held, seen, dimension, loot = [], gear = NO_GEAR, yields = null, places = null) {
 		this.index = index; this.held = held; this.seen = seen; this.dimension = short(dimension); this.memo = new Map();
 		this.loot = loot; this.gear = gear; this.yields = yields; this.places = places;
+		this.looks = 0; this.hitDepthLimit = false;
 	}
 
 	seenCost(id, base) {
@@ -172,11 +177,19 @@ class Costs {
 		return spec.split('|');
 	}
 
-	of(id, path = []) {
-		if (this.memo.has(id)) return this.memo.get(id);
-		if (path.includes(id)) return { cost: Infinity, cycle: true };
+	of(id, path = [], blocked = new Map()) {
+		if (path.includes(id)) return NO_WAY;
+		if (path.length > SEARCH_DEPTH) { this.hitDepthLimit = true; return NO_WAY; }
+		// Stock on the current path cannot be used to make more of itself. A price based on that
+		// stock is only valid while the same held ingredients are available.
+		const key = this.held.size ? [...path.filter((item) => this.held.get(item) > 0), id].join('|') : id;
+		if (this.memo.has(key)) return this.memo.get(key);
+		// Failed searches are local to one target. Retry when a new source is found, or when a
+		// shorter path gives a search that hit the depth limit more room to finish.
+		if (++this.looks > EXPANSION_LIMIT || blocked.get(key) <= path.length) return NO_WAY;
 		const next = [...path, id];
-		let best = { cost: Infinity }, cycle = false;
+		const of = (member) => this.of(member, next, blocked);
+		let best = NO_WAY;
 		const consider = (way, cost) => { if (cost < best.cost) best = { cost, way }; };
 		for (const [station, yieldCount, inputs, recipeName] of this.index.recipes[id] ?? []) {
 			if (!STATIONS.has(station)) continue;
@@ -184,9 +197,8 @@ class Costs {
 			let cost = station === 'inventory' ? 0.1 : 0.2;
 			if (station === 'furnace') cost += 0.4;
 			for (const [spec, count] of inputs) {
-				const input = this.spec(spec, next, count);
-				if (input.cycle) cycle = true;
-				cost += input.cost * count;
+				cost += this.spec(spec, next, count, of) * count;
+				if (cost === Infinity) break;
 			}
 			cost /= yieldCount;
 			if (station !== 'inventory' && !this.held.has(station)) cost += STATION_COST[station] / 4;
@@ -203,8 +215,7 @@ class Costs {
 			if (flags.includes('r')) cost *= CHANCE_BREAKS[id] ?? 3;
 			if (flags.includes('p')) cost *= 2;
 			cost = this.seenCost(block, cost);
-			const tool = this.tool(block, next);
-			if (tool.cycle) cycle = true;
+			const tool = this.tool(block, of);
 			if (tool.cost < Infinity) mined.push({ block, cost: cost + tool.cost, tool: tool.id });
 		}
 		mined.sort((a, b) => a.cost - b.cost);
@@ -234,38 +245,38 @@ class Costs {
 		}
 		looted.sort((a, b) => a.cost - b.cost);
 		if (looted.length > 0) consider({ kind: 'loot', sources: looted.map((row) => row.source) }, looted[0].cost);
-		if (!(cycle && best.cost === Infinity)) this.memo.set(id, best);
-		return cycle && best.cost === Infinity ? { cost: Infinity, cycle: true } : best;
+		if (best.cost === Infinity) blocked.set(key, this.hitDepthLimit ? path.length : 0);
+		else {
+			this.memo.set(key, best);
+			blocked.clear();
+		}
+		return best;
 	}
 
-	spec(spec, path, count = 1) {
+	spec(spec, path, count, of) {
 		// A member already on the path is a cycle (raw iron from a block of raw iron), even when one is held.
 		const members = this.members(spec).filter((member) => !path.includes(member));
-		if (members.length === 0) return { cost: Infinity, cycle: true };
 		const held = members.reduce((sum, member) => sum + (this.held.get(member) ?? 0), 0);
-		if (held >= count) return { cost: 0.05 };
-		let best = Infinity, cycle = false;
+		if (held >= count) return 0.05;
+		let best = Infinity;
 		for (const member of members) {
-			const result = this.of(member, path);
-			if (result.cycle) cycle = true;
-			best = Math.min(best, result.cost);
+			best = Math.min(best, of(member).cost);
+			if (this.looks > EXPANSION_LIMIT) break;
 		}
-		if (best === Infinity) return { cost: Infinity, cycle };
-		return { cost: (held * 0.05 + (count - held) * best) / count };
+		return (held * 0.05 + (count - held) * best) / count;
 	}
 
 	/** The harvest tool a block needs: nothing, one already held, or the cheapest tool of its minimum tier. */
-	tool(block, path) {
+	tool(block, of) {
 		const set = this.index.toolSets[this.index.harvest[block]];
 		if (set === undefined || set.all.length === 0) return { id: null, cost: 0 };
 		if (set.all.some((tool) => (this.held.get(tool) ?? 0) > 0)) return { id: null, cost: 0, held: true };
-		let best = { id: null, cost: Infinity }, cycle = false;
+		let best = { id: null, cost: Infinity };
 		for (const tool of set.min) {
-			const result = this.of(tool, path);
-			if (result.cycle) cycle = true;
+			const result = of(tool);
 			if (result.cost < best.cost) best = { id: tool, cost: result.cost };
 		}
-		return { ...best, cycle: cycle && best.cost === Infinity };
+		return best;
 	}
 }
 
@@ -312,14 +323,16 @@ export function planObtain({ ids, count, also = [] }, { held = new Map(), seen =
 		ops.set(key, { ...op, times, inputs: inputs.map((input) => ({ ...input })) });
 	};
 	const tools = new Set();
+	let demands = 0;
 	const demand = (spec, n, path) => {
-		// Never through itself, and never deeper than any real chain (the iron pickaxe is 6 deep).
+		if (path.length > PLAN_DEPTH || ++demands > EXPANSION_LIMIT) { unreachable.add(spec); return; }
 		const members = costs.members(spec).filter((member) => !path.includes(member));
-		if (members.length === 0 || path.length > 12) { unreachable.add(spec); return; }
+		if (members.length === 0) { unreachable.add(spec); return; }
 		const shortfall = take(members, n);
 		if (shortfall === 0) return;
 		// A member made from other members of the same group (oak wood from oak logs) is never a way to the group.
-		const priced = members.map((member) => ({ member, ...costs.of(member, path) })).filter((row) => row.cost < Infinity)
+		const blocked = new Map();
+		const priced = members.map((member) => ({ member, ...costs.of(member, path, blocked) })).filter((row) => row.cost < Infinity)
 			.filter((row) => members.length === 1 || row.way.kind === 'mine' || row.way.kind === 'kill' || row.way.kind === 'loot' || !row.way.inputs.some(([input]) => costs.members(input).some((m) => members.includes(m))))
 			.sort((a, b) => a.cost - b.cost);
 		if (priced.length === 0) { unreachable.add(spec); return; }
