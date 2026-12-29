@@ -61,6 +61,10 @@ public final class AgentPlayerSkins {
 					? AgentVisualIdentity.resolveProviderFallback(legacy.provider(), legacy.variant())
 					: AgentVisualIdentity.resolveFamily(legacy.provider(), legacy.modelFamily(), legacy.variant());
 		}
-		return skinForTexture(AgentRenderer.textureFor(identity));
+		return skinForTexture(textureFor(identity));
+	}
+
+	public static Identifier textureFor(AgentVisualIdentity.Resolved identity) {
+		return Identifier.parse(AgentVisualIdentity.renderTexturePath(identity));
 	}
 }

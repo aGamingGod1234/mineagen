@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import java.util.ArrayDeque;
@@ -432,7 +433,7 @@ public final class SightedFeatures {
 			long key = (((long) (cell.x() >> 4)) << 32) ^ ((long) (cell.z() >> 4) & 0xffffffffL);
 			byte cached = chunks.get(key);
 			if (cached != 0) return cached == 2;
-			boolean present = level.hasChunkAt(cursor.set(cell.x(), cell.y(), cell.z()));
+			boolean present = ReadyChunks.ready(level, cursor.set(cell.x(), cell.y(), cell.z()));
 			chunks.put(key, present ? (byte) 2 : (byte) 1);
 			return present;
 		};

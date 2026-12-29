@@ -161,14 +161,14 @@ export function warmBoatPool({ snapshot, type = 'default', ttlSeconds = 7200, id
 	/** Moves the deadline to at least ttl from now, never earlier. */
 	// The read and the extend run under the machine's own lock: two callers (a batch and keepalive) that both read the
 	// old deadline could otherwise land their extends out of order and leave the shorter one.
-	const holdFor = (vm, ttl) => store.withKey(`ttl-${vm.id}`, async () => {
-		const info = JSON.parse(await boat(['info', vm.id, '--json'], { timeoutMs: 60_000 })).sandbox ?? {};
+	const holdFor = (vm, ttl, { signal } = {}) => store.withKey(`ttl-${vm.id}`, async () => {
+		const info = JSON.parse(await boat(['info', vm.id, '--json'], { timeoutMs: 60_000, signal })).sandbox ?? {};
 		if (!LIVE.has(info.state)) throw new Error(`machine ${vm.id} is ${info.state ?? 'gone'}`);
 		// No auto-stop (archiveAfter null) stays as it is: extend --ttl would put a deadline back on it.
 		if (info.archiveAfter == null) return;
 		const remaining = Date.parse(info.archiveAfter) - Date.now();
 		if (Number.isFinite(remaining) && remaining >= ttl * 1000 - 60_000) return;
-		await extendMachine(vm.id, ttl);
+		await extendMachine(vm.id, ttl, { signal });
 	});
 	// Machines are never deleted by a batch (the owner's rule: keep every machine on). One that fails its cleaning check is set aside:
 	// it stays running, no batch leases it, and `boat-pool.mjs status` lists it until `prune` or `drain` deletes it.
@@ -320,7 +320,7 @@ export function warmBoatPool({ snapshot, type = 'default', ttlSeconds = 7200, id
 			}
 			return true;
 		},
-		async keepAlive(vm) { await holdFor(vm, ttlSeconds); },
+		async keepAlive(vm, options) { await holdFor(vm, ttlSeconds, options); },
 		usage: vm => machineUsage(vm.id),
 		destroy,
 		/** Starts one new machine (one start, paced) and leases it, without looking for a free warm one. */

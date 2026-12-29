@@ -8,7 +8,7 @@ import { PendingConversationInbox } from '../src/pending-conversation-inbox.mjs'
 import { AtomicAgentStore } from '../src/observed-memory-store.mjs';
 import { MAX_IDENTIFIER_LENGTH } from '../src/constants.mjs';
 
-import { entry, fixture, drain, DISK_BOUND } from './fixtures/pending-inbox-fixture.mjs';
+import { entry, fixture, bulkInbox, drain, DISK_BOUND } from './fixtures/pending-inbox-fixture.mjs';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 
 test('pending inbox: exact retained wake survives consumption, later input and restart', async t => {
@@ -98,7 +98,7 @@ test('pending inbox: fence during reclamation cannot invent unread backlog', asy
 });
 
 test('pending inbox: later steering commit cannot consume a rejected earlier reservation', DISK_BOUND, async (t) => {
-	const { inbox } = await fixture(t, null, bulkTempRoot);
+	const { inbox } = await bulkInbox(t);
 	await inbox.append('one', entry(1));
 	const start = await inbox.reserve();
 	for (let n = 2; n <= 60; n++) await inbox.append('one', entry(n));
@@ -361,19 +361,18 @@ test('pending inbox: a rebuilt mailbox takes a wake the server still waits for, 
 });
 
 test('pending inbox: wake inspection crosses pages without consuming or duplicating reservations', DISK_BOUND, async t => {
-  const { inbox, create } = await fixture(t, null, bulkTempRoot);
+  const { inbox, create } = await bulkInbox(t);
   const context = sequence => ({ ...entry(sequence), scope: 'public', kind: 'agent_message' });
   for (let sequence = 1; sequence <= 65; sequence++) await inbox.append('one', context(sequence));
   assert.equal(await inbox.hasUnreadWake(), false);
   await inbox.append('one', entry(66));
   assert.equal(await inbox.hasUnreadWake(), true);
   const first = await inbox.reserve();
-  assert.equal(first.conversation.entries[0].sequence, 1, 'inspection does not advance delivery');
-  await inbox.commit(first.token);
-  const second = await inbox.reserve(); await inbox.commit(second.token);
-  const third = await inbox.reserve();
+  assert.deepEqual(first.conversation.entries.map(e => e.sequence), Array.from({ length: 32 }, (_, i) => i + 35), 'the DM goes first, with the lines just before it');
   assert.equal(await inbox.hasUnreadWake(), false, 'reserved DM is already owned by a provider delivery');
-  inbox.rollback(third.token);
+  const second = await inbox.reserve(); await inbox.commit(second.token);
+  assert.equal(second.conversation.entries[0].sequence, 1, 'inspection does not advance delivery');
+  inbox.rollback(first.token);
   assert.equal(await inbox.hasUnreadWake(), true, 'rejected delivery remains a legitimate wake');
   await inbox.close();
   const reload = create(); await reload.open('one');

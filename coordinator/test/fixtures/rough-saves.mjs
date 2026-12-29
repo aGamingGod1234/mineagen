@@ -68,7 +68,8 @@ export async function savedFiles(directory) {
 	for (const file of (await readdir(directory, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())) {
 		const path = join(file.parentPath, file.name);
 		const value = file.name.endsWith('.json') ? JSON.parse(await readFile(path, 'utf8')) : null;
-		const kind = file.name.startsWith('observed-') ? 'seen-blocks'
+		const kind = file.name.startsWith('observed-changes-') ? 'seen-changes'
+			: file.name.startsWith('observed-') ? 'seen-blocks'
 			: file.name.startsWith('task-world-') ? (value.version === 2 ? 'task-list' : 'task-part')
 			: file.name.startsWith('task-lifecycle-') ? 'lives'
 			: file.name.startsWith('notebook-actions-') ? 'notebook-log'

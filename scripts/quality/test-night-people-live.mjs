@@ -30,8 +30,32 @@ const SCENES = [
 ];
 const s = await boot(out, { jar: path.resolve(jarArg ?? path.join(root, MOD_JAR)), template, port, world: null, seed: 11, tickRate: unshownTickRate('never played in a 20 vs 60 TPS comparison') });
 const PLACE = { Ann: 2, Ben: 5, [BOT]: 8 };
-const inBed = async (who) => /has the following entity data/.test(await s.command(`data get entity ${who} sleeping_pos`));
+async function inBed(who) {
+	const reply = await s.command(`data get entity ${who} sleeping_pos`);
+	if (/has the following entity data/.test(reply)) return true;
+	if (/Found no elements matching sleeping_pos/.test(reply)) return false;
+	throw new Error(`Cannot tell whether ${who} is in bed: ${reply}`);
+}
+async function dayTime() {
+	const reply = await s.command('time query time');
+	const tick = /is at (\d+) tick/.exec(reply);
+	if (!tick) throw new Error(`Cannot read the world clock: ${reply}`);
+	return Number(tick[1]) % 24000;
+}
+async function verifyPlayers(expected) {
+	const reply = await s.command('list');
+	const roster = /players online: (.*)/.exec(reply)?.[1].trim().split(/,\s*/);
+	if (roster?.length !== expected.length || !expected.every(name => roster.includes(name))) {
+		throw new Error(`Expected ${expected.join(', ')} on the server: ${reply}`);
+	}
+}
 try {
+	await s.command('gamerule minecraft:send_command_feedback true');
+	await s.command('gamerule minecraft:advance_time true');
+	await s.command('difficulty peaceful');
+	await s.command('forceload add -16 -16 16 16');
+	await sleep(2_000);
+	await s.command(`fill -2 ${Y - 1} -2 12 ${Y - 1} 6 minecraft:stone`);
 	let e = null;
 	for (let attempt = 0; attempt < 3 && !e; attempt++) {
 		const registered = s.inbox.wait('agent_registered', () => true, 45_000).catch(() => null);
@@ -39,10 +63,8 @@ try {
 		e = await registered;
 	}
 	if (!e) throw new Error('the bot never came');
-	await s.command('difficulty peaceful');
-	await s.command('forceload add -16 -16 16 16');
-	await sleep(2_000);
-	await s.command(`fill -2 ${Y - 1} -2 12 ${Y - 1} 6 minecraft:stone`);
+	s.record = { ...(e.payload.record ?? e.payload), agentId: e.agentId };
+	await s.bridge.send('agent_ready', e.agentId, { goalRevision: s.record.goalRevision, reconciled: false });
 	for (const x of Object.values(PLACE)) {
 		await s.command(`setblock ${x} ${Y} 2 minecraft:red_bed[facing=south,part=foot]`);
 		await s.command(`setblock ${x} ${Y} 3 minecraft:red_bed[facing=south,part=head]`);
@@ -56,22 +78,32 @@ try {
 				if (i >= scene.people && there) await s.command(`player ${name} kill`);
 			}
 			await sleep(1_500);
-			for (const rule of ['players_sleeping_percentage', 'playersSleepingPercentage']) await s.command(`gamerule ${rule} ${scene.share}`);
-			for (const name of [...PEOPLE.slice(0, scene.people), BOT]) await s.command(`tp ${name} ${PLACE[name] + 0.5} ${Y} 0.9 0 50`);
+			const players = [...PEOPLE.slice(0, scene.people), BOT];
+			await verifyPlayers(players);
+			const rule = 'gamerule minecraft:players_sleeping_percentage';
+			await s.command(`${rule} ${scene.share}`);
+			row.rule = await s.command(rule);
+			if (Number(/set to (\d+)/.exec(row.rule)?.[1]) !== scene.share) throw new Error(`Wrong sleep rule: ${row.rule}`);
+			for (const name of players) await s.command(`tp ${name} ${PLACE[name] + 0.5} ${Y} 0.9 0 50`);
 			await s.command('time set 14000');
 			await sleep(1_000);
+			row.startTime = await dayTime();
+			if (row.startTime < 14000 || row.startTime >= 15000) throw new Error('night did not start');
 			for (const name of scene.asleep) { await s.command(`player ${name} look at ${PLACE[name] + 0.5} ${Y + 0.4} 2.5`); await s.command(`player ${name} use once`); }
 			await sleep(1_500);
-			row.lay = await Promise.all(scene.asleep.map(inBed));
-			if (row.lay.includes(false)) throw new Error('somebody did not get into bed');
+			row.lay = await Promise.all(players.map(inBed));
+			if (row.lay.some((asleep, i) => asleep !== scene.asleep.includes(players[i]))) throw new Error('wrong players in bed');
 			await sleep(7_000);
+			await verifyPlayers(players);
 			row.stillInBed = await Promise.all(scene.asleep.map(inBed));
-			row.time = await s.command('time query daytime');
-			row.passed = !row.stillInBed.includes(true);
+			row.time = await dayTime();
+			row.passed = row.time < 1000;
+			if (!row.passed && (row.time < row.startTime + 100 || row.time >= 16000)) throw new Error('night timing was invalid');
+			if (row.stillInBed.some(asleep => asleep === row.passed)) throw new Error('beds disagree with the world clock');
 			row.pass = row.passed === scene.passes;
 			if (!row.pass) row.failReason = scene.passes ? 'the night did not pass' : 'the night passed although a person was awake';
-			for (const name of scene.asleep) if (row.stillInBed[scene.asleep.indexOf(name)]) await s.command(`damage ${name} 1`);
 		} catch (error) { row.error = String(error?.stack ?? error); }
+		await s.command('time set day');
 		rows.push({ ...row, finishedAt: Date.now() });
 		console.log(JSON.stringify(rows.at(-1)));
 		await sleep(1_000);
