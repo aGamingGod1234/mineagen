@@ -1243,7 +1243,7 @@ public final class ServerNavigationController implements ServerController {
 		for (int[] o : offsets) {
 			int x = cell.x() + o[0], y = cell.y() + o[1], z = cell.z() + o[2];
 			net.minecraft.world.level.block.state.BlockState state = seen.known(x, y, z);
-			if (state != null && state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.LAVA)) {
+			if (state != null && McCompat.sameFluid(state.getFluidState().getType(), net.minecraft.world.level.material.Fluids.LAVA)) {
 				lava = x + "," + y + "," + z;
 				break;
 			}
@@ -1415,7 +1415,7 @@ public final class ServerNavigationController implements ServerController {
 		float targetPitch;
 		if (swimming || climbing) {
 			Vec3 delta = target.add(0.0D, 0.85D, 0.0D).subtract(player.getEyePosition());
-			targetPitch = net.minecraft.util.Mth.clamp((float) -Math.toDegrees(
+			targetPitch = Math.clamp((float) -Math.toDegrees(
 					Math.atan2(delta.y, Math.sqrt(delta.x * delta.x + delta.z * delta.z))), -90.0F, 90.0F);
 		} else {
 			targetPitch = EndermanGaze.clearPitch(player, targetYaw, walkingGazePitch(steer.y - player.getY(), steerHorizontal));
@@ -1509,7 +1509,7 @@ public final class ServerNavigationController implements ServerController {
 					if (state == null) continue;
 					AABB hazard = new AABB(x, y, z, x + 1, y + 1, z + 1);
 					boolean flame = state.is(net.minecraft.world.level.block.Blocks.FIRE) || state.is(net.minecraft.world.level.block.Blocks.SOUL_FIRE);
-					boolean lava = state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.LAVA);
+					boolean lava = McCompat.sameFluid(state.getFluidState().getType(), net.minecraft.world.level.material.Fluids.LAVA);
 					if (lava) hazard = new AABB(x, y, z, x + 1, y + Math.max(0.1D, state.getFluidState().getOwnHeight()), z + 1);
 					// Strict intersection: a box merely touching arriving lava must still move away; brake only for a new overlap.
 					if ((flame || lava) && next.intersects(hazard) && !box.intersects(hazard)) return true;
@@ -2052,7 +2052,7 @@ public final class ServerNavigationController implements ServerController {
 
 	static float walkingGazePitch(double rise, double horizontalDistance) {
 		double run = Math.max(GAZE_MIN_HORIZONTAL, horizontalDistance);
-		return net.minecraft.util.Mth.clamp(
+		return Math.clamp(
 				WALKING_GAZE_PITCH - (float) Math.toDegrees(Math.atan2(rise, run)), UPHILL_GAZE_PITCH, 60.0F);
 	}
 

@@ -262,7 +262,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      # The combined cache holds what 26.1 and 26.2 need too.
+      # The combined cache holds what 26.1, 26.2 and 26.4 need too.
       - name: Compute Gradle cache key
         id: cache-key
         shell: bash
@@ -301,12 +301,12 @@ jobs:
         run: |
           .\gradlew.bat check --console=plain -x sourcesJar
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Package and verify the 26.1 and 26.2 Windows ZIPs
+      - name: Package and verify the 26.1, 26.2 and 26.4 Windows ZIPs
         if: needs.detect.outputs.win_all_targets == 'true'
         shell: powershell
         run: |
           $modVersion = (ConvertFrom-StringData (Get-Content -LiteralPath .\gradle.properties -Raw)).mod_version
-          foreach ($target in @('26.1', '26.2')) {
+          foreach ($target in @('26.1', '26.2', '26.4')) {
             & bash ./scripts/fetch-libs.sh $target
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             .\gradlew.bat "-Pmc=$target" packageWindowsDistribution --console=plain -x sourcesJar

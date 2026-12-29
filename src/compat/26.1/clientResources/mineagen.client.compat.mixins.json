@@ -6,10 +6,12 @@
   },
   "package": "dev.agaminggod.mineagen.client.compat.mixin",
   "client": [
+    "AbstractContainerScreenPovMixin",
     "ExperienceBarRendererPovMixin",
     "GuiInBedPovMixin",
     "GuiItemAtlasPlanIconsMixin",
     "GuiPovMixin",
+    "InventoryBodyPovMixin",
     "ItemInHandRendererPovMixin",
     "LevelRendererPovMixin",
     "LevelRendererProgressAccessor",

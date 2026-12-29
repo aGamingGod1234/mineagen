@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -76,7 +77,7 @@ final class FightFacts {
 		GridPosition water = nearest(ordered, position, cell -> {
 			var state = seen.known(cell.x(), cell.y(), cell.z());
 			return state != null && (state.getFluidState().is(FluidTags.WATER)
-					|| state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.WATER)) && view.isTraversable(cell);
+					|| McCompat.sameFluid(state.getFluidState().getType(), net.minecraft.world.level.material.Fluids.WATER)) && view.isTraversable(cell);
 		});
 		GridPosition ground = nearest(ordered, position, cell -> {
 			if (!view.isStandable(cell)) return false;

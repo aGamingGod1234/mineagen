@@ -1,4 +1,4 @@
-package dev.agaminggod.mineagen.mixin;
+package dev.agaminggod.mineagen.compat.mixin;
 
 import java.util.Map;
 import net.minecraft.commands.synchronization.ArgumentTypeInfo;

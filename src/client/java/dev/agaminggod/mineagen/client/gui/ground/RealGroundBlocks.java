@@ -26,7 +26,7 @@ final class RealGroundBlocks {
 	private static final int SIDE = 2 * REACH + 1;
 	private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 	/** A cave mouth the bot has not looked into. */
-	private static final BlockState MOUTH = BuiltInRegistries.BLOCK.getOptional(Identifier.withDefaultNamespace("black_concrete")).orElse(Blocks.COAL_BLOCK).defaultBlockState();
+	static final BlockState MOUTH = BuiltInRegistries.BLOCK.getOptional(Identifier.withDefaultNamespace("black_concrete")).orElse(Blocks.COAL_BLOCK).defaultBlockState();
 	/** Sky light on what the cut lays bare outdoors, at least; the game has none there. Under the ground none is needed. */
 	private static final int CUT_LIGHT = 6;
 
@@ -90,7 +90,7 @@ final class RealGroundBlocks {
 
 	/** Closes the last cell of a hollow towards the place next to it, unless the land has its open surface there. */
 	private void end(int a, int b, int dy, int toA, int toB, int toY) {
-		if (!GroundBuilder.onScreen(toA + toB, toY, toY) || !cells.hollow(camera.x(a, b), dy, camera.z(a, b))) return;
+		if (far != null && far.roofed || !GroundBuilder.onScreen(toA + toB, toY, toY) || !cells.hollow(camera.x(a, b), dy, camera.z(a, b))) return;
 		if (toY == dy && far != null && far.ground(toA, toB) < toY) return;
 		ends.add(BlockPos.asLong(camera.x(toA, toB), toY, camera.z(toA, toB)));
 	}

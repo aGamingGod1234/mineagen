@@ -1,7 +1,8 @@
 package dev.agaminggod.mineagen.server.audit;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.ParseResults;
+import dev.agaminggod.mineagen.compat.McCommands;
 import dev.agaminggod.mineagen.server.audit.AgentInterventionAudit.Autonomy;
 import dev.agaminggod.mineagen.server.audit.AgentInterventionAudit.Intervention;
 import dev.agaminggod.mineagen.server.audit.AgentInterventionAudit.World;
@@ -9,13 +10,9 @@ import dev.agaminggod.mineagen.server.audit.InterventionAllowlist.Verdict;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
-import net.minecraft.commands.CommandSource;
+import java.util.function.Function;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.network.chat.Component;
-import net.minecraft.server.permissions.PermissionSet;
-import net.minecraft.world.phys.Vec2;
-import net.minecraft.world.phys.Vec3;
 
 public final class InterventionAuditVerification {
 	private static final String AGENT = "ha_cap_ne_1a2b3";
@@ -24,12 +21,12 @@ public final class InterventionAuditVerification {
 	}
 
 	public static int verify() {
-		CommandDispatcher<CommandSourceStack> dispatcher = dispatcher();
+		Function<String, ParseResults<?>> dispatcher = dispatcher();
 		return verifyRunnerSequence(dispatcher) + verifyRoundThree(dispatcher) + verifyRoundFour() + verifyInterventions(dispatcher) + verifyReports();
 	}
 
 	/** The real vanilla command tree, the mod's /mineagen tree and a stand-in for Carpet's player command. */
-	private static CommandDispatcher<CommandSourceStack> dispatcher() {
+	private static Function<String, ParseResults<?>> dispatcher() {
 		net.minecraft.SharedConstants.tryDetectVersion();
 		net.minecraft.server.Bootstrap.bootStrap();
 		// Built-in registries (items, attributes, entity types) are what command arguments parse against.
@@ -39,49 +36,45 @@ public final class InterventionAuditVerification {
 				net.minecraft.core.registries.BuiltInRegistries.REGISTRY.stream().filter(registry -> !datapackKeys.contains(registry.key()))
 						.map(registry -> (net.minecraft.core.HolderLookup.RegistryLookup<?>) registry),
 				datapack.listRegistryKeys().map(key -> (net.minecraft.core.HolderLookup.RegistryLookup<?>) datapack.lookupOrThrow(key))));
-		CommandDispatcher<CommandSourceStack> dispatcher = new Commands(Commands.CommandSelection.DEDICATED,
-				net.minecraft.commands.CommandBuildContext.simple(lookup, net.minecraft.world.flag.FeatureFlags.VANILLA_SET)).getDispatcher();
+		CommandDispatcher<CommandSourceStack> dispatcher = dev.agaminggod.mineagen.compat.TestCompat.vanillaCommands(lookup);
 		// AgentCommands.register is package-private to the server package, so this mirrors the shape of the
 		// /mineagen nodes the runner uses (literal names and argument names as registered there).
-		var agent = (java.util.function.Supplier<com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String>>) () -> Commands.argument("agent", StringArgumentType.word());
+		var agent = (java.util.function.Supplier<com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String>>) () -> Commands.argument("agent", McCommands.word());
 		dispatcher.register(Commands.literal(dev.agaminggod.mineagen.control.AgentControlCommandBuilder.ROOT)
-				.then(Commands.literal("summon-configured").then(Commands.argument("provider", StringArgumentType.word())
-						.then(Commands.argument("model", StringArgumentType.word()).then(Commands.argument("reasoning", StringArgumentType.word())
-								.then(Commands.argument("speed_mode", StringArgumentType.word()).then(Commands.argument("game_mode", StringArgumentType.word())
-										.then(Commands.argument("name", StringArgumentType.string()).executes(context -> 1))))))))
-				.then(Commands.literal("start").then(agent.get().then(Commands.argument("prompt", StringArgumentType.greedyString()).executes(context -> 1))))
+				.then(Commands.literal("summon-configured").then(Commands.argument("provider", McCommands.word())
+						.then(Commands.argument("model", McCommands.word()).then(Commands.argument("reasoning", McCommands.word())
+								.then(Commands.argument("speed_mode", McCommands.word()).then(Commands.argument("game_mode", McCommands.word())
+										.then(Commands.argument("name", McCommands.string()).executes(context -> 1))))))))
+				.then(Commands.literal("start").then(agent.get().then(Commands.argument("prompt", McCommands.greedyString()).executes(context -> 1))))
 				.then(Commands.literal("status").executes(context -> 1).then(agent.get().executes(context -> 1)))
-				.then(Commands.literal("steer").then(agent.get().then(Commands.argument("prompt", StringArgumentType.greedyString()).executes(context -> 1))))
+				.then(Commands.literal("steer").then(agent.get().then(Commands.argument("prompt", McCommands.greedyString()).executes(context -> 1))))
 				.then(Commands.literal("resume").then(agent.get().executes(context -> 1)))
 				.then(Commands.literal("audit").then(agent.get().executes(context -> 1)))
 				.then(Commands.literal("stop").then(agent.get().executes(context -> 1)))
 				.then(Commands.literal("remove").then(agent.get().executes(context -> 1)))
 				.then(Commands.literal("spectate").then(agent.get().executes(context -> 1)))
 				.then(Commands.literal("takeover").then(agent.get().executes(context -> 1))));
-		dispatcher.register(Commands.literal("player").then(Commands.argument("player", StringArgumentType.word())
+		dispatcher.register(Commands.literal("player").then(Commands.argument("player", McCommands.word())
 				.then(Commands.literal("attack").then(Commands.literal("continuous").executes(context -> 1)))));
-		return dispatcher;
+		return dev.agaminggod.mineagen.compat.TestCompat.commandParser(dispatcher, lookup);
 	}
 
-	private static List<String> path(CommandDispatcher<CommandSourceStack> dispatcher, String command) {
-		var parse = dispatcher.parse(command, dev.agaminggod.mineagen.compat.TestCompat.commandSource(CommandSource.NULL, Vec3.ZERO, Vec2.ZERO, null,
-				PermissionSet.ALL_PERMISSIONS, Component.literal("Rcon")));
+	private static List<String> path(Function<String, ParseResults<?>> dispatcher, String command) {
+		var parse = dispatcher.apply(command);
 		return InterventionAuditHook.nodePath(parse, command);
 	}
 
-	private static String diagnose(CommandDispatcher<CommandSourceStack> dispatcher, String command) {
-		var parse = dispatcher.parse(command, dev.agaminggod.mineagen.compat.TestCompat.commandSource(CommandSource.NULL, Vec3.ZERO, Vec2.ZERO, null,
-				PermissionSet.ALL_PERMISSIONS, Component.literal("Rcon")));
+	private static String diagnose(Function<String, ParseResults<?>> dispatcher, String command) {
+		var parse = dispatcher.apply(command);
 		return "cursor=" + parse.getReader().getCursor() + " exceptions=" + parse.getExceptions().values();
 	}
 
-	private static Verdict verdict(CommandDispatcher<CommandSourceStack> dispatcher, String command) {
-		var parse = dispatcher.parse(command, dev.agaminggod.mineagen.compat.TestCompat.commandSource(CommandSource.NULL, Vec3.ZERO, Vec2.ZERO, null,
-				PermissionSet.ALL_PERMISSIONS, Component.literal("Rcon")));
+	private static Verdict verdict(Function<String, ParseResults<?>> dispatcher, String command) {
+		var parse = dispatcher.apply(command);
 		return InterventionAllowlist.classify(InterventionAuditHook.nodePath(parse, command));
 	}
 
-	static int verifyRunnerSequence(CommandDispatcher<CommandSourceStack> dispatcher) {
+	static int verifyRunnerSequence(Function<String, ParseResults<?>> dispatcher) {
 		UUID agent = UUID.randomUUID(), goal = UUID.randomUUID();
 		AgentInterventionAudit audit = new AgentInterventionAudit(1_000L, World.FRESH);
 		audit.baseline(List.of());
@@ -128,7 +121,7 @@ public final class InterventionAuditVerification {
 		return checks + 2;
 	}
 
-	static int verifyRoundThree(CommandDispatcher<CommandSourceStack> dispatcher) {
+	static int verifyRoundThree(Function<String, ParseResults<?>> dispatcher) {
 		UUID agent = UUID.randomUUID(), goal = UUID.randomUUID();
 		java.util.function.Supplier<AgentInterventionAudit> running = () -> {
 			AgentInterventionAudit audit = new AgentInterventionAudit(1_000L, World.FRESH);
@@ -249,7 +242,7 @@ public final class InterventionAuditVerification {
 		return checks + 1;
 	}
 
-	static int verifyInterventions(CommandDispatcher<CommandSourceStack> dispatcher) {
+	static int verifyInterventions(Function<String, ParseResults<?>> dispatcher) {
 		int checks = 0;
 		for (String command : new String[] {
 				// Context-changing and random selectors count without being resolved.

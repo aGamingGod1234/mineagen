@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.world.LevelReads;
 import dev.agaminggod.mineagen.world.ReadyChunks;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
@@ -370,7 +371,7 @@ public final class ObservationVisibility {
 		@Override
 		public net.minecraft.world.phys.shapes.VoxelShape getFluidShape(FluidState fluid, BlockGetter world, BlockPos cell) {
 			fluidChecked = true;
-			if (!sawLava && !cell.equals(position) && Fluids.LAVA.isSame(fluid.getType())) sawLava = true;
+			if (!sawLava && !cell.equals(position) && McCompat.sameFluid(Fluids.LAVA, fluid.getType())) sawLava = true;
 			return net.minecraft.world.phys.shapes.Shapes.empty();
 		}
 	}
@@ -465,7 +466,7 @@ public final class ObservationVisibility {
 		return BlockGetter.traverseBlocks(from, to, level, (getter, cell) -> {
 			if (cell.equals(target)) return null;
 			FluidState fluid = getter.getFluidState(cell);
-			if (!Fluids.LAVA.isSame(fluid.getType()) || fluid.getShape(getter, cell).clip(from, to, cell) == null) return null;
+			if (!McCompat.sameFluid(Fluids.LAVA, fluid.getType()) || fluid.getShape(getter, cell).clip(from, to, cell) == null) return null;
 			return Boolean.TRUE;
 		}, getter -> Boolean.FALSE);
 	}

@@ -38,6 +38,10 @@ public final class McCompat {
 	private McCompat() {
 	}
 
+	/** The server holds the debug-world flag from 26.4 onwards. */
+	public static boolean isDebugWorld(ServerLevel level) {
+		return level.isDebug();
+	}
 
 	public static void setPermanentlyInvulnerable(Entity entity, boolean invulnerable) {
 		entity.setInvulnerable(invulnerable);
@@ -209,5 +213,19 @@ public final class McCompat {
 			notifications.setServer(server);
 			return server;
 		});
+	}
+
+	/** Still and flowing water are one fluid here, still and flowing lava another. */
+	public static boolean sameFluid(net.minecraft.world.level.material.Fluid one, net.minecraft.world.level.material.Fluid other) {
+		return one.isSame(other);
+	}
+
+	public static boolean falling(net.minecraft.world.level.material.FluidState fluid) {
+		return fluid.hasProperty(net.minecraft.world.level.material.FlowingFluid.FALLING) && fluid.getValue(net.minecraft.world.level.material.FlowingFluid.FALLING);
+	}
+
+	/** The biome a loaded chunk holds at block coordinates. */
+	public static net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> chunkBiome(net.minecraft.world.level.chunk.LevelChunk chunk, int x, int y, int z) {
+		return chunk.getNoiseBiome(net.minecraft.core.QuartPos.fromBlock(x), net.minecraft.core.QuartPos.fromBlock(y), net.minecraft.core.QuartPos.fromBlock(z));
 	}
 }

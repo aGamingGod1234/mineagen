@@ -25,9 +25,21 @@ public final class AgentLifecycleReducer {
 		return start(current, AgentGoal.create(spec.originalRequest(), spec, advisoryRoute, nowEpochMs), nowEpochMs);
 	}
 
-	private static AgentTransition start(AgentRecord current, AgentGoal goal, long nowEpochMs) {
+	/** Refuses exactly as start does, for a caller that must know before it promises one. */
+	public static void requireStartable(AgentRecord current) {
 		requireState(current, "start", AgentLifecycleState.IDLE, AgentLifecycleState.PAUSED,
 				AgentLifecycleState.COMPLETED, AgentLifecycleState.ERROR, AgentLifecycleState.DISCONNECTED);
+	}
+
+	/** Refuses exactly as queue does. */
+	public static void requireQueueRoom(AgentRecord current, int queueLimit) {
+		if (current.queuedGoals().size() >= queueLimit) {
+			throw new AgentDomainException("QUEUE_FULL", "Agent queue limit reached: " + queueLimit);
+		}
+	}
+
+	private static AgentTransition start(AgentRecord current, AgentGoal goal, long nowEpochMs) {
+		requireStartable(current);
 		AgentRecord revised = current.withLifecycle(
 				AgentLifecycleState.STARTING,
 				Optional.of(goal),
@@ -81,9 +93,7 @@ public final class AgentLifecycleReducer {
 		if (queueLimit <= 0) {
 			throw new IllegalArgumentException("queueLimit must be positive");
 		}
-		if (current.queuedGoals().size() >= queueLimit) {
-			throw new AgentDomainException("QUEUE_FULL", "Agent queue limit reached: " + queueLimit);
-		}
+		requireQueueRoom(current, queueLimit);
 		ArrayList<AgentGoal> queue = new ArrayList<>(current.queuedGoals());
 		queue.add(goal);
 		AgentRecord revised = current.withLifecycle(

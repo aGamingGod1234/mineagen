@@ -1,6 +1,6 @@
 Set-StrictMode -Version Latest
 
-# The Minecraft target (26.1, 26.2, 26.3) a script works with, as ./gradlew -Pmc=<target> does: empty is the default
+# The Minecraft target (26.1, 26.2, 26.3, 26.4) a script works with, as ./gradlew -Pmc=<target> does: empty is the default
 # in gradle.properties, any other loads gradle/mc/<target>.properties over it. Use-ArenaMinecraftTarget sets it.
 $script:ArenaMinecraftTarget = ''
 

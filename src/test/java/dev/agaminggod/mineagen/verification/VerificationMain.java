@@ -262,6 +262,7 @@ public final class VerificationMain {
 			pendingChecks.add(parallelChecks.submit(CoordinatorProcessOwnershipVerification::verify));
 
 		passedAssertions += AgentChatSanitizerVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.NightSleepersVerification.verify();
 		verifyProtocolConstants();
 		verifyActionWireNames();
 		verifyValidActionUnion();
@@ -283,6 +284,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(TravelVerification.class, TravelVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.perception.WalkedRouteVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.RouteMemoryBodyVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.perception.RememberedPlacesVerification.verify();
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.perception.RoutesOfBotsOnlyVerification.class, dev.agaminggod.mineagen.server.perception.RoutesOfBotsOnlyVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.RetraceArrivalVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.LavaFlowMovementVerification.verify();
@@ -304,6 +306,7 @@ public final class VerificationMain {
 		dev.agaminggod.mineagen.server.voice.VoiceProfileVerification.main(new String[0]);
 		passedAssertions += runSuite(GoalInventoryCapacityVerification.class, GoalInventoryCapacityVerification::verify);
 		passedAssertions += runSuite(AgentConversationRouterVerification.class, AgentConversationRouterVerification::verify);
+		passedAssertions += dev.agaminggod.mineagen.server.conversation.TalkingVerification.verify();
 		passedAssertions += runSuite(ModelTaskAdoptionVerification.class, ModelTaskAdoptionVerification::verify);
 		passedAssertions += runSuite(WakeLimitVerification.class, WakeLimitVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ModelTaskRequestHandlerVerification.verify();

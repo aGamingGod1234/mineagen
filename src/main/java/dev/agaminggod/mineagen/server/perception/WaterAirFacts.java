@@ -212,8 +212,8 @@ public final class WaterAirFacts {
 			return state.getValue(net.minecraft.world.level.block.BubbleColumnBlock.DRAG_DOWN)
 					? SwimPlanning.Cell.SINKING_WATER : SwimPlanning.Cell.RISING_WATER;
 		}
-		if (state.getFluidState().is(FluidTags.WATER) || state.getFluidState().getType() == net.minecraft.world.level.material.Fluids.WATER
-				|| state.getFluidState().getType() == net.minecraft.world.level.material.Fluids.FLOWING_WATER) return SwimPlanning.Cell.WATER;
+		if (state.getFluidState().is(FluidTags.WATER)
+				|| dev.agaminggod.mineagen.compat.McCompat.sameFluid(state.getFluidState().getType(), net.minecraft.world.level.material.Fluids.WATER)) return SwimPlanning.Cell.WATER;
 		return state.isAir() ? SwimPlanning.Cell.OPEN : SwimPlanning.Cell.SOLID;
 	}
 

@@ -1929,7 +1929,7 @@ public final class ServerFightUntilController implements ServerController {
 			Vec3 delta = face.subtract(player.getEyePosition());
 			double flat = Math.sqrt(delta.x * delta.x + delta.z * delta.z);
 			yaw = AgentInputStates.turnYaw(yaw, Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-delta.x, delta.z))));
-			pitch = AgentInputStates.turnPitch(pitch, Mth.clamp((float) -Math.toDegrees(Math.atan2(delta.y, flat)), -90.0F, 90.0F));
+			pitch = AgentInputStates.turnPitch(pitch, Math.clamp((float) -Math.toDegrees(Math.atan2(delta.y, flat)), -90.0F, 90.0F));
 		}
 		float forward = 0.0F;
 		float strafe = 0.0F;
@@ -1943,7 +1943,7 @@ public final class ServerFightUntilController implements ServerController {
 			Vec3 delta = HazardExits.fireAim(fire).subtract(player.getEyePosition());
 			double flat = Math.sqrt(delta.x * delta.x + delta.z * delta.z);
 			yaw = AgentInputStates.turnYaw(yaw, Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-delta.x, delta.z))));
-			pitch = AgentInputStates.turnPitch(pitch, Mth.clamp((float) -Math.toDegrees(Math.atan2(delta.y, flat)), -90.0F, 90.0F));
+			pitch = AgentInputStates.turnPitch(pitch, Math.clamp((float) -Math.toDegrees(Math.atan2(delta.y, flat)), -90.0F, 90.0F));
 			punch = HazardExits.viewHits(player, fire) && !player.isUsingItem();
 			if (punch) firePunches++;
 		}
@@ -2108,7 +2108,7 @@ public final class ServerFightUntilController implements ServerController {
 			Vec3 delta = nearest.getEyePosition().subtract(player.getEyePosition());
 			double flat = Math.sqrt(delta.x * delta.x + delta.z * delta.z);
 			yaw = AgentInputStates.turnYaw(yaw, Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-delta.x, delta.z))));
-			pitch = AgentInputStates.turnPitch(pitch, Mth.clamp((float) -Math.toDegrees(Math.atan2(delta.y, flat)), -90.0F, 90.0F));
+			pitch = AgentInputStates.turnPitch(pitch, Math.clamp((float) -Math.toDegrees(Math.atan2(delta.y, flat)), -90.0F, 90.0F));
 		}
 		applyGuard(player, new AgentInputState(0.0F, 0.0F, false, choices.sneak(), false, false, nearest != null, yaw, pitch,
 				player.getInventory().getSelectedSlot(), InteractionHand.OFF_HAND));

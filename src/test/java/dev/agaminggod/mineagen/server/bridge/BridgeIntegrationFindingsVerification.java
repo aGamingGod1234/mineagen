@@ -41,6 +41,8 @@ public final class BridgeIntegrationFindingsVerification {
         assertions = 0;
         EXPORTED.clear();
         summaries();
+        busyAgent();
+        refusedTranslation();
         deadControls();
         publication();
         return assertions;
@@ -90,6 +92,89 @@ public final class BridgeIntegrationFindingsVerification {
             }
         }
         System.out.println("PASS actual proposal handler and correlated results");
+    }
+
+    /** A free task given to a bot that is working, dead or full is refused at once, and what it is doing goes on. */
+    private static void busyAgent() throws Exception {
+        try (ItemBinding components = new ItemBinding(); Fixture f = fixture()) {
+            var registry = f.manager.registry();
+            AgentId id = registry.create("gpt-6-astra", "high", Optional.empty(), 1_000L).agentId();
+            registry.requireRoomForTask(id, false);
+            AgentRecord busy = registry.start(id, "Find diamonds", 1_001L).after();
+            eq("INVALID_TRANSITION", refusal(() -> registry.requireRoomForTask(id, false)), "a busy bot is not promised a start");
+            registry.requireRoomForTask(id, true);
+
+            UUID request = UUID.randomUUID();
+            f.manager.stageGoalDraft(new PendingGoalDraft(request, id, PendingGoalDraft.SYSTEM_REQUESTER_ID,
+                    "Get an iron pickaxe", List.of("minecraft:iron_pickaxe"), Optional.empty(), DraftIntent.TRANSLATE_START,
+                    1_002L, busy.goalRevision(), PendingGoalDraft.expectedGoalIdFor(busy)));
+            invoke(f.bridge, "acceptGoalSpecProposal", new Class<?>[]{BridgeEnvelope.class},
+                    new BridgeEnvelope(2, "fixture", id.toString(), "goal_spec_proposal", "m", proposal(request)));
+            BridgeEnvelope result = f.take("goal_spec_result");
+            eq("INVALID_TRANSITION", result.payload().get("reasonCode").getAsString(), "the start is refused for what the bot is doing");
+            eq(true, f.manager.goalDraft(request).isEmpty(), "a task the bot cannot take is not kept for later");
+            eq(busy, registry.require(id), "the running task is untouched");
+
+            try {
+                for (int i = 0; i < 1_000; i++) registry.queue(id, "Find coal " + i, 1_003L + i);
+            } catch (dev.agaminggod.mineagen.agent.AgentDomainException full) {
+                eq("QUEUE_FULL", full.code(), "the list has an end");
+            }
+            eq("QUEUE_FULL", refusal(() -> registry.requireRoomForTask(id, true)), "a full list is not promised another task");
+            var death = new AgentDeathSnapshot("fall", "minecraft:the_end", 240.5, 42, -170.5,
+                    Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                    Optional.empty(), Optional.empty(), "survival", 3_000L);
+            registry.die(id, death, 3_000L);
+            eq("INVALID_TRANSITION", refusal(() -> registry.requireRoomForTask(id, false)), "a dead bot is not promised a start");
+        }
+        System.out.println("PASS a new task never ends the one a bot is on by being refused");
+    }
+
+    private static void refusedTranslation() throws Exception {
+        try (Fixture f = fixture()) {
+            var registry = f.manager.registry();
+            AgentId id = registry.create("gpt-6-astra", "high", Optional.empty(), 1_000L).agentId();
+            AgentRecord busy = registry.start(id, "Find diamonds", 1_001L).after();
+            var notices = new ArrayList<MultiplexedServerBridge.AcceptedAgentNotice>();
+            f.bridge.setAgentNoticeHookForVerification(notices::add);
+            UUID refused = UUID.randomUUID(), other = UUID.randomUUID();
+            for (UUID request : List.of(refused, other)) {
+                f.manager.stageGoalDraft(new PendingGoalDraft(request, id, UUID.randomUUID(),
+                        "Get an iron pickaxe", List.of("minecraft:iron_pickaxe"), Optional.empty(), DraftIntent.TRANSLATE_QUEUE,
+                        1_002L, busy.goalRevision(), PendingGoalDraft.expectedGoalIdFor(busy)));
+            }
+            unread(f, AgentId.random(), refused);
+            unread(f, id, UUID.randomUUID());
+            eq(2, f.manager.goalDrafts().size(), "wrong agent or request leaves both orders alone");
+            eq(0, notices.size(), "no spurious notice for another player's order");
+            unread(f, id, refused);
+            unread(f, id, refused);
+            eq(1, notices.size(), "a replayed refusal is silent");
+            eq(true, f.manager.goalDraft(refused).isEmpty(), "unread order removed from saved drafts");
+            Object snapshot = invoke(f.bridge, "captureHandshakeSnapshot", new Class<?>[]{boolean.class}, true);
+            eq(List.of(f.manager.goalDraft(other).orElseThrow()), field(snapshot, "goalSpecRequests"),
+                    "only the other player's order is translated after reconnect");
+            var staged = f.manager.updateGoalDraftProposal(other, id, new GoalPredicate.InventoryContains("minecraft:iron_pickaxe", 1));
+            unread(f, id, other);
+            eq(staged, f.manager.goalDraft(other).orElseThrow(), "late refusal cannot cancel a staged translation");
+            eq(1, notices.size(), "no late failure after a proposal");
+            eq(busy, registry.require(id), "current order, revision and queue are unchanged");
+        }
+    }
+
+    private static void unread(Fixture f, AgentId agent, UUID request) throws Exception {
+        JsonObject notice = new JsonObject();
+        notice.addProperty("severity", "warning");
+        notice.addProperty("code", "TASK_NOT_READ");
+        notice.addProperty("message", "Please rephrase the new task.");
+        notice.addProperty("requestId", request.toString());
+        invoke(f.bridge, "acceptAgentNotice", new Class<?>[]{BridgeEnvelope.class},
+                new BridgeEnvelope(2, "fixture", agent.toString(), "agent_notice", "m", notice));
+    }
+
+    private static String refusal(Runnable call) {
+        try { call.run(); } catch (dev.agaminggod.mineagen.agent.AgentDomainException refused) { return refused.code(); }
+        return "none";
     }
 
     private static UUID stage(AgentManager manager, AgentRecord idle) {

@@ -71,8 +71,7 @@ public final class InterventionAuditHook {
 		return AUDITS.computeIfAbsent(server, ignored -> new AgentInterventionAudit(System.currentTimeMillis(), AgentInterventionAudit.World.UNKNOWN));
 	}
 
-	public static void beforeCommand(ParseResults<CommandSourceStack> parse, String command) {
-		CommandSourceStack source = parse.getContext().getSource();
+	public static void beforeCommand(CommandSourceStack source, ParseResults<?> parse, String command) {
 		guard(source.getServer(), "classify a command", () -> {
 			MinecraftServer server = source.getServer();
 			AgentInterventionAudit audit = audit(server);
@@ -141,13 +140,13 @@ public final class InterventionAuditHook {
 	}
 
 	/** Null when the input does not parse to an executable command, which then runs nothing. */
-	public static List<String> nodePath(ParseResults<CommandSourceStack> parse, String input) {
+	public static <S> List<String> nodePath(ParseResults<S> parse, String input) {
 		if (parse.getReader().canRead() || !parse.getExceptions().isEmpty()) return null;
 		String text = parse.getReader().getString();
 		List<String> tokens = new ArrayList<>();
-		CommandContextBuilder<CommandSourceStack> context = parse.getContext(), last = context;
+		CommandContextBuilder<S> context = parse.getContext(), last = context;
 		while (context != null) {
-			for (ParsedCommandNode<CommandSourceStack> node : context.getNodes()) {
+			for (ParsedCommandNode<S> node : context.getNodes()) {
 				tokens.add(node.getNode() instanceof LiteralCommandNode<?> literal ? literal.getLiteral()
 						: "<" + node.getNode().getName() + ":" + node.getRange().get(text) + ">");
 			}

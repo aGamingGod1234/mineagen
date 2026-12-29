@@ -146,7 +146,7 @@ public final class PlacementPerceptionAgreementVerification {
 		return new Fixture(level, player);
 	}
 
-	private static final class FixtureLevel extends ServerLevel {
+	private static final class FixtureLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		// 26.3 entities take their ID from the level, and ServerLevel asks its (absent) chunk source.
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }

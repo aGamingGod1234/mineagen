@@ -27,8 +27,7 @@
     "MultiPlayerGameModePovMixin",
     "MenuScreensInvoker",
     "InBedChatScreenPovMixin",
-    "InventoryScreenPovMixin",
-    "AbstractContainerScreenPovMixin"
+    "InventoryScreenPovMixin"
   ],
   "injectors": {
     "defaultRequire": 1

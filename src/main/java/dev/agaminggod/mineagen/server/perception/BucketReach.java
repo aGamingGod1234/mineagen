@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.compat.McCompat;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.BlockGetter;
@@ -22,7 +23,7 @@ public final class BucketReach {
 		double bestDistance = Double.MAX_VALUE;
 		for (BlockPos at : BlockPos.betweenClosed(center.offset(-r, -r, -r), center.offset(r, r, r))) {
 			FluidState state = level.getFluidState(at);
-			if (!state.isSource() || !state.getType().isSame(fluid)) continue;
+			if (!state.isSource() || !McCompat.sameFluid(state.getType(), fluid)) continue;
 			double distance = Vec3.atCenterOf(at).distanceToSqr(eye);
 			if (distance < bestDistance && throughFlow(level, context, eye, reach, at)) { best = at.immutable(); bestDistance = distance; }
 		}
@@ -40,7 +41,7 @@ public final class BucketReach {
 			BlockHitResult sight = level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, context));
 			if (sight.getType() != HitResult.Type.BLOCK || sight.getBlockPos().equals(source)) continue;
 			FluidState first = level.getFluidState(sight.getBlockPos());
-			if (!first.isEmpty() && !first.isSource() && first.getType().isSame(fluid.getType())) return true;
+			if (!first.isEmpty() && !first.isSource() && McCompat.sameFluid(first.getType(), fluid.getType())) return true;
 		}
 		return false;
 	}

@@ -1,6 +1,8 @@
 package dev.agaminggod.mineagen.client.gui.widget;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.agaminggod.mineagen.client.compat.McClientCompat;
+import dev.agaminggod.mineagen.client.compat.McWidget;
 import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
 import dev.agaminggod.mineagen.client.gui.ConsoleFocusTarget;
 import dev.agaminggod.mineagen.client.gui.ConsoleText;
@@ -9,18 +11,16 @@ import dev.agaminggod.mineagen.client.gui.PixelMark;
 import java.util.Objects;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
 /** A tab standing on the frame: a bot's face with its state, or a sign for something else. The chosen one joins the panel. */
-public final class BoardTab extends AbstractWidget implements ConsoleFocusTarget {
+public final class BoardTab extends McWidget implements ConsoleFocusTarget {
 	/** How far the chosen tab, and the others, stand above the frame's edge. */
 	public static final int TALL = 27;
 	public static final int SHORT = 24;
@@ -73,7 +73,7 @@ public final class BoardTab extends AbstractWidget implements ConsoleFocusTarget
 		} else {
 			boolean named = !label.isEmpty();
 			int headX = named ? x + 6 : x + (getWidth() - HEAD) / 2 - 1;
-			graphics.blit(RenderPipelines.GUI_TEXTURED, skin, headX, top, 8F, 8F, HEAD, HEAD, 8, 8, SKIN, SKIN);
+			graphics.blit(McClientCompat.GUI_TEXTURED, skin, headX, top, 8F, 8F, HEAD, HEAD, 8, 8, SKIN, SKIN);
 			if (mark != null) mark.shape().drawRimmed(graphics, headX + 12, top + 11, mark.color());
 			if (named) ConsoleText.text(graphics, font, ConsoleText.fit(font, label, right - 4 - (x + 28)), x + 28, top + 5, ink);
 		}

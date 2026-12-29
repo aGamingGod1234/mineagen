@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.ArrayDeque;
 import java.util.HashSet;
@@ -70,6 +71,6 @@ public final class CastLava {
 	}
 
 	private static boolean lava(BlockState state) {
-		return state != null && state.getFluidState().getType().isSame(Fluids.LAVA);
+		return state != null && McCompat.sameFluid(state.getFluidState().getType(), Fluids.LAVA);
 	}
 }

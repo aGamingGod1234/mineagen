@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.compat.McCompat;
 import java.util.function.Function;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
@@ -26,7 +27,7 @@ final class DigLayFloor {
 			for (int depth = 0; depth < LOOK_DOWN; depth++) {
 				BlockState state = known.apply(floor.offset(dx, -depth, dz));
 				if (state == null) break;
-				if (state.getFluidState().getType().isSame(Fluids.LAVA)) return true;
+				if (McCompat.sameFluid(state.getFluidState().getType(), Fluids.LAVA)) return true;
 				if (!state.isAir() && state.getFluidState().isEmpty()) break;
 			}
 		}

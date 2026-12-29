@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.client.gui.widget;
 
+import dev.agaminggod.mineagen.client.compat.McWidget;
 import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
 import dev.agaminggod.mineagen.client.gui.ConsoleMotion;
 import dev.agaminggod.mineagen.client.gui.ConsoleTheme;
@@ -9,7 +10,6 @@ import dev.agaminggod.mineagen.client.gui.ConsoleText;
 import java.util.Objects;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.KeyEvent;
@@ -18,7 +18,7 @@ import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.platform.InputConstants;
 
 /** Control-center button: tone sets its weight, an optional icon leads the label. */
-public final class ConsoleButton extends AbstractWidget implements ConsoleFocusTarget {
+public final class ConsoleButton extends McWidget implements ConsoleFocusTarget {
 	public enum Tone {
 		SECONDARY,
 		PRIMARY,

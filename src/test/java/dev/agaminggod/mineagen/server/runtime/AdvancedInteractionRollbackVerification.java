@@ -1117,8 +1117,8 @@ public final class AdvancedInteractionRollbackVerification {
 		private TestMenu(boolean consuming) {
 			super(consuming ? MenuType.ANVIL : MenuType.GENERIC_9x1, 7);
 			SimpleContainer container = new SimpleContainer(3);
-			addSlot(new Slot(container, 0, 0, 0));
-			addSlot(consuming ? new Slot(container, 1, 0, 0) {
+			addSlot(new dev.agaminggod.mineagen.compat.TestSlot(container, 0));
+			addSlot(consuming ? new dev.agaminggod.mineagen.compat.TestSlot(container, 1) {
 				@Override
 				public boolean mayPlace(ItemStack stack) { return false; }
 				@Override
@@ -1126,8 +1126,8 @@ public final class AdvancedInteractionRollbackVerification {
 					container.removeItem(0, 1);
 					super.onTake(player, stack);
 				}
-			} : new Slot(container, 1, 0, 0));
-			addSlot(new Slot(container, 2, 0, 0));
+			} : new dev.agaminggod.mineagen.compat.TestSlot(container, 1));
+			addSlot(new dev.agaminggod.mineagen.compat.TestSlot(container, 2));
 		}
 		@Override
 		public boolean stillValid(Player player) { return true; }

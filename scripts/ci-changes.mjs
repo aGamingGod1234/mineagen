@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const ZERO_SHA = /^0+$/;
-const ALL_TARGETS = Object.freeze(['26.1', '26.2', '26.3']);
+const ALL_TARGETS = Object.freeze(['26.1', '26.2', '26.3', '26.4']);
 
 // Must stay in sync with coordinatorRuntimeIncludes / coordinatorRuntimeExcludes in build.gradle.
 export const COORDINATOR_RUNTIME_INCLUDES = Object.freeze([

@@ -14,6 +14,11 @@ public interface AgentRuntimeHooks {
 	default void validateProfile(AgentProfile profile) {
 	}
 
+	/** Unattended respawns wait until the coordinator can steer this bot. */
+	default boolean canAutomaticallyRespawn(AgentRecord record) {
+		return false;
+	}
+
 	/** Returns true only when the agent is now safe to reference through the coordinator protocol. */
 	default boolean onCreated(AgentRecord record) {
 		return true;

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.client.gui;
 
+import dev.agaminggod.mineagen.client.compat.McClientCompat;
 import dev.agaminggod.mineagen.control.AgentControlAgent;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -8,7 +9,6 @@ import java.util.regex.Pattern;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -150,7 +150,7 @@ final class BoardRoad {
 			boolean ahead = stop.mark() == Mark.AHEAD;
 			Identifier frame = Identifier.withDefaultNamespace("advancements/" + stop.shape() + "_frame_"
 					+ (stop.mark() == Mark.DONE ? "obtained" : "unobtained"));
-			graphics.blitSprite(RenderPipelines.GUI_TEXTURED, frame, x, y, FRAME, FRAME, ahead ? DIM : 0xFFFFFFFF);
+			graphics.blitSprite(McClientCompat.GUI_TEXTURED, frame, x, y, FRAME, FRAME, ahead ? DIM : 0xFFFFFFFF);
 			graphics.item(item(stop.item()), x + 5, y + 5);
 			// Items can't be tinted, so what lies ahead is veiled inside its frame.
 			if (ahead) graphics.fill(x + 4, y + 4, x + FRAME - 4, y + FRAME - 4, VEIL);

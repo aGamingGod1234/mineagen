@@ -95,7 +95,7 @@ public final class VerticalDescentHeadingVerification {
 		@Override public FoodData getFoodData() { return food; }
 	}
 
-	private static final class FixtureLevel extends ServerLevel {
+	private static final class FixtureLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		FixtureLevel() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
 		@Override public BlockState getBlockState(BlockPos at) {
 			if (at.equals(FEET.below())) return Blocks.STONE.defaultBlockState();

@@ -1,4 +1,4 @@
-package dev.agaminggod.mineagen.mixin;
+package dev.agaminggod.mineagen.compat.mixin;
 
 import com.mojang.brigadier.ParseResults;
 import dev.agaminggod.mineagen.server.audit.InterventionAuditHook;
@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class CommandsInterventionAuditMixin {
 	@Inject(method = "performCommand", at = @At("HEAD"))
 	private void mineagen$auditIntervention(ParseResults<CommandSourceStack> parse, String command, CallbackInfo callback) {
-		InterventionAuditHook.beforeCommand(parse, command);
+		InterventionAuditHook.beforeCommand(parse.getContext().getSource(), parse, command);
 	}
 
 	@Inject(method = "performCommand", at = @At("RETURN"))

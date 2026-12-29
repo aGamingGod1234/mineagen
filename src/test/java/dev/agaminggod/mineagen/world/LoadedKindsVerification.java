@@ -4,12 +4,12 @@ import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 
 import dev.agaminggod.mineagen.compat.McCompat;
+import dev.agaminggod.mineagen.compat.TestServerLevelBase;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.function.Predicate;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.animal.pig.Pig;
@@ -79,7 +79,7 @@ public final class LoadedKindsVerification {
 		return new AABB(x, y, z, x + size, y + size, z + size);
 	}
 
-	private static final class SearchedLevel extends ServerLevel {
+	private static final class SearchedLevel extends TestServerLevelBase {
 		List<Entity> entities;
 		int searches;
 		private SearchedLevel() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }

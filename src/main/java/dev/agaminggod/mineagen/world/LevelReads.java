@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.world;
 
+import dev.agaminggod.mineagen.compat.McCompat;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.BlockGetter;
@@ -34,7 +35,7 @@ public final class LevelReads implements BlockGetter {
 
 	public LevelReads(ServerLevel level) {
 		this.level = level;
-		direct = level.getChunkSource() == null || level.isDebug();
+		direct = level.getChunkSource() == null || McCompat.isDebugWorld(level);
 	}
 
 	public LevelReads start() {

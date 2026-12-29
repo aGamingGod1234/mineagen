@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.client.gui.widget;
 
+import dev.agaminggod.mineagen.client.compat.McWidget;
 import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
 import dev.agaminggod.mineagen.client.gui.ConsoleFocusTarget;
 import dev.agaminggod.mineagen.client.gui.ConsoleText;
@@ -11,14 +12,13 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 /** Where agents run, as quiet text beside the tabs; it reads its text every frame so the cost ticks without a rebuild. */
-public final class ComputePill extends AbstractWidget implements ConsoleFocusTarget {
+public final class ComputePill extends McWidget implements ConsoleFocusTarget {
 	/** {@code brief} is shown where the full text has no room. */
 	public record Look(String text, String brief, int color, boolean attention) {
 	}

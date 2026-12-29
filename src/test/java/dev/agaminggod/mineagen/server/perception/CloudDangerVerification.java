@@ -171,7 +171,7 @@ public final class CloudDangerVerification {
 		CloudPlayer() { super(null, null, null, null); }
 		@Override public net.minecraft.server.level.ServerLevel level() { return world; }
 	}
-	private static final class CloudLevel extends net.minecraft.server.level.ServerLevel {
+	private static final class CloudLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		// 26.3 entities take their ID from the level, and ServerLevel asks its (absent) chunk source.
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }

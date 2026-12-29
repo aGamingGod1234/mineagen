@@ -316,12 +316,12 @@ public final class GroundWindow {
 		show(graphics, picture);
 	}
 
-	/** Under a roof the ground fades out just before the window's own reach ends, past the corners of the picture; under the sky it meets the game's haze. */
+	/** Under a roof the ground fades out just before the window's own reach ends, past the corners of the picture; under the sky and in the Nether it meets the game's haze. */
 	private RealGroundState.Haze haze() {
 		GroundLight light = lightNow == null ? shown.light : lightNow;
 		Vector4f colour = shown.dark() ? DARK : new Vector4f(light.haze, 1F);
 		if (shown.dark()) return new RealGroundState.Haze(colour, ROOF_FADE, GroundBuilder.SPAN, NEVER, NEVER + 1);
-		if (shown.cells.indoors) return new RealGroundState.Haze(colour, light.hazeStart, light.hazeEnd, ROOF_FADE, GroundBuilder.SPAN);
+		if (shown.cells.indoors && shown.real.blocks.far == null) return new RealGroundState.Haze(colour, light.hazeStart, light.hazeEnd, ROOF_FADE, GroundBuilder.SPAN);
 		return new RealGroundState.Haze(colour, light.hazeStart, light.hazeEnd, light.land - light.landEdge(), light.land);
 	}
 

@@ -136,7 +136,7 @@ public final class DigFootprintVerification {
         @Override public net.minecraft.world.item.ItemStack getMainHandItem() { return net.minecraft.world.item.ItemStack.EMPTY; }
     }
 
-    private static final class FixtureLevel extends ServerLevel {
+    private static final class FixtureLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
         Map<BlockPos, BlockState> blocks;
         private FixtureLevel() { super(null, null, null, null, null, null, false, 0, List.of(), false); }
         @Override public BlockState getBlockState(BlockPos position) { return blocks.getOrDefault(position, Blocks.AIR.defaultBlockState()); }

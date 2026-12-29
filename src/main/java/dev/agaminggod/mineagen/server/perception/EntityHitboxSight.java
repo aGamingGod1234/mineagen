@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.compat.McCompat;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.LivingEntity;
@@ -105,7 +106,7 @@ public final class EntityHitboxSight {
 		@Override
 		public VoxelShape getFluidShape(net.minecraft.world.level.material.FluidState fluid, BlockGetter world, BlockPos cell) {
 			fluidChecked = true;
-			if (!sawLava && net.minecraft.world.level.material.Fluids.LAVA.isSame(fluid.getType())) sawLava = true;
+			if (!sawLava && McCompat.sameFluid(net.minecraft.world.level.material.Fluids.LAVA, fluid.getType())) sawLava = true;
 			return Shapes.empty();
 		}
 	}

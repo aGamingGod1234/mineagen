@@ -40,7 +40,7 @@ public final class PovCommands {
 
 	public static LiteralArgumentBuilder<CommandSourceStack> command(String literal, PovMode mode,
 			Supplier<RequiredArgumentBuilder<CommandSourceStack, String>> agentArgument) {
-		return grammar(literal, agentArgument, GoalControl::mayControl,
+		return grammar(literal, agentArgument, GoalControl.MAY_CONTROL,
 				context -> start(context, mode), context -> exitAgent(context, mode), PovCommands::exit);
 	}
 

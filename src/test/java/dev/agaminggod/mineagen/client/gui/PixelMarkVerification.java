@@ -11,7 +11,6 @@ import java.util.function.Consumer;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.render.TextureSetup;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.state.gui.GuiElementRenderState;
 import net.minecraft.client.renderer.state.gui.GuiRenderState;
 import org.joml.Matrix3x2f;
@@ -50,7 +49,7 @@ public final class PixelMarkVerification {
 				List<GuiElementRenderState> one = drawn(place, limit, now), many = drawn(place, limit, before);
 				check(one.size() == 1 || one.isEmpty() && many.isEmpty(), name + " is one piece when something of it shows, got " + one.size() + " for " + many.size());
 				if (color >>> 24 == 0 && !rimmed || cut == 3 && pose < 2) check(one.isEmpty(), name + " is left out when nothing of it can show");
-				if (!many.isEmpty()) for (GuiElementRenderState piece : one) check(piece.pipeline() == RenderPipelines.GUI && piece.textureSetup().equals(TextureSetup.noTexture())
+				if (!many.isEmpty()) for (GuiElementRenderState piece : one) check(piece.pipeline() == many.getFirst().pipeline() && piece.textureSetup().equals(TextureSetup.noTexture())
 						&& java.util.Objects.equals(piece.scissorArea(), many.getFirst().scissorArea()), name + " is drawn the way the game's fill is");
 				int scale = 1 + compared % 4;
 				// Under it, beside it and over it: whole and see-through neighbours that must stay in their order.

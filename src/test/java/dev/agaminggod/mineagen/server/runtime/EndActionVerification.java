@@ -275,7 +275,7 @@ final class EndActionVerification {
 		@Override public ItemStack getMainHandItem() { return held == null ? ItemStack.EMPTY : held; }
 		@Override public Vec3 getKnownMovement() { return getDeltaMovement(); }
 	}
-	private static final class World extends ServerLevel {
+	private static final class World extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		// 26.3 entities take their ID from the level, and ServerLevel asks its (absent) chunk source.
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }

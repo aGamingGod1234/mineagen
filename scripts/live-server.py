@@ -369,7 +369,7 @@ def server_failures(text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('--target', help='26.1, 26.2 or 26.3 (default: gradle.properties)')
+    parser.add_argument('--target', help='26.1, 26.2, 26.3 or 26.4 (default: gradle.properties)')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--hold', action='store_true', help='keep the server up for a coordinator-side client until stdin closes')
     modes.add_argument('--survival', action='store_true', help='verify gathering, ore visibility and respawn through the coordinator without a provider')
@@ -397,12 +397,13 @@ def main():
         checks.append(('/mineagen status answers', status.strip() == 'You have not created any agents yet.'))
         server.command('player LiveCheck spawn at 0 -60 0')
         checks.append(('Carpet fake player joins', server.wait_for_player('LiveCheck')))
-        # A 10-block drop: the body must land alive and hurt (vanilla takes 7 of 20), the server must not crash.
+        # A 10-block drop takes exactly vanilla's 7 of 20: less means the hook missed, more means the fall counted twice.
         # Spawned players are invulnerable for their first 60 ticks, so wait that out on the ground, then drop.
         # Carpet spawns console-summoned bodies in creative, so switch to survival like an agent body.
         server.command('player LiveFall spawn at 3 -60 3')
         server.wait_for_player('LiveFall')  # Carpet adds the body a moment (online: seconds) after the command returns
         server.command('gamemode survival LiveFall')
+        server.command('gamerule natural_health_regeneration false')  # healing would hide the exact damage
         # Advance the 60-tick spawn invulnerability and the 10-block fall without waiting 7 wall seconds.
         server.command('tick rate 200')
         def wait_ticks(ticks, cap_seconds=10):
@@ -422,8 +423,8 @@ def main():
         wait_ticks(80)
         server.command('tick rate 20')
         health = re.search(r'(-?[0-9.]+)f', server.command('data get entity LiveFall Health') or '')
-        checks.append((f"fall damage applies to a fake player (health {health.group(1) if health else '?'} of 20)",
-                       bool(health) and 0 < float(health.group(1)) < 20))
+        checks.append((f"fall damage applies to a fake player (health {health.group(1) if health else '?'} of 20, must be 13)",
+                       bool(health) and float(health.group(1)) == 13))
         checks.append(('server survives fake-player ticks', server.process.poll() is None and 'LiveFall' in server.command('list')))
         server.command('player LiveCheck kill')
         server.command('player LiveFall kill')

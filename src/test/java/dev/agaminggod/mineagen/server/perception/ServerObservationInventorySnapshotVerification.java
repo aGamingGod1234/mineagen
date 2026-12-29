@@ -12,7 +12,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -174,7 +173,7 @@ public final class ServerObservationInventorySnapshotVerification {
 		private TestMenu(int slotCount) {
 			super(null, 1);
 			items = new SimpleContainer(slotCount);
-			for (int slot = 0; slot < slotCount; slot++) addSlot(new Slot(items, slot, 0, 0));
+			for (int slot = 0; slot < slotCount; slot++) addSlot(new dev.agaminggod.mineagen.compat.TestSlot(items, slot));
 		}
 
 		private void setSlot(int slot, ItemStack stack) {

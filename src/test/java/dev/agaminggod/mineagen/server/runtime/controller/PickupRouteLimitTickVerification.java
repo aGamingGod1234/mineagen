@@ -353,7 +353,7 @@ public final class PickupRouteLimitTickVerification {
 		@Override public boolean isInvisibleTo(Player observer) { return false; }
 	}
 
-	private static final class PickupLevel extends ServerLevel {
+	private static final class PickupLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		private PickupLevel() {
 			super(null, Runnable::run, null, null, Level.OVERWORLD, null, false, 0L, List.of(), false);
 		}

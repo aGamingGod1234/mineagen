@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.world.WorldMutationRevisionAccess;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
@@ -15,7 +16,6 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
@@ -119,22 +119,22 @@ public final class LavaSpread {
 	}
 
 	static boolean lava(BlockState state) {
-		return state != null && state.getFluidState().getType().isSame(Fluids.LAVA);
+		return state != null && McCompat.sameFluid(state.getFluidState().getType(), Fluids.LAVA);
 	}
 
 	private static boolean isLavaState(BlockState state) {
-		return !state.getFluidState().isEmpty() && state.getFluidState().getType().isSame(Fluids.LAVA);
+		return !state.getFluidState().isEmpty() && McCompat.sameFluid(state.getFluidState().getType(), Fluids.LAVA);
 	}
 
 	private static boolean falling(FluidState fluid) {
-		return !fluid.isSource() && fluid.hasProperty(FlowingFluid.FALLING) && fluid.getValue(FlowingFluid.FALLING);
+		return !fluid.isSource() && McCompat.falling(fluid);
 	}
 
 	private static byte classifyState(BlockState state) {
 		if (state == null) return CELL_UNKNOWN;
 		FluidState fluid = state.getFluidState();
 		if (fluid.isEmpty()) return (state.isAir() || state.canBeReplaced(Fluids.LAVA)) ? CELL_OPEN : CELL_SOLID;
-		if (fluid.getType().isSame(Fluids.LAVA)) return fluid.isSource() ? CELL_LAVA_SOURCE : CELL_LAVA_FLOW;
+		if (McCompat.sameFluid(fluid.getType(), Fluids.LAVA)) return fluid.isSource() ? CELL_LAVA_SOURCE : CELL_LAVA_FLOW;
 		return CELL_SOLID;
 	}
 
@@ -564,7 +564,7 @@ public final class LavaSpread {
 			for (int y = minY; y <= maxY; y++) {
 				for (int x = minX; x <= maxX; x++) {
 					for (int z = minZ; z <= maxZ; z++) {
-						if (!level.getFluidState(at.set(x, y, z)).getType().isSame(Fluids.LAVA)) continue;
+						if (!McCompat.sameFluid(level.getFluidState(at.set(x, y, z)).getType(), Fluids.LAVA)) continue;
 						if (!spreadable(level, x, y, z, at)) continue;
 						if (lava(seen.known(x, y, z))) {
 							if (seeds == null) seeds = new LongArrayList(8);

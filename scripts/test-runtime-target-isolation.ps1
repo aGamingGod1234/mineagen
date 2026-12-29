@@ -39,7 +39,7 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $project 'gradle/mc'), (Join-Path $env:APPDATA '.minecraft/saves/New World (76)') | Out-Null
     $repo = Split-Path -Parent $PSScriptRoot
     Copy-Item -LiteralPath (Join-Path $repo 'gradle.properties') -Destination $project
-    foreach ($target in @('26.1', '26.2')) {
+    foreach ($target in @('26.1', '26.2', '26.4')) {
         Copy-Item -LiteralPath (Join-Path $repo "gradle/mc/$target.properties") -Destination (Join-Path $project 'gradle/mc')
     }
     $directories = @((Join-Path $project 'runtime/server'), (Join-Path $env:APPDATA '.minecraft-agent-55'), (Join-Path $env:APPDATA '.minecraft-agent-56'))
@@ -59,17 +59,17 @@ try {
 
     # Invoke the real preparation entry point. Rejection must precede prerequisite
     # checks, Gradle, downloads, client installation and all runtime writes.
-    foreach ($target in @('26.1', '26.2')) {
+    foreach ($target in @('26.1', '26.2', '26.4')) {
         Assert-Fails { & $PrepareScriptPath -ProjectRoot $project -Target $target -SkipBuild } 'Runtime target mismatch'
         Assert-True ((Get-FixtureManifest $fixture) -ceq $before) "$target switch left all existing files unchanged"
     }
-    Write-Output 'PASS real preparation rejects 26.3 to 26.1 and 26.2 switches without writes'
+    Write-Output 'PASS real preparation rejects 26.3 to 26.1, 26.2 and 26.4 switches without writes'
 
-    foreach ($installedTarget in @('26.1', '26.2', '26.3')) {
+    foreach ($installedTarget in @('26.1', '26.2', '26.3', '26.4')) {
         $isolated = Join-Path $fixture "isolated-$installedTarget"
         $expected = Get-TestTarget $project $installedTarget
         Initialize-ArenaRuntimeTarget @($isolated) $expected
-        foreach ($selectedTarget in @('26.1', '26.2', '26.3')) {
+        foreach ($selectedTarget in @('26.1', '26.2', '26.3', '26.4')) {
             $selected = Get-TestTarget $project $selectedTarget
             if ($installedTarget -eq $selectedTarget) {
                 Assert-ArenaRuntimeTarget @($isolated) $selected

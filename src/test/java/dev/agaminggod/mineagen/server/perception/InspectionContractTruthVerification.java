@@ -490,7 +490,7 @@ public final class InspectionContractTruthVerification {
 		@Override public double blockInteractionRange() { return 4.5D; }
 		@Override public double entityInteractionRange() { return 3D; }
 	}
-	private static final class FixtureLevel extends ServerLevel {
+	private static final class FixtureLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		// 26.3 entities take their ID from the level, and ServerLevel asks its (absent) chunk source.
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }

@@ -6,13 +6,15 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.FluidState;
 
 /** Caches registry id strings so hot perception and reflex loops don't rebuild them on every read. */
 public final class RegistryIds {
 	private static final ConcurrentHashMap<Block, String> BLOCKS = new ConcurrentHashMap<>(256);
 	private static final ConcurrentHashMap<Item, String> ITEMS = new ConcurrentHashMap<>(256);
 	private static final ConcurrentHashMap<EntityType<?>, String> ENTITIES = new ConcurrentHashMap<>(128);
-	private static final ConcurrentHashMap<Fluid, String> FLUIDS = new ConcurrentHashMap<>(16);
+	private static final ConcurrentHashMap<Fluid, String> SOURCES = new ConcurrentHashMap<>(16);
+	private static final ConcurrentHashMap<Fluid, String> FLOWS = new ConcurrentHashMap<>(16);
 
 	private RegistryIds() {}
 
@@ -40,11 +42,14 @@ public final class RegistryIds {
 		return id;
 	}
 
-	public static String fluidId(Fluid fluid) {
-		String id = FLUIDS.get(fluid);
+	/** A flow is named flowing_water or flowing_lava on every version: since 26.4 the game itself gives a flow its source's id. */
+	public static String fluidId(FluidState fluid) {
+		var ids = fluid.isSource() ? SOURCES : FLOWS;
+		String id = ids.get(fluid.getType());
 		if (id != null) return id;
-		id = BuiltInRegistries.FLUID.getKey(fluid).toString();
-		FLUIDS.putIfAbsent(fluid, id);
+		var key = BuiltInRegistries.FLUID.getKey(fluid.getType());
+		id = fluid.isSource() || key.getPath().startsWith("flowing_") ? key.toString() : key.getNamespace() + ":flowing_" + key.getPath();
+		ids.putIfAbsent(fluid.getType(), id);
 		return id;
 	}
 }

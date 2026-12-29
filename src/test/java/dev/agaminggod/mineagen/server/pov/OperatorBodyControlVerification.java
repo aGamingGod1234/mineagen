@@ -161,6 +161,7 @@ public final class OperatorBodyControlVerification {
 				UUID uuid = dev.agaminggod.mineagen.server.OfflineAgentPlayers.offlineUuid(record.agentId(), record.profile());
 				var player = (carpet.patches.EntityPlayerMPFake) unsafe.allocateInstance(carpet.patches.EntityPlayerMPFake.class);
 				player.setId(1003); // 26.3 assigns entity IDs in the constructor, which Unsafe allocation skips.
+				dev.agaminggod.mineagen.compat.TestCompat.prepareAllocatedEntity(player);
 				Class<?> entity = net.minecraft.world.entity.Entity.class;
 				Class<?> living = net.minecraft.world.entity.LivingEntity.class;
 				Class<?> playerClass = net.minecraft.world.entity.player.Player.class;

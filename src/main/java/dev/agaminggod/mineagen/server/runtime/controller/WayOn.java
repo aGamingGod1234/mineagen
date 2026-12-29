@@ -240,7 +240,7 @@ final class WayOn {
 		for (float before : looked) if (Math.abs(Mth.wrapDegrees(before - yaw)) < LOOKED) return false;
 		looked.add(yaw);
 		lookYaw = Mth.wrapDegrees(yaw);
-		lookPitch = Mth.clamp(pitch, -30.0F, 40.0F);
+		lookPitch = Math.clamp(pitch, -30.0F, 40.0F);
 		lookTicks = 0;
 		looking = true;
 		body.look(lookYaw, lookPitch);

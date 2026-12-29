@@ -18,6 +18,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * The blocks round one block, copied on the client thread and read on a worker. Open is what the bot's eyes have had a
@@ -229,6 +230,11 @@ final class GroundCells {
 	/** A clear line between two points: through air, water and glass, not through rock, leaves, lava, powder snow, a closed door or a slab's flat side. */
 	boolean inView(double x0, double y0, double z0, double x1, double y1, double z1) {
 		return inView(this::passable, x0, y0, z0, x1, y1, z1);
+	}
+
+	/** Eye position used by this copy, including crouching and offsets within the block. */
+	Vec3 eyes() {
+		return new Vec3(eyeX, eyeY, eyeZ);
 	}
 
 	/** Whether the bot has a clear line to this point now; open space also holds places it saw before or could not see. */

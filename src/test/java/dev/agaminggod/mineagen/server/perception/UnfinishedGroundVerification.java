@@ -6,6 +6,7 @@ import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 
 import dev.agaminggod.mineagen.compat.TestChunkCacheBase;
 import dev.agaminggod.mineagen.world.ReadyChunks;
+import dev.agaminggod.mineagen.compat.TestServerLevelBase;
 import java.lang.reflect.Field;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -264,7 +265,7 @@ public final class UnfinishedGroundVerification {
 		@Override public double entityInteractionRange() { return 3.0D; }
 	}
 
-	private static final class GroundLevel extends ServerLevel {
+	private static final class GroundLevel extends TestServerLevelBase {
 		// 26.3 entities take their ID from the level, and ServerLevel asks its (absent) chunk source.
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }

@@ -161,6 +161,43 @@ test('a direct new task wakes the native agent from an active goal and retires t
 	} finally { await run.coordinator.stop(); }
 });
 
+test('a saved bot can plan, act and receive its result after an eight-hour clock correction', async () => {
+	const created = 1_800_000_000_000;
+	let clock = created - 8 * 3_600_000;
+	const registry = new AgentRegistry({ now: () => clock });
+	const planner = new FakePlanner(registry);
+	const saved = {
+		...record(), state: DynamicAgentState.ACTING, currentGoal: 'Wait.', goalRevision: 7,
+		createdAtEpochMs: created, updatedAtEpochMs: created + 500,
+	};
+	let planning;
+	planner.requestNativeTurn = request => {
+		planning = registry.get(request.agentId);
+		return bodyTurn(request);
+	};
+	const { bridge, coordinator } = await start({ registry, planner, initialRegistry: [saved] });
+	const { agentId, goalRevision } = saved;
+	try {
+		assert.equal(registry.get(agentId).state, DynamicAgentState.STARTING);
+		bridge.emit('observation', { agentId, payload: { goalRevision, eventSequence: 1, observation: {} } });
+		const sent = await eventually(() => bridge.sent.find(e => e.type === 'action_command' || e.type === 'agent_error'));
+		assert.equal(sent.type, 'action_command', sent.payload.message);
+		assert.equal(sent.payload.goalRevision, goalRevision);
+		assert.equal(planning.state, DynamicAgentState.PLANNING);
+		assert.equal(planning.updatedAtEpochMs, saved.updatedAtEpochMs);
+		assert.equal(registry.get(agentId).state, DynamicAgentState.ACTING);
+		assert.equal(registry.get(agentId).updatedAtEpochMs, saved.updatedAtEpochMs);
+
+		clock = created + 1000;
+		bridge.emit('action_result', { agentId, payload: {
+			goalRevision, actionId: sent.payload.actionId, state: 'SUCCEEDED', reasonCode: 'DONE', eventSequence: 2,
+		} });
+		await eventually(() => registry.get(agentId).state === DynamicAgentState.PLANNING);
+		assert.equal(registry.get(agentId).updatedAtEpochMs, clock);
+		assert.equal(registry.get(agentId).currentGoal, saved.currentGoal);
+	} finally { await coordinator.stop(); }
+});
+
 test('replayed conversation wake restores memory and the same revision after coordinator restart', async () => {
 	const wakeGoal = 'Respond to the player.';
 	const run = await start({

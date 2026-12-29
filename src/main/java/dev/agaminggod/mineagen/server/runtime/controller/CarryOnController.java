@@ -20,6 +20,8 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.item.BlockItem;
@@ -224,6 +226,12 @@ public final class CarryOnController implements ServerController {
 				.min(Comparator.comparingDouble(player::distanceTo)).orElse(null);
 	}
 
+	/** A previous attacker can stay in memory after a fall or a burn. */
+	static Mob recentHitter(DamageSource damage, LivingEntity lastAttacker, int ticksAgo) {
+		return damage != null && damage.getEntity() instanceof Mob mob && mob == lastAttacker
+				&& ticksAgo >= 0 && ticksAgo < 20 ? mob : null;
+	}
+
 	private ServerController fight(ServerPlayer player, TickResult result, long now) {
 		leftToModel = fights + " mobs dealt with already";
 		if (fights >= CarryOnRules.MAX_FIGHTS) return null;
@@ -231,7 +239,7 @@ public final class CarryOnController implements ServerController {
 		UUID named = CarryOnRules.mob(result.message());
 		// A hit names no mob in its message: the one that dealt it, or nobody (a fall, a fire), which is the model's call.
 		Mob mob = named != null ? player.level().getEntity(named) instanceof Mob seen ? seen : null
-				: player.getLastHurtByMob() instanceof Mob hitter && player.tickCount - player.getLastHurtByMobTimestamp() < 20 ? hitter : null;
+				: recentHitter(player.getLastDamageSource(), player.getLastHurtByMob(), player.tickCount - player.getLastHurtByMobTimestamp());
 		// Too far to come: a mob is met where the work is, never chased.
 		if (mob == null || !mob.isAlive() || passed(player, mob) || player.distanceTo(mob) > CarryOnRules.PACK_RANGE) return null;
 		List<Mob> pack = pack(player, mob);

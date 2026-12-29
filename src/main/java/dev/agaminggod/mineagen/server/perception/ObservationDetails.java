@@ -172,7 +172,7 @@ public final class ObservationDetails {
 		target.addProperty("replaceable", state.canBeReplaced());
 		if (!state.getFluidState().isEmpty()) {
 			JsonObject fluid = new JsonObject();
-			fluid.addProperty("type", RegistryIds.fluidId(state.getFluidState().getType()));
+			fluid.addProperty("type", RegistryIds.fluidId(state.getFluidState()));
 			Float height = geometry.fluidHeight(state.getFluidState(), position);
 			if (height == null) fluid.add("height", JsonNull.INSTANCE);
 			else fluid.addProperty("height", height);

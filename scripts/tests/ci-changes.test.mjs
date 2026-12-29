@@ -292,10 +292,10 @@ test('Java-referenced coordinator and quality fixtures trigger the owning Java v
 		{ event: 'pull_request', draft: false },
 	);
 	assert.equal(strategy.run_java_targets, true);
-	assert.deepEqual(JSON.parse(strategy.mc_matrix), ['26.1', '26.2', '26.3']);
+	assert.deepEqual(JSON.parse(strategy.mc_matrix), ['26.1', '26.2', '26.3', '26.4']);
 });
 
-test('Java changes run all three targets on ready PRs, core-only on drafts, and never both', () => {
+test('Java changes run all four targets on ready PRs, core-only on drafts, and never both', () => {
 	const draft = classifyChanges(['src/main/java/dev/agaminggod/mineagen/Mineagen.java'], { event: 'pull_request', draft: true });
 	assert.equal(draft.run_node_tests, true);
 	assert.equal(draft.run_java_core, true);
@@ -305,7 +305,7 @@ test('Java changes run all three targets on ready PRs, core-only on drafts, and 
 	assert.equal(ready.run_node_tests, true);
 	assert.equal(ready.run_java_core, false);
 	assert.equal(ready.run_java_targets, true);
-	assert.deepEqual(JSON.parse(ready.mc_matrix), ['26.1', '26.2', '26.3']);
+	assert.deepEqual(JSON.parse(ready.mc_matrix), ['26.1', '26.2', '26.3', '26.4']);
 	assert.equal(ready.run_python_script_tests, true);
 	assert.equal(ready.win_coord, false);
 	assert.equal(ready.win_pkg, true);
@@ -331,7 +331,7 @@ test('empty diffs, workflow edits, unknown events, and unrecognized paths fail o
 	]) {
 		assert.equal(result.run_node_tests, true);
 		assert.equal(result.run_java_targets, true);
-		assert.deepEqual(JSON.parse(result.mc_matrix), ['26.1', '26.2', '26.3']);
+		assert.deepEqual(JSON.parse(result.mc_matrix), ['26.1', '26.2', '26.3', '26.4']);
 		assert.equal(result.win_coord, true);
 		assert.equal(result.win_pkg, true);
 	}
@@ -345,6 +345,7 @@ test('gradle cache key ignores mod_version bumps and isolates target-specific lo
 		await mkdir(path.join(dir, 'gradle/mc'), { recursive: true });
 		await mkdir(path.join(dir, 'gradle/locks/26.1'), { recursive: true });
 		await mkdir(path.join(dir, 'gradle/locks/26.2'), { recursive: true });
+		await mkdir(path.join(dir, 'gradle/locks/26.4'), { recursive: true });
 		const write = (rel, content) => writeFile(path.join(dir, rel), content, 'utf8');
 		await write('build.gradle', 'plugins {}\n');
 		await write('voice-addon/build.gradle', 'plugins {}\n');
@@ -372,6 +373,13 @@ test('gradle cache key ignores mod_version bumps and isolates target-specific lo
 		assert.notEqual(computeGradleCacheKey(dir, '26.1'), k261Before, '26.1 lockfile change invalidates 26.1');
 		assert.equal(computeGradleCacheKey(dir, '26.3'), k263Before, '26.1 lockfile change leaves 26.3 intact');
 		assert.notEqual(computeGradleCacheKey(dir, 'all'), kAllBefore, '26.1 lockfile change invalidates all');
+
+		const k264Before = computeGradleCacheKey(dir, '26.4');
+		const allBefore264 = computeGradleCacheKey(dir, 'all');
+		await write('gradle/locks/26.4/mineagen.lockfile', 'lock-264-a\n');
+		assert.notEqual(computeGradleCacheKey(dir, '26.4'), k264Before);
+		assert.notEqual(computeGradleCacheKey(dir, 'all'), allBefore264);
+		assert.equal(computeGradleCacheKey(dir, '26.3'), k263Before);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
@@ -417,18 +425,18 @@ test('workflow files enforce core invariants', () => {
 test('the required check fails unless every job the gate asked for ran', { skip: process.platform === 'win32' }, () => {
 	const step = readRepo('.github/workflows/coordinator.yml').split('- name: Require every expected Linux job to pass')[1];
 	const script = step.split('run: |\n')[1].split('\n').map(line => line.slice(10)).join('\n');
-	const all = { ran_26_1: 'true', ran_26_2: 'true', ran_26_3: 'true' };
+	const all = { ran_26_1: 'true', ran_26_2: 'true', ran_26_3: 'true', ran_26_4: 'true' };
 	const shards = { ran_1: 'true', ran_2: 'true' };
 	const ready = { GATE: 'success', RUN_NODE: 'true', NODE_TESTS: 'success', NODE_RAN: JSON.stringify(shards),
 		RUN_CORE: 'false', JAVA_CORE: 'success', CORE_RAN: '{"ran_core":""}',
-		RUN_TARGETS: 'true', TARGETS_START: 'true', JAVA_TARGETS: 'success', WANT_VERSIONS: '["26.1","26.2","26.3"]', TARGETS_RAN: JSON.stringify(all) };
+		RUN_TARGETS: 'true', TARGETS_START: 'true', JAVA_TARGETS: 'success', WANT_VERSIONS: '["26.1","26.2","26.3","26.4"]', TARGETS_RAN: JSON.stringify(all) };
 	const passes = changes => spawnSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH, ...ready, ...changes } }).status === 0;
-	const none = { RUN_TARGETS: 'false', TARGETS_RAN: '{"ran_26_1":"","ran_26_2":"","ran_26_3":""}' };
+	const none = { RUN_TARGETS: 'false', TARGETS_RAN: '{"ran_26_1":"","ran_26_2":"","ran_26_3":"","ran_26_4":""}' };
 	const only263 = { WANT_VERSIONS: '["26.3"]', TARGETS_RAN: '{"ran_26_3":"true"}' };
 	const draft = { ...none, RUN_CORE: 'true', CORE_RAN: '{"ran_core":"true"}', TARGETS_START: 'false', JAVA_TARGETS: 'skipped', TARGETS_RAN: '{}' };
 	const docsOnly = { ...none, RUN_NODE: 'false', NODE_RAN: '{"ran_1":"","ran_2":""}' };
 
-	assert.ok(passes({}), 'all three versions');
+	assert.ok(passes({}), 'all four versions');
 	assert.ok(passes(only263), 'only 26.3');
 	assert.ok(passes(none), 'no Java in the diff: the mod jobs start and skip their steps');
 	assert.ok(passes(draft), 'a draft');
@@ -441,7 +449,9 @@ test('the required check fails unless every job the gate asked for ran', { skip:
 	assert.ok(!passes({ NODE_RAN: '{"ran_1":"true","ran_2":""}' }), 'one Node shard skipped its steps');
 	assert.ok(!passes({ NODE_RAN: '{}' }) && !passes({ NODE_RAN: '' }), 'no Node shard said that it ran');
 	assert.ok(!passes({ ...draft, CORE_RAN: '{"ran_core":""}' }) && !passes({ ...draft, CORE_RAN: '' }), 'the Java core skipped its steps');
-	assert.ok(!passes({ TARGETS_RAN: JSON.stringify({ ...all, ran_26_2: '' }) }), 'one version skipped its steps');
+	for (const version of Object.keys(all)) {
+		assert.ok(!passes({ TARGETS_RAN: JSON.stringify({ ...all, [version]: '' }) }), version + ' skipped its steps');
+	}
 	assert.ok(!passes({ TARGETS_RAN: none.TARGETS_RAN }), 'every version skipped its steps');
 	assert.ok(!passes({ TARGETS_RAN: '{}' }), 'no version said that it ran');
 	assert.ok(!passes({ TARGETS_RAN: '' }) && !passes({ WANT_VERSIONS: '' }), 'missing outputs');
@@ -488,7 +498,7 @@ test('a job that starts beside the gate asks before every step and says that it 
 test('a mod job asks only about its own Minecraft version', () => {
 	const ask = (file, target) => /^run_target=true$/m.test(spawnSync(process.execPath,
 		['scripts/ci-changes.mjs', '--event', 'pull_request', '--files-stdin', '--target', target], { cwd: ROOT, input: file, encoding: 'utf8' }).stdout);
-	assert.deepEqual(['26.1', '26.2', '26.3'].map(target => ask('src/main/java/A.java', target)), [true, true, true]);
-	assert.deepEqual(['26.1', '26.2', '26.3'].map(target => ask('LICENSE', target)), [false, false, true]);
-	assert.deepEqual(['26.1', '26.2', '26.3'].map(target => ask('coordinator/test/a.test.mjs', target)), [false, false, false]);
+	assert.deepEqual(['26.1', '26.2', '26.3', '26.4'].map(target => ask('src/main/java/A.java', target)), [true, true, true, true]);
+	assert.deepEqual(['26.1', '26.2', '26.3', '26.4'].map(target => ask('LICENSE', target)), [false, false, true, false]);
+	assert.deepEqual(['26.1', '26.2', '26.3', '26.4'].map(target => ask('coordinator/test/a.test.mjs', target)), [false, false, false, false]);
 });

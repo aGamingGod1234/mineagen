@@ -73,6 +73,7 @@ public final class AgentLifecycleVerification {
             expect("TERMINAL_GOAL", () -> registry.steer(ID, "Wait", TIME + 11)); assertions++;
             require(registry.require(ID).equals(before), "Terminal rejection is unchanged"); assertions++;
         }
+        assertions += clockSetBack(live);
         longDeathMessage(live); assertions++;
         AgentRegistry empty = reload(AgentLifecycleReducer.die(initial, DEATH, TIME + 4).after());
         expect("NO_CURRENT_GOAL", () -> empty.stop(ID, TIME + 11)); assertions++;
@@ -85,6 +86,56 @@ public final class AgentLifecycleVerification {
         AgentRegistry.Snapshot snapshot = new AgentRegistry.Snapshot(AgentConstants.SCHEMA_VERSION,
                 AgentConstants.DEFAULT_AGENT_LIMIT, AgentConstants.DEFAULT_QUEUE_LIMIT, List.of(record));
         return AgentRegistry.restore(codec.decode(codec.encode(snapshot)), () -> {}, transition -> {}, TIME + 10);
+    }
+
+    /** A computer corrects its clock back by hours: nothing a bot does or has saved may be refused over it. */
+    private static int clockSetBack(AgentRecord live) {
+        long earlier = TIME - 8L * 3_600_000L;
+        AgentEntityLocation walked = AgentEntityLocation.exact("minecraft:overworld", 1, 1, 20.5D, 64.0D, 20.5D, 0.0F, 0.0F);
+        AgentRegistry registry = reload(live);
+        registry.attachEntity(ID, BODY, AgentEntityLocation.exact("minecraft:overworld", 0, 0, 8.5D, 64.0D, 8.5D, 0.0F, 0.0F), TIME + 11);
+        registry.updateEntityLocation(ID, walked, earlier);
+        require(registry.require(ID).entityLocation().equals(Optional.of(walked)), "The body's place is kept");
+        registry.steer(ID, "Mind the lava", earlier + 1);
+        registry.satisfyGoal(ID, registry.require(ID).goalRevision(),
+                new GoalEvidence(4L, "fixture", List.of(new GoalEvidence.Fact("operator_confirmed", true, "yes", "yes"))), earlier + 2);
+        registry.promoteSatisfied(ID, earlier + 3);
+        AgentRecord promoted = registry.require(ID);
+        require(promoted.currentGoal().orElseThrow().prompt().equals("Return to base"), "The waiting order starts");
+        require(promoted.updatedAtEpochMs() == TIME + 11, "An older clock cannot undo the last update");
+        AgentGoal order = promoted.currentGoal().orElseThrow();
+        require(order.createdAtEpochMs() == TIME + 2 && order.updatedAtEpochMs() == TIME + 2,
+                "The order cannot start before it was queued");
+        AgentRegistrySnapshotCodec codec = new AgentRegistrySnapshotCodec();
+        AgentRegistry opened = AgentRegistry.restore(codec.decode(codec.encode(registry.snapshot())), () -> {}, transition -> {}, earlier + 4);
+        require(opened.require(ID).currentGoal().equals(promoted.currentGoal()), "The world opens with the bot and its order");
+        AgentRecord plan = opened.beginPlanning(ID, earlier + 5).after();
+        require(plan.state() == AgentLifecycleState.PLANNING && plan.updatedAtEpochMs() == TIME + 11,
+                "The restored bot can plan without moving its timestamp back");
+        expect("STALE_REVISION", () -> opened.beginAction(ID, plan.goalRevision() - 1, earlier + 6));
+        AgentRecord acting = opened.beginAction(ID, plan.goalRevision(), earlier + 6).after();
+        require(acting.state() == AgentLifecycleState.ACTING && acting.updatedAtEpochMs() == TIME + 11,
+                "A first action can start under the corrected clock");
+        AgentRecord finished = opened.actionFinished(ID, plan.goalRevision(), earlier + 7).after();
+        require(finished.state() == AgentLifecycleState.STARTING && finished.updatedAtEpochMs() == TIME + 11,
+                "The action finishes with the saved order still ready");
+        AgentRecord next = opened.beginPlanning(ID, TIME + 12).after();
+        require(next.state() == AgentLifecycleState.PLANNING && next.updatedAtEpochMs() == TIME + 12,
+                "The timestamp advances again when the clock catches up");
+        opened.die(ID, DEATH, earlier + 8);
+        require(opened.require(ID).state() == AgentLifecycleState.DEAD, "A death is recorded");
+        for (AgentLifecycleState saved : List.of(AgentLifecycleState.STARTING, AgentLifecycleState.PLANNING, AgentLifecycleState.ACTING,
+                AgentLifecycleState.DISCONNECTED, AgentLifecycleState.PAUSED)) {
+            AgentRecord at = live.withLifecycle(saved, live.currentGoal(), live.goalRevision(), live.queuedGoals(), TIME + 11, "");
+            AgentRegistry.Snapshot world = new AgentRegistry.Snapshot(AgentConstants.SCHEMA_VERSION,
+                    AgentConstants.DEFAULT_AGENT_LIMIT, AgentConstants.DEFAULT_QUEUE_LIMIT, List.of(at));
+            AgentRecord loaded = AgentRegistry.restore(world, () -> {}, transition -> {}, earlier).require(ID);
+            require(loaded.currentGoal().equals(live.currentGoal()) && loaded.queuedGoals().equals(live.queuedGoals()),
+                    "A bot saved while " + saved + " is loaded with its orders");
+        }
+        expect("INVALID_AGENT_TIME", () -> live.withAutomaticProgress(false, 0L));
+        expect("INVALID_GOAL_TIME", () -> order.activatedAt(-1L));
+        return 18;
     }
 
     /** The record keeps a bounded death message, also when it is loaded from a save. */

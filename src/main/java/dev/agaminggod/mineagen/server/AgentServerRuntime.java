@@ -145,7 +145,7 @@ public final class AgentServerRuntime {
 			MultiplexedServerBridge bridge = bridge(server);
 			if (bridge != null) bridge.worldSaving();
 		});
-		ServerLifecycleEvents.SERVER_STOPPING.register(AgentServerRuntime::stop);
+		onServerStopping(AgentServerRuntime::stop);
 		GoneForGood.register();
 		ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resourceManager, success) ->
 				ServerObservationCollector.clearTagCache());
@@ -813,15 +813,30 @@ public final class AgentServerRuntime {
 		ACTIVE_SERVERS.remove(server);
 		CoordinatorProcessSupervisor supervisor = COORDINATORS.remove(server);
 		BridgeSlot bridgeSlot = BRIDGE_SLOTS.remove(server);
-		try {
-			// Ends POV sessions while the manager can still resume taken-over agents.
-			PovSessionRuntime.release(server);
-			VoiceSubsystemRuntime.close(server);
-			VoiceConsentRegistry.clear(server);
-			AgentManager.release(server);
-		} finally {
-			if (bridgeSlot != null) bridgeSlot.close();
-			if (supervisor != null) supervisor.close();
+		runStopSteps(
+				// Ends POV sessions while the manager can still resume taken-over agents.
+				() -> PovSessionRuntime.release(server),
+				() -> VoiceSubsystemRuntime.close(server),
+				() -> VoiceConsentRegistry.clear(server),
+				() -> AgentManager.release(server),
+				() -> { if (bridgeSlot != null) bridgeSlot.close(); },
+				() -> { if (supervisor != null) supervisor.close(); }
+		);
+	}
+
+	/** Minecraft saves players and the world after this event. An exception escaping any listener skips that save. */
+	public static void onServerStopping(ServerLifecycleEvents.ServerStopping listener) {
+		ServerLifecycleEvents.SERVER_STOPPING.register(server -> runStopSteps(() -> listener.onServerStopping(server)));
+	}
+
+	/** Give every pending cleanup its turn, even if an earlier one failed. */
+	public static void runStopSteps(Runnable... steps) {
+		for (Runnable step : steps) {
+			try {
+				step.run();
+			} catch (Throwable failure) {
+				LOGGER.error("Mineagen shutdown step failed. Continuing so Minecraft can save the world.", failure);
+			}
 		}
 	}
 

@@ -272,7 +272,7 @@ final class ReflexActions {
 			Vec3 delta = target.subtract(player.getEyePosition());
 			double horizontal = Math.sqrt(delta.x * delta.x + delta.z * delta.z);
 			yaw = AgentInputStates.turnYaw(yaw, Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-delta.x, delta.z))));
-			pitch = AgentInputStates.turnPitch(pitch, Mth.clamp((float) -Math.toDegrees(Math.atan2(delta.y, horizontal)), -90.0F, 90.0F));
+			pitch = AgentInputStates.turnPitch(pitch, Math.clamp((float) -Math.toDegrees(Math.atan2(delta.y, horizontal)), -90.0F, 90.0F));
 		}
 		return new AgentInputState(forward, strafe, jump, false, false, false, use, yaw, pitch, slot, hand);
 	}
@@ -466,7 +466,7 @@ final class ReflexActions {
 				double length = Math.hypot(to.x, to.z);
 				if (length < 1.0E-3D || !covered) continue;
 				double cos = (to.x * sumX + to.z * sumZ) / (length * meanLength);
-				if (Math.toDegrees(Math.acos(Mth.clamp(cos, -1.0D, 1.0D))) > GUARD_SPREAD_DEGREES) covered = false;
+				if (Math.toDegrees(Math.acos(Math.clamp(cos, -1.0D, 1.0D))) > GUARD_SPREAD_DEGREES) covered = false;
 			}
 			if (covered) return new Vec3(eye.x + sumX / meanLength * 2.0D, sumY / close.size(), eye.z + sumZ / meanLength * 2.0D);
 			for (Mob mob : close) {
@@ -1204,7 +1204,7 @@ final class ReflexActions {
 		}
 
 		private static float clean(float value) {
-			return Math.abs(value) < 1.0E-4F ? 0.0F : Mth.clamp(value, -1.0F, 1.0F);
+			return Math.abs(value) < 1.0E-4F ? 0.0F : Math.clamp(value, -1.0F, 1.0F);
 		}
 	}
 
@@ -1436,7 +1436,7 @@ final class ReflexActions {
 		}
 
 		private static float cleanAxis(float value) {
-			return Math.abs(value) < 1.0E-4F ? 0.0F : Mth.clamp(value, -1.0F, 1.0F);
+			return Math.abs(value) < 1.0E-4F ? 0.0F : Math.clamp(value, -1.0F, 1.0F);
 		}
 
 		@Override
@@ -1808,8 +1808,8 @@ final class ReflexActions {
 			if (!close && !SafeStep.canStep(player, heading)) return Step.failed("no safe footing toward " + id(identity));
 			AgentInputState aim = look(player, target.position(), 0.0F, 0.0F, false, false, player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND);
 			float relative = (float) Math.toRadians(AgentInputStates.shortestAngleDelta(aim.yaw(), heading));
-			float forward = close ? 0.0F : Mth.clamp((float) Math.cos(relative), -1.0F, 1.0F);
-			float strafe = close ? 0.0F : Mth.clamp(-(float) Math.sin(relative), -1.0F, 1.0F);
+			float forward = close ? 0.0F : Math.clamp((float) Math.cos(relative), -1.0F, 1.0F);
+			float strafe = close ? 0.0F : Math.clamp(-(float) Math.sin(relative), -1.0F, 1.0F);
 			boolean jump = player.horizontalCollision && player.onGround() && target.getY() > player.getY() + 0.5D;
 			input.accept(new AgentInputState(forward, strafe, jump, false, false, false, false, aim.yaw(), aim.pitch(), aim.selectedSlot(), aim.hand()));
 			return Step.running(String.format(Locale.ROOT, "walking to %s %.1f blocks", id(identity), distance));
@@ -3235,7 +3235,7 @@ final class ReflexActions {
 			if (++settleTicks > SETTLE_TICKS) return ending;
 			float heading = Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-dx, dz)));
 			float relative = (float) Math.toRadians(AgentInputStates.shortestAngleDelta(player.getYRot(), heading));
-			input.accept(new AgentInputState(Mth.clamp((float) Math.cos(relative), -1.0F, 1.0F), Mth.clamp(-(float) Math.sin(relative), -1.0F, 1.0F),
+			input.accept(new AgentInputState(Math.clamp((float) Math.cos(relative), -1.0F, 1.0F), Math.clamp(-(float) Math.sin(relative), -1.0F, 1.0F),
 					false, true, false, false, false, player.getYRot(), player.getXRot(), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 			return Step.running("stepping back from the edge");
 		}

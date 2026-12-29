@@ -4,6 +4,7 @@ import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 
 import dev.agaminggod.mineagen.compat.TestChunkCacheBase;
+import dev.agaminggod.mineagen.compat.TestServerLevelBase;
 import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.List;
@@ -11,7 +12,6 @@ import java.util.Map;
 import java.util.Random;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerChunkCache;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
@@ -164,7 +164,7 @@ public final class LevelReadsVerification {
 		return chunk;
 	}
 
-	private static final class PlacedLevel extends ServerLevel {
+	private static final class PlacedLevel extends TestServerLevelBase {
 		Map<BlockPos, BlockState> placed;
 		Chunks chunks;
 		int asked;

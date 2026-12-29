@@ -38,7 +38,7 @@ final class GoneForGood {
 	}
 
 	static void register() {
-		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+		AgentServerRuntime.onServerStopping(server -> {
 			leftovers = null;
 			// A server that failed to start has no world.
 			if (server.overworld() == null) return;
@@ -55,7 +55,7 @@ final class GoneForGood {
 
 	static LiteralArgumentBuilder<CommandSourceStack> command() {
 		return Commands.literal("removeall")
-				.requires(GoalControl::mayControl)
+				.requires(GoalControl.MAY_CONTROL)
 				.executes(GoneForGood::explain)
 				.then(Commands.literal("confirm").executes(GoneForGood::removeAll));
 	}

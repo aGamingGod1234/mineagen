@@ -28,7 +28,7 @@ final class PovPauseMenu {
 		List<AbstractWidget> widgets = Screens.getWidgets(screen);
 		// The pause layout differs between 26.x drops and mods add rows, so the button goes under the lowest.
 		int bottom = 0;
-		for (AbstractWidget widget : widgets) if (widget.visible) bottom = Math.max(bottom, widget.getBottom());
+		for (AbstractWidget widget : widgets) if (McClientCompat.visible(widget)) bottom = Math.max(bottom, widget.getBottom());
 		// Replay Mod draws its recording buttons in the row under the lowest, outside this list.
 		if (bottom > 0 && FabricLoader.getInstance().isModLoaded("replaymod")) bottom += GAP + BUTTON_HEIGHT;
 		int y = bottom + GAP;

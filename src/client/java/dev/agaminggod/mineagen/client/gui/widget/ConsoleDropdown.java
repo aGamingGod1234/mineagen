@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.client.gui.widget;
 
+import dev.agaminggod.mineagen.client.compat.McWidget;
 import dev.agaminggod.mineagen.client.gui.ConsoleFocusTarget;
 import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
 import dev.agaminggod.mineagen.client.gui.ConsoleMotion;
@@ -11,7 +12,6 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.input.KeyEvent;
@@ -20,7 +20,7 @@ import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.platform.InputConstants;
 
 /** A popup list; the host routes popup input before other controls and draws it last. */
-public final class ConsoleDropdown<T> extends AbstractWidget implements ConsoleFocusTarget {
+public final class ConsoleDropdown<T> extends McWidget implements ConsoleFocusTarget {
 	private static final int OPTION_HEIGHT = 20;
 	private final ConsoleMotion hover = new ConsoleMotion();
 	private final Font font;

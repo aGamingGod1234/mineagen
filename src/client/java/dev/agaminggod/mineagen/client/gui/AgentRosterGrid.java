@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.client.gui;
 
 import dev.agaminggod.mineagen.agent.AgentVisualIdentity;
+import dev.agaminggod.mineagen.client.compat.McWidget;
 import dev.agaminggod.mineagen.client.gui.AgentRosterGridLayout.Bounds;
 import dev.agaminggod.mineagen.client.gui.widget.AgentRosterTile;
 import dev.agaminggod.mineagen.client.gui.widget.AgentRosterTile.Intent;
@@ -281,7 +282,7 @@ public final class AgentRosterGrid {
 		void changePage(int delta);
 	}
 
-	private static final class PagerWidget extends AbstractWidget implements ConsoleFocusTarget {
+	private static final class PagerWidget extends McWidget implements ConsoleFocusTarget {
 		private final Font font;
 		private final PagerMetrics metrics;
 		private final boolean next;
@@ -311,7 +312,7 @@ public final class AgentRosterGrid {
 		) {
 			Bounds draw = metrics.drawBounds();
 			int color = active ? isFocused() ? ConsoleTheme.ROSTER_FOCUS : ConsoleTheme.ACCENT : ConsoleTheme.BORDER;
-			if (isHoveredOrFocused() && active) {
+			if ((isHovered() || isFocused()) && active) {
 				graphics.fill(draw.left(), draw.top(), draw.right(), draw.bottom(), ConsoleTheme.SURFACE_HOVER);
 			}
 			ConsoleText.centered(

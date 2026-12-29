@@ -40,6 +40,7 @@ public final class BurnEstimateContractVerification {
 			var level = (FixtureLevel) unsafe.allocateInstance(FixtureLevel.class);
 			set(level, Level.class, "dimension", Level.OVERWORLD);
 			var player = (ServerPlayer) unsafe.allocateInstance(ServerPlayer.class);
+			dev.agaminggod.mineagen.compat.TestCompat.prepareAllocatedEntity(player);
 			player.setId(1020); // 26.3 assigns entity IDs in the constructor, which Unsafe allocation skips.
 			set(player, Player.class, "abilities", new Abilities());
 			set(player, Entity.class, "level", level);
@@ -108,7 +109,7 @@ public final class BurnEstimateContractVerification {
 	}
 	private static void check(boolean condition, String label) { if (!condition) throw new AssertionError(label); assertions++; }
 
-	private static final class FixtureLevel extends ServerLevel {
+	private static final class FixtureLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		// 26.3 entities take their ID from the level, and ServerLevel asks its (absent) chunk source.
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }
