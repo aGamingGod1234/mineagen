@@ -163,31 +163,6 @@ test('a goal may complete during planning without fabricating a physical action'
 	assert.equal(registry.get('agent-a').state, DynamicAgentState.COMPLETED);
 });
 
-test('server promotion after coordinator completion consumes the queued head', () => {
-	const registry = new AgentRegistry({ queueCap: 2 });
-	registry.register(record('agent-a'));
-	registry.applyGoalControl('agent-a', { operation: 'start', goalRevision: 1, goal: 'A' });
-	registry.applyGoalControl('agent-a', { operation: 'queue', goalRevision: 1, goal: 'B' });
-	registry.applyGoalControl('agent-a', { operation: 'queue', goalRevision: 1, goal: 'C' });
-	registry.setState('agent-a', DynamicAgentState.PLANNING, { goalRevision: 1 });
-	registry.setState('agent-a', DynamicAgentState.ACTING, { goalRevision: 1 });
-	registry.setState('agent-a', DynamicAgentState.COMPLETED, { goalRevision: 1 });
-
-	const promoted = registry.applyGoalControl('agent-a', { operation: 'start', goalRevision: 2, goal: 'B' });
-	assert.equal(promoted.state, DynamicAgentState.STARTING);
-	assert.equal(promoted.currentGoal, 'B');
-	assert.deepEqual(promoted.queue.map((entry) => entry.goal), ['C']);
-});
-
-test('a goal may complete during planning without fabricating a physical action', () => {
-	const registry = new AgentRegistry();
-	registry.register(record('agent-a'));
-	registry.applyGoalControl('agent-a', { operation: 'start', goalRevision: 1, goal: 'Inspect current facts' });
-	registry.setState('agent-a', DynamicAgentState.PLANNING, { goalRevision: 1 });
-	registry.setState('agent-a', DynamicAgentState.COMPLETED, { goalRevision: 1 });
-	assert.equal(registry.get('agent-a').state, DynamicAgentState.COMPLETED);
-});
-
 test('server start promotions reject a goal that is not the queued head', () => {
 	const registry = new AgentRegistry({ queueCap: 2 });
 	registry.register(record('agent-a'));
@@ -301,6 +276,25 @@ test('runtime state changes reject illegal lifecycle transitions', () => {
 	registry.applyGoalControl('agent-a', { operation: 'start', goalRevision: 1, goal: 'Explore.', updatedAtEpochMs: 1 });
 	const planning = registry.setState('agent-a', DynamicAgentState.PLANNING, { goalRevision: 1 });
 	assert.equal(planning.updatedAtEpochMs, 99);
+});
+
+test('goal changes and a repeated wake keep the last valid time without accepting bad records or stale revisions', () => {
+	let clock = 200;
+	const registry = new AgentRegistry({ now: () => clock });
+	const bot = registry.register(record('agent-a', { createdAtEpochMs: 100, updatedAtEpochMs: 150 }));
+	const control = { operation: 'start', goalRevision: 1, goal: 'Find food.' };
+	assert.equal(registry.applyGoalControl(bot.agentId, control).updatedAtEpochMs, 200);
+	clock = 80;
+	const queued = registry.applyGoalControl(bot.agentId, { operation: 'queue', goalRevision: 1, goal: 'Get wood.', updatedAtEpochMs: 50 });
+	assert.equal(queued.updatedAtEpochMs, 200);
+	registry.setState(bot.agentId, DynamicAgentState.DISCONNECTED);
+	const awake = registry.applyConversationWake(bot.agentId, { ...control, updatedAtEpochMs: 60 });
+	assert.equal(awake.state, DynamicAgentState.STARTING);
+	assert.equal(awake.updatedAtEpochMs, 200);
+	assert.throws(() => registry.applyGoalControl(bot.agentId, control), { code: 'STALE_GOAL_REVISION' });
+	assert.throws(() => registry.applyGoalControl(bot.agentId, { ...control, operation: 'steer', goalRevision: 2, updatedAtEpochMs: -1 }));
+	assert.throws(() => registry.register({ ...awake, updatedAtEpochMs: 99 }), /timestamps are invalid/);
+	assert.deepEqual(registry.get(bot.agentId), awake);
 });
 
 test('record normalization excludes transient coordinator handles', () => {

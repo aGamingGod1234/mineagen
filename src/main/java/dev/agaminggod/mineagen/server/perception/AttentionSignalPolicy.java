@@ -26,7 +26,11 @@ public final class AttentionSignalPolicy {
 	}
 
 	static boolean foodBecameCritical(int before, int after) {
-		return before > CRITICAL_FOOD && after <= CRITICAL_FOOD;
+		return !criticalFood(before) && criticalFood(after);
+	}
+
+	static boolean criticalFood(int food) {
+		return food <= CRITICAL_FOOD;
 	}
 
 	private static double fallDamage(JsonObject player) {

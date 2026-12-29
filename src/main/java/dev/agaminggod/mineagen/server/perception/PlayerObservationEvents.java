@@ -461,8 +461,10 @@ public final class PlayerObservationEvents {
 		}
 
 		private long earliestSequence() {
-			List<JsonObject> retained = retainedEvents();
-			return retained.isEmpty() ? sequence + 1 : retained.getFirst().get("sequence").getAsLong();
+			// Each list is in the order it was recorded, but a flight is recorded apart from the other events.
+			long earliest = events.isEmpty() ? sequence + 1 : events.getFirst().get("sequence").getAsLong();
+			for (JsonObject flight : flights.values()) earliest = Math.min(earliest, flight.get("sequence").getAsLong());
+			return earliest;
 		}
 
 		JsonObject page(long afterSequence, int offset, int limit) {

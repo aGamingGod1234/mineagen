@@ -82,7 +82,7 @@ public final class AgentVoiceVerification {
 		says("I need you: Codex isn't working on the computer running this world. The reason is in logs/latest.log there.",
 				AgentVoice.programTrouble("PROVIDER_CLI_BROKEN", "codex"));
 		says("My AI can't answer right now. It says: Credit balance is too low.", AgentVoice.accountTrouble("Credit balance is too low"));
-		says("My AI can't answer right now. It says: You've hit your limit · resets 3pm (America/New_York).",
+		says("My AI can't answer right now. It says: You've hit your limit · resets 3pm (America/New_York). I'll carry on by myself when it's back.",
 				AgentVoice.accountTrouble("You've hit your limit · resets 3pm (America/New_York)"));
 		String signIn = " You may have to sign it in again on the computer running this world.", log = " There's more in logs/latest.log on the computer running this world.";
 		// The coordinator blanks out "/login" and "/model", which look like folders to it, so those sentences go.

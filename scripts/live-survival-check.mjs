@@ -21,7 +21,8 @@ const rcon = new HeadlessRconClient({ port: rconPort, password: rconPassword });
 const command = async text => (await rcon.command(text)).text;
 const connection = { port: bridgePort, secret: bridgeSecret };
 const bridge = new MultiplexedServerBridge(connection, {});
-const registry = new AgentRegistry();
+// The coordinator's clock trails the server's saved registration. Exercise planning and physical actions under skew.
+const registry = new AgentRegistry({ now: () => Date.now() - 8 * 3_600_000 });
 const model = defaultModel('codex');
 const goal = 'Collect the log and iron safely';
 const name = 'Probe';

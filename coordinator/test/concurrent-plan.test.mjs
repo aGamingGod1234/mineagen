@@ -119,7 +119,7 @@ for (const enabled of [false, true]) {
 			}
 			if (!decisions) {
 				decisions++;
-				await new Promise(resolve => setTimeout(resolve, 400));
+				await new Promise(resolve => setImmediate(resolve));
 				now += 400;
 				prepared = true;
 				nextResult = await request.executeTool(call(walk, 'b', 'turn-' + n));

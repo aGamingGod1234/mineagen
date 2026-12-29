@@ -97,9 +97,10 @@ public record AgentRecord(
 		return copy(revisedState, resumeAfterRespawn, revisedGoal, revisedRevision, revisedQueue, revisedEntityUuid, revisedEntityLocation, revisedSummary, revisedInventorySnapshot, revisedAutomaticProgress, revisedRespawnPolicy, revisedDeathSnapshot, nowEpochMs, revisedError);
 	}
 
-	/** A computer's clock can be set back to before this bot was made. That must not refuse the change: it would stop the server's tick. */
+	/** Keep the last saved time while the wall clock catches up after a correction. */
 	private AgentRecord copy(AgentLifecycleState revisedState, boolean revisedResumeAfterRespawn, Optional<AgentGoal> revisedGoal, long revisedRevision, List<AgentGoal> revisedQueue, Optional<UUID> revisedEntityUuid, Optional<AgentEntityLocation> revisedEntityLocation, String revisedSummary, String revisedInventorySnapshot, boolean revisedAutomaticProgress, RespawnPolicy revisedRespawnPolicy, Optional<AgentDeathSnapshot> revisedDeathSnapshot, long nowEpochMs, String revisedError) {
-		return new AgentRecord(schemaVersion, agentId, revisedEntityUuid, revisedEntityLocation, profile, revisedState, revisedResumeAfterRespawn, revisedGoal, revisedRevision, revisedQueue, revisedSummary, revisedInventorySnapshot, revisedAutomaticProgress, revisedRespawnPolicy, revisedDeathSnapshot, createdAtEpochMs, Math.max(nowEpochMs, createdAtEpochMs), revisedError);
+		if (nowEpochMs <= 0L) throw new AgentDomainException("INVALID_AGENT_TIME", "Agent timestamp must be positive");
+		return new AgentRecord(schemaVersion, agentId, revisedEntityUuid, revisedEntityLocation, profile, revisedState, revisedResumeAfterRespawn, revisedGoal, revisedRevision, revisedQueue, revisedSummary, revisedInventorySnapshot, revisedAutomaticProgress, revisedRespawnPolicy, revisedDeathSnapshot, createdAtEpochMs, Math.max(nowEpochMs, updatedAtEpochMs), revisedError);
 	}
 
 	private static void validateStateGoalInvariant(AgentLifecycleState state, Optional<AgentGoal> currentGoal) {

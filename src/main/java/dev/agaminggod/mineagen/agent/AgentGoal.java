@@ -120,6 +120,7 @@ public record AgentGoal(
 
 	/** A computer's clock can be set back. The change still counts, and the goal's times stay in order. */
 	private long notBeforeLastChange(long nowEpochMs) {
+		if (nowEpochMs <= 0L) throw new AgentDomainException("INVALID_GOAL_TIME", "Goal timestamp must be positive");
 		return Math.max(nowEpochMs, updatedAtEpochMs);
 	}
 

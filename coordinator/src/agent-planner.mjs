@@ -604,13 +604,13 @@ export class AgentPlanner {
 		if (options?.providerOnly === true) {
 			const records = this.#registry.list();
 			const registry = { added: [], updated: records.map(({ agentId }) => agentId), removed: [], records };
-			const complete = Promise.resolve(this.#codexService.reconcile(records)).then((providers) =>
+			const complete = Promise.resolve(this.#codexService.reconcile(records, { onProvider: options.onProvider })).then((providers) =>
 				({ registry, providers, codex: providers }));
 			return { registry, complete };
 		}
 		const result = this.#registry.reconcile(snapshot, options);
 		for (const agentId of result.removed) this.#scheduler.cancel(agentId, 'Agent absent from reconciled server snapshot');
-		const complete = Promise.resolve(this.#codexService.reconcile(result.records)).then((providers) =>
+		const complete = Promise.resolve(this.#codexService.reconcile(result.records, { onProvider: options?.onProvider })).then((providers) =>
 			({ registry: result, providers, codex: providers }));
 		return { registry: result, complete };
 	}

@@ -5,6 +5,7 @@ import dev.agaminggod.mineagen.compat.McCompat;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.mixin.AbstractFurnaceBlockEntityAccessor;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -101,7 +102,7 @@ public final class FurnaceMemory {
 	}
 
 	private static Probe probe(ServerPlayer player, String dimension, BlockPos position) {
-		if (!player.level().dimension().identifier().toString().equals(dimension) || !player.level().hasChunkAt(position)) return new Probe(false, null);
+		if (!player.level().dimension().identifier().toString().equals(dimension) || !ReadyChunks.ready(player.level(), position)) return new Probe(false, null);
 		if (!(player.level().getBlockEntity(position) instanceof AbstractFurnaceBlockEntity furnace)) return new Probe(true, null);
 		if (!(furnace instanceof AbstractFurnaceBlockEntityAccessor access)) return new Probe(false, null);
 		var data = access.mineagen$getFurnaceData();
