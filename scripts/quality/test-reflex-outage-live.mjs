@@ -14,6 +14,7 @@
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createDynamicCoordinator } from '../../coordinator/src/dynamic-main.mjs';
 import { AgentRegistry } from '../../coordinator/src/agent-registry.mjs';
@@ -23,6 +24,7 @@ import { ReplayPlanner, idleProvider } from '../../coordinator/src/decision-eval
 import { normalizeMinecraftToolCall } from '../../coordinator/src/native-minecraft-tools.mjs';
 import { defaultModel, fixtureCatalogCodexModels } from '../../coordinator/src/default-models.mjs';
 import { boot, raceTimeout, unshownTickRate } from './watch-replay.mjs';
+import { requiredDeathCount } from './lib/damage-counter.mjs';
 import { finishRun } from './lib/fixture-run.mjs';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -76,27 +78,28 @@ async function buildLava(command) {
 	await command('fill -4 80 4 4 81 4 minecraft:stone');
 }
 
-async function lavaDrop(command) {
+const deaths = (command, baseline) => requiredDeathCount(command, AGENT, { objective: 'deaths', unsetIsZero: true, baseline });
+
+export async function lavaDrop(command, deaths0, wait = sleep) {
 	await buildLava(command);
 	await command(`effect clear ${AGENT}`);
 	await command(`extinguish ${AGENT}`).catch(() => {});
 	await command(`effect give ${AGENT} minecraft:instant_health 1 5 true`);
 	await command(`effect give ${AGENT} minecraft:saturation 1200 4 true`);
-	await sleep(500);
-	const deaths0 = number(await command(`scoreboard players get ${AGENT} deaths`)) || 0, health0 = number(await command(`data get entity ${AGENT} Health`));
+	await wait(500);
+	const health0 = number(await command(`data get entity ${AGENT} Health`));
 	await command(`tp ${AGENT} 0.5 81.6 2.5 0 10`);
 	let lavaPolls = 0, alive = true, out = false;
 	for (let i = 0; i < 50; i++) {
-		await sleep(200);
-		const deaths = number(await command(`scoreboard players get ${AGENT} deaths`)) || 0;
-		if (deaths > deaths0) { alive = false; break; }
+		await wait(200);
+		if (await deaths(command, deaths0) > deaths0) { alive = false; break; }
 		const inLava = /passed/i.test(await command(`execute as ${AGENT} at @s if block ~ ~ ~ minecraft:lava`).catch(() => ''));
 		if (inLava) lavaPolls += 1;
 		out = !inLava;
 	}
 	// The deaths objective can miss a fake player's death; health at zero (or unreadable) counts as one.
 	const health = alive ? number(await command(`data get entity ${AGENT} Health`).catch(() => '')) : 0;
-	if (!(health > 0)) alive = false;
+	if (!(health > 0) || await deaths(command, deaths0) > deaths0) alive = false;
 	return { alive, escaped: alive && out, secondsInLava: lavaPolls / 5, healthLost: Math.round((health0 - (health > 0 ? health : 0)) * 10) / 10 };
 }
 
@@ -113,7 +116,7 @@ async function heal(command) {
 	await command(`effect give ${AGENT} minecraft:instant_health 1 5 true`);
 	await sleep(500);
 }
-const dead = async (command, deaths0) => (number(await command(`scoreboard players get ${AGENT} deaths`)) || 0) > deaths0 || !((await entityNumber(command, 'Health')) > 0);
+export const outageDeath = async (command, deaths0) => await deaths(command, deaths0) > deaths0 || !((await entityNumber(command, 'Health')) > 0);
 
 /** Past the default rules' lifetime with no coordinator: peaceful and fed, so the wait itself hurts nothing. */
 async function outlast(command) {
@@ -140,7 +143,7 @@ async function edgeShove(command, deaths0) {
 	let minY = start.y;
 	for (let i = 0; i < 25; i++) { await sleep(200); minY = Math.min(minY, (await feet(command)).y); }
 	await command(`effect clear ${AGENT} minecraft:resistance`);
-	return { fell: Math.round((start.y - minY) * 10) / 10, offLedge: start.y - minY > 3, alive: !(await dead(command, deaths0)) };
+	return { fell: Math.round((start.y - minY) * 10) / 10, offLedge: start.y - minY > 3, alive: !(await outageDeath(command, deaths0)) };
 }
 
 /** Fire on netherrack at the feet inside a one-cell cobblestone shelter: it never burns out alone, only a punch ends it. */
@@ -165,7 +168,7 @@ async function shelterFire(command, deaths0) {
 	const health = await entityNumber(command, 'Health');
 	await command('setblock 0 81 30 minecraft:air');
 	await command('fill -1 81 29 1 83 31 minecraft:air');
-	return { fireOut: fireOutS !== null, fireOutS, healthLost: Math.round((health0 - (health > 0 ? health : 0)) * 10) / 10, alive: !(await dead(command, deaths0)) };
+	return { fireOut: fireOutS !== null, fireOutS, healthLost: Math.round((health0 - (health > 0 ? health : 0)) * 10) / 10, alive: !(await outageDeath(command, deaths0)) };
 }
 
 /** A creeper walks up to the body on an open floor and lights its fuse; vanilla cancels the fuse past 7 blocks. */
@@ -179,7 +182,7 @@ async function creeper(command, deaths0) {
 	let exploded = false, alive = true, far = 0;
 	for (let i = 0; i < 60 && !exploded; i++) {
 		await sleep(250);
-		if (await dead(command, deaths0)) { alive = false; break; }
+		if (await outageDeath(command, deaths0)) { alive = false; break; }
 		const at = await feet(command);
 		far = Math.max(far, Math.hypot(at.x - start.x, at.z - start.z));
 		exploded = !/passed/i.test(await command('execute if entity @e[type=minecraft:creeper]').catch(() => 'passed'));
@@ -218,10 +221,11 @@ async function repeat(dir, jar, port, longOutage = false) {
 		row.before = { revision: armed.revision, rules: armed.rules.length, model: armed.rules.includes(MODEL_RULE.id) };
 
 		// The coordinator goes away as a crash does: the connection closes before it can say anything.
+		// One baseline covers the entire outage, including a death and respawn between hazards.
+		row.deathsBeforeOutage = await deaths(command);
 		first.bridge.stop();
 		await first.coordinator.stop().catch(() => {});
 		await sleep(3000);
-		row.deathsBeforeOutage = number(await command(`scoreboard players get ${AGENT} deaths`)) || 0;
 		if (longOutage) {
 			// Each hazard runs only while the body lives: a death ends the outage cases there.
 			row.long = { wait: await outlast(command) };
@@ -236,7 +240,7 @@ async function repeat(dir, jar, port, longOutage = false) {
 			await buildLava(command);
 			for (const yaw of [0, 90, 180, -90]) { await command(`tp ${AGENT} 0.5 81 -1.5 ${yaw} 40`); await sleep(500); }
 		}
-		if (!longOutage || Object.values(row.long).every(entry => entry.alive !== false)) row.outage = await lavaDrop(command);
+		if (!longOutage || Object.values(row.long).every(entry => entry.alive !== false)) row.outage = await lavaDrop(command, row.deathsBeforeOutage);
 		// Back on the pad for the restart.
 		await command(`effect give ${AGENT} minecraft:instant_health 1 5 true`);
 		await command(`fill -4 80 1 4 80 3 minecraft:stone`);
@@ -317,4 +321,6 @@ async function main() {
 	const summary = await finishRun(rows, { file: path.join(out, 'result.json'), planned: Number(values.repeats) });
 	console.log(summary.line);
 }
-main().catch(error => { console.error(error.message); process.exitCode = 2; });
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	main().catch(error => { console.error(error.message); process.exitCode = 2; });
+}

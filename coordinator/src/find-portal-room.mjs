@@ -113,7 +113,8 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 	for (let leg = 0; leg < 64 && left() >= 1000; leg++) {
 		if (safety()) return finish('FIND_DANGER', safety());
 		if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
-		if (!visited(o.player)) s.visited.push({ x: o.player.x, y: o.player.y, z: o.player.z });
+		// Every place stood is kept. A walk may end a block short of its floor, and with only the older place nearby kept, that floor would be asked for again and again.
+		if (!s.visited.some(v => distance(v, o.player) < 0.5)) s.visited.push({ x: o.player.x, y: o.player.y, z: o.player.z });
 		if (body.look) {
 			const look = await body.look({ pitch: 15, survey: { include: ['blocks', 'poi', 'blocks:minecraft:end_portal_frame'] } });
 			survey = look?.survey ?? null;

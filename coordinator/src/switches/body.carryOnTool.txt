@@ -1,0 +1,8 @@
+side: server
+default: off
+status: experimental
+env: MINEAGEN_CARRY_ON_TOOL
+why: A travel_to or dig_to that stops for want of a pickaxe makes one from the bag where it stands (planks, sticks, a table put down and taken back, then a stone pickaxe, else a wooden one) and goes on with the same order, its own time and block limit still counting; at most three an order. It hands the stop back as before when the bag cannot make one, when the body is hurt while making it, or when no table fits. In 24 full games on main (18 to 22 Dec) 109 walks and digs ended with no usable pickaxe and the bag held the materials for one in 77.
+reader: ServerActionExecutor.java carriesOn (per travel_to and dig_to)
+retire by: 2027-01-31
+retire test: A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths, and games with the real AI end fewer orders for want of a pickaxe; then default on and drop the switch.

@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.conversation;
 
 import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
+import static dev.agaminggod.mineagen.verification.Verify.deleteTree;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.serialization.Lifecycle;
@@ -21,7 +22,10 @@ import dev.agaminggod.mineagen.server.perception.PlayerObservationEvents;
 import dev.agaminggod.mineagen.server.pov.AgentControlReservations;
 import dev.agaminggod.mineagen.server.pov.PovMessageRelay;
 import dev.agaminggod.mineagen.server.pov.PovReportOutbox;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -51,10 +55,12 @@ import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.ChatVisiblity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.SavedDataStorage;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -67,7 +73,7 @@ public final class TalkingVerification {
 	private static final String[] RESUMING = { "continue", "Resume.", "keep going" };
 	private static final String[] KINDS = { "typed", "whispered", "over the limit", "to nobody", "resumed", "not theirs to resume", "in control, not resumed",
 			"order from a guest", "bot to person", "bot to bot", "bot to bots only", "bot to all", "bot nearby", "spoke", "nobody near", "changed while speaking", "read public chat",
-			"report", "world opened again", "forgotten waiting message", "seen through the body", "another bot" };
+			"report", "world opened again", "waiting message reloaded", "forgotten waiting message", "seen through the body", "another bot" };
 
 	private TalkingVerification() {
 	}
@@ -79,7 +85,7 @@ public final class TalkingVerification {
 			for (int game = 0; game < GAMES; game++) checks += new Game(game, seen).play();
 			for (String kind : KINDS) assertTrue(seen.getOrDefault(kind, 0) >= 5, "enough turns with: " + kind + " " + seen);
 			return checks;
-		} catch (ReflectiveOperationException exception) {
+		} catch (ReflectiveOperationException | IOException exception) {
 			throw new AssertionError("the talk could not be played", exception);
 		}
 	}
@@ -99,12 +105,16 @@ public final class TalkingVerification {
 		private AgentId bot;
 		private Someone driver;
 		private long count;
-		/** The number of its message that waits in the save, or 0. */
-		private long waiting;
+		/** The original message expected on disk, even after several restarts. */
+		private PendingConversationWake waiting;
 		private final List<Long> wakes = new ArrayList<>();
 		private final Map<Someone, Integer> wakesBy = new LinkedHashMap<>();
 		private final List<String[]> publicChat = new ArrayList<>();
 		private final List<String> told = new ArrayList<>();
+
+		private long waitingSequence() {
+			return waiting == null ? 0 : waiting.event().sequence();
+		}
 
 		private List<String> screen() {
 			return ((Screen) player.connection).lines;
@@ -121,7 +131,7 @@ public final class TalkingVerification {
 		private final Map<String, Integer> seen;
 		private final TalkServer server = allocate(TalkServer.class);
 		private final DedicatedPlayerList list = allocate(DedicatedPlayerList.class);
-		private final AgentSavedData save = new AgentSavedData();
+		private AgentSavedData save = new AgentSavedData();
 		private final AgentManager manager = allocate(AgentManager.class);
 		private final Map<ResourceKey<Level>, ServerLevel> levels = new LinkedHashMap<>();
 		private final List<Someone> people = new ArrayList<>(), bots = new ArrayList<>();
@@ -255,7 +265,7 @@ public final class TalkingVerification {
 			return save.registry().require(bot.bot);
 		}
 
-		private int play() throws ReflectiveOperationException {
+		private int play() throws ReflectiveOperationException, IOException {
 			try {
 				for (turn = 0; turn < TURNS; turn++) {
 					what = "";
@@ -268,7 +278,7 @@ public final class TalkingVerification {
 			}
 		}
 
-		private void turn(int pick) throws ReflectiveOperationException {
+		private void turn(int pick) throws ReflectiveOperationException, IOException {
 			Someone person = any(people), bot = any(bots);
 			// One guest talks to one bot far more than the others do.
 			if (random.nextInt(3) == 0) {
@@ -290,9 +300,9 @@ public final class TalkingVerification {
 			else if (pick < 96) another(bot);
 			else if (pick < 98) openAgain();
 			else {
-				if (bot.waiting > 0) came("forgotten waiting message");
+				if (bot.waiting != null) came("forgotten waiting message");
 				save.clearConversationWake(bot.bot);
-				bot.waiting = 0;
+				bot.waiting = null;
 			}
 		}
 
@@ -329,7 +339,7 @@ public final class TalkingVerification {
 		/** One message for a bot, in the order in which it should come. */
 		private void hears(Someone bot, String sourceId, String sourceName, boolean operator, ConversationAudience audience, ConversationKind kind, String text,
 				long revision, ResourceKey<Level> world, Wake wake) {
-			bot.count = Math.max(bot.count, bot.waiting) + 1;
+			bot.count = Math.max(bot.count, bot.waitingSequence()) + 1;
 			expected.computeIfAbsent(bot.bot, ignored -> new ArrayList<>())
 					.add(line(sourceId, sourceName, operator, audience, kind, text, revision, bot.count, name(world), wake));
 		}
@@ -547,13 +557,15 @@ public final class TalkingVerification {
 			if (before.state().isActive()) {
 				save.registry().stop(bot.bot, now());
 				// The message belonged to the task that was paused.
-				bot.waiting = 0;
+				bot.waiting = null;
 			} else if (before.state() == AgentLifecycleState.PAUSED) save.registry().resume(bot.bot, now());
 			else {
-				AgentTransition started = save.registry().start(bot.bot, "find a village", now());
-				bot.waiting = Math.max(1, bot.count);
-				save.stageConversationWake(PendingConversationWake.create(new ConversationEvent(bot.bot, people.get(0).id.toString(), bot.bot.toString(), ConversationAudience.DIRECT,
-						ConversationKind.PLAYER_MESSAGE, "find a village", before.goalRevision(), now(), bot.waiting, name(Level.OVERWORLD)), started));
+				Someone from = people.getFirst();
+				String order = "find a village for " + bot.name + " on turn " + turn;
+				AgentTransition started = save.registry().start(bot.bot, order, now());
+				bot.waiting = PendingConversationWake.create(new ConversationEvent(bot.bot, from.id.toString(), bot.bot.toString(), ConversationAudience.DIRECT,
+						ConversationKind.PLAYER_MESSAGE, order, before.goalRevision(), now(), Math.max(1, bot.count), name(from.world), from.name, from.operator), started);
+				save.stageConversationWake(bot.waiting);
 			}
 		}
 
@@ -592,15 +604,43 @@ public final class TalkingVerification {
 		}
 
 		/** The world is closed and opened: only the messages that wait in the save are still known. */
-		private void openAgain() throws ReflectiveOperationException {
+		private void openAgain() throws ReflectiveOperationException, IOException {
 			came("world opened again");
+			Path world = Files.createTempDirectory("mineagen-talking-");
+			try {
+				try (var storage = new SavedDataStorage(world, DataFixers.getDataFixer(), RegistryAccess.EMPTY)) {
+					storage.set(AgentSavedData.TYPE, save);
+					storage.saveAndJoin();
+				}
+				call(WorldMemory.class, "forgetAll");
+				try (var storage = new SavedDataStorage(world, DataFixers.getDataFixer(), RegistryAccess.EMPTY)) {
+					AgentSavedData loaded = storage.get(AgentSavedData.TYPE);
+					assertTrue(loaded != null && loaded != save, at("a fresh save was read from disk"));
+					save = loaded;
+				}
+			} finally {
+				deleteTree(world);
+			}
+			put(manager, AgentManager.class, "savedData", save);
 			put(manager, AgentManager.class, "spokenRequests", null);
+			int waiting = 0;
 			for (Someone bot : bots) {
-				bot.count = bot.waiting;
+				assertEquals(Optional.ofNullable(bot.waiting), manager.pendingConversationWake(bot.bot), at("message waiting for " + bot.name));
+				if (bot.waiting != null) {
+					came("waiting message reloaded");
+					waiting++;
+				}
+				bot.count = bot.waitingSequence();
+				bot.driver = null;
+				bot.publicChat.clear();
 				bot.wakes.clear();
 				bot.wakesBy.clear();
 			}
+			assertEquals(waiting, manager.pendingConversationWakes().size(), at("no other recipient has a message"));
+			checks += bots.size() + 2;
 			open();
+			// A new message must follow this bot's own saved sequence. The usual screen and listener checks run next.
+			for (Someone bot : bots) if (bot.waiting != null) report(people.getFirst(), bot);
 		}
 
 		private void refused(String code, Runnable message) {

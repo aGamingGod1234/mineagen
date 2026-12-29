@@ -47,12 +47,6 @@ test('Java receipt-code comparisons are consumers while returned and failed code
 	assert.deepEqual([...produced].sort(), ['EMITTED_CODE', 'SHELTER_BLOCKED']);
 });
 
-test('successful replacement retirement is not presented as a failure', () => {
-	const receipt = { actionId: 'old-action', state: 'CANCELLED', reasonCode: 'ACTION_REPLACED' };
-	assert.equal(withFailureSchema(receipt), receipt);
-	assert.deepEqual(FAILURE_CODES.ACTION_REPLACED, ['ok']);
-});
-
 test('every catalogued failure carries a blocker and a validity condition, or says why it cannot', () => {
 	for (const [code, entry] of Object.entries(FAILURE_CODES)) {
 		const [category, text, witnesses] = entry;

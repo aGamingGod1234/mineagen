@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -26,6 +27,13 @@ public final class CrystalCage {
 	/** The cage round a crystal in the world, or null when the crystal stands open. */
 	public static CrystalCage of(Level level, EndCrystal crystal) {
 		return find(cell -> level.getBlockState(cell).is(Blocks.IRON_BARS), crystal.blockPosition());
+	}
+
+	/** Whether every chunk a cage round this crystal stands in can be read now. */
+	static boolean readable(Level level, EndCrystal crystal) {
+		BlockPos at = crystal.blockPosition();
+		for (int dx = -2; dx <= 2; dx += 4) for (int dz = -2; dz <= 2; dz += 4) if (!ReadyChunks.ready(level, at.offset(dx, 0, dz))) return false;
+		return true;
 	}
 
 	/** A cage while more than half its cells hold bars; the missing cells beside or above the crystal are its openings. */

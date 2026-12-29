@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, open, readFile, readdir, rename, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TaskMemoryStore } from '../src/task-memory-store.mjs';
 import { AtomicAgentStore } from '../src/observed-memory-store.mjs';
+import { fileTurn } from '../src/file-turns.mjs';
 import { RuntimeMemoryContext } from '../src/runtime-memory-context.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
@@ -440,3 +441,112 @@ test('concurrent remembers are reloadable and isolated by agent, world and dimen
   assert.equal((await new TaskMemoryStore({ directory: null }).query(scope)).total, 0);
  });
 }
+
+/** Counts the store's real file writes: the world's list of owners and stations, and the bots' own files. */
+async function countedFolder(t) {
+ const directory = await mkdtemp(join(tmpdir(), 'task-memory-list-'));
+ t.after(() => rm(directory, { recursive: true, force: true }));
+ const probe = await open(join(directory, 'probe'), 'w'), handles = Object.getPrototypeOf(probe), writeFile = handles.writeFile;
+ await probe.close(); await unlink(join(directory, 'probe'));
+ const folder = { directory, list: 0, own: 0, failList: false };
+ t.mock.method(handles, 'writeFile', function (text, ...rest) {
+  if (String(text).startsWith('{"version":2')) {
+   folder.list++;
+   if (folder.failList) return Promise.reject(Object.assign(new Error('EIO: list'), { code: 'EIO', syscall: 'write' }));
+  } else if (String(text).includes('"entries":')) folder.own++;
+  return writeFile.call(this, text, ...rest);
+ });
+ folder.find = async (match) => {
+  for (const name of await readdir(directory)) if (name.endsWith('.json') && match(JSON.parse(await readFile(join(directory, name), 'utf8')))) return join(directory, name);
+  return null;
+ };
+ return folder;
+}
+/** One walk, saved to the end without flush(): that also writes a list the walk skipped. */
+async function walkSaved(folder, store, x) {
+ for (const step of [x, x + 4]) {
+  const own = folder.own;
+  await store.observe(scope, live(step));
+  while (folder.own === own) await new Promise(setImmediate); // the second save starts when the first has ended
+ }
+}
+const isList = (saved) => saved.version === 2, ownFileOf = (agentId) => (saved) => saved.agentId === agentId && Array.isArray(saved.entries);
+const placedFurnace = (x, tick) => ({ state: 'SUCCEEDED', actionType: 'place_block', reasonCode: 'BLOCK_PLACED', actionId: `furnace-${x}`, tick, observedAtEpochMs: tick * 50,
+ arguments: { ...position(x), itemId: 'minecraft:furnace' } });
+const stations = async (directory) => (await new TaskMemoryStore({ directory }).query(scope, { kind: 'assets' })).entries.map((entry) => entry.position.x);
+
+test('a station placed while a walk is being saved is on disk when it is confirmed, and after a normal restart', async (t) => {
+ const { directory, find } = await countedFolder(t);
+ const store = new TaskMemoryStore({ directory });
+ await store.observe(scope, live(0)); await store.flush();
+ // Hold the walk's save at the bot's own file: the text of the list is already made, and is not written yet.
+ const gate = Promise.withResolvers(), held = fileTurn(await find(ownFileOf('sol')), () => gate.promise);
+ await store.observe(scope, live(4));
+ await new Promise(setImmediate);
+ const confirmed = store.recordReceipt(scope, placedFurnace(5, 30));
+ assert.equal((await store.query(scope, { kind: 'assets' })).total, 1, 'the station is known before the walk is saved');
+ gate.resolve(); await held;
+ assert.equal(await confirmed, true);
+ assert.deepEqual(await stations(directory), [5], 'a stop without warning right after the confirmation');
+ await store.observe(scope, live(8)); await store.flush();
+ assert.deepEqual(await stations(directory), [5]);
+});
+
+test('walking does not write the unchanged list of owners and stations again', async (t) => {
+ const folder = await countedFolder(t), store = new TaskMemoryStore({ directory: folder.directory });
+ await store.observe(scope, live(0)); await store.flush();
+ assert.deepEqual([folder.own, folder.list], [1, 1]);
+ for (let step = 1; step <= 10; step++) {
+  await store.observe(scope, live(step * 4));
+  while (folder.own < step + 1) await new Promise(setImmediate);
+ }
+ await store.flush();
+ assert.deepEqual([folder.own, folder.list], [11, 2], 'ten walks write the list once, at the stop');
+ await store.flush();
+ assert.equal(folder.list, 2);
+ await store.recordReceipt(scope, placedFurnace(5, 30));
+ assert.equal(folder.list, 3, 'a station writes it');
+ await store.remember(scope, place('base', 0));
+ assert.equal(folder.list, 4, 'a note writes it');
+ await store.observe({ ...scope, agentId: 'luna' }, live(0)); await store.flush();
+ assert.equal(folder.list, 5, 'a new owner writes it');
+});
+
+test('a list the disk refused is written by the next save although nothing in it changed since', async (t) => {
+ const folder = await countedFolder(t), store = new TaskMemoryStore({ directory: folder.directory });
+ await store.observe(scope, live(0)); await store.flush();
+ folder.failList = true;
+ await assert.rejects(store.recordReceipt(scope, placedFurnace(5, 30)), /TASK_MEMORY_WRITE_FAILED/);
+ assert.deepEqual(await stations(folder.directory), []);
+ folder.failList = false;
+ const before = folder.list;
+ await walkSaved(folder, store, 4);
+ assert.equal(folder.list, before + 1);
+ assert.deepEqual(await stations(folder.directory), [5]);
+ await store.flush();
+});
+
+test('a note written after a restart without another bot\'s file still sorts after that bot\'s older notes', async (t) => {
+ const { directory, find } = await countedFolder(t), other = { ...scope, agentId: 'luna' };
+ const note = (key) => ({ ...place(key, 0), shared: true });
+ const store = new TaskMemoryStore({ directory });
+ await store.observe(other, live(0));
+ for (let step = 0; step < 20; step++) { await store.observe(scope, live(step * 4)); await new Promise(setImmediate); }
+ await store.remember(scope, note('old-1')); await store.remember(scope, note('old-2'));
+ // Stopped without warning; the first bot's own file is away for one start.
+ const own = await find(ownFileOf('sol'));
+ await rename(own, `${own}.away`);
+ const next = new TaskMemoryStore({ directory });
+ await next.observe(other, live(0)); await next.remember(other, note('new'));
+ await rename(`${own}.away`, own);
+ await next.observe(scope, live(0)); await next.flush();
+ assert.deepEqual((await new TaskMemoryStore({ directory }).summary(other)).places.map((entry) => entry.key), ['old-1', 'old-2', 'new']);
+});
+
+test('a list deleted during play is written again at an orderly stop', async (t) => {
+ const { directory, find } = await countedFolder(t), store = new TaskMemoryStore({ directory });
+ await store.observe(scope, live(0)); await store.recordReceipt(scope, placedFurnace(5, 30));
+ await unlink(await find(isList));
+ await store.observe(scope, live(4)); await store.flush();
+ assert.deepEqual(await stations(directory), [5]);
+});
