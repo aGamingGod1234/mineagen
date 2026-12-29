@@ -55,15 +55,15 @@ public final class BotBodyVerification {
 		}
 		Path world = Files.createTempDirectory("mineagen-bot-body-");
 		try {
-			assertEquals(false, AgentPlayerNameReservations.isReserved(world, signedIn, "Steve"), "a name nobody used is free");
+			assertEquals(false, AgentPlayerNameReservations.isReserved(AgentPlayerNameReservations.savedPlayers(world), signedIn, "Steve"), "a name nobody used is free");
 			for (String file : files) {
 				for (UUID owner : new UUID[] { offline, signedIn, stranger }) {
 					Path path = world.resolve(file.formatted(owner));
 					Files.createDirectories(path.getParent());
 					Files.createFile(path);
-					assertEquals(owner != stranger, AgentPlayerNameReservations.isReserved(world, signedIn, "Steve"), "Steve's name with " + file + " of " + owner);
-					assertEquals(owner == offline, AgentPlayerNameReservations.isReserved(world, null, "Steve"), "Steve's name, never signed in, with " + file + " of " + owner);
-					assertEquals(owner == offline, AgentPlayerNameReservations.isReserved(world, offline, "Steve"), "Steve's name, offline id only, with " + file + " of " + owner);
+					assertEquals(owner != stranger, AgentPlayerNameReservations.isReserved(AgentPlayerNameReservations.savedPlayers(world), signedIn, "Steve"), "Steve's name with " + file + " of " + owner);
+					assertEquals(owner == offline, AgentPlayerNameReservations.isReserved(AgentPlayerNameReservations.savedPlayers(world), null, "Steve"), "Steve's name, never signed in, with " + file + " of " + owner);
+					assertEquals(owner == offline, AgentPlayerNameReservations.isReserved(AgentPlayerNameReservations.savedPlayers(world), offline, "Steve"), "Steve's name, offline id only, with " + file + " of " + owner);
 					Files.delete(path);
 					checks += 3;
 				}

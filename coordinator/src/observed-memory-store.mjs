@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { basename, resolve, join } from 'node:path';
 import { fileTurn } from './file-turns.mjs';
+import { SeenSave } from './seen-save.mjs';
 import { advanceTravel, contradictSightings, contradictSurface, createSearch, recordPlacement, finishTravel, footings, observeSearch, recordLook, recordSightings, restoreSearch, seenWith, serializeSearch, startTravel } from './search-coverage.mjs';
 
 export const CELL_SIZE = 8;
@@ -54,7 +55,7 @@ export async function setFileAside(file, { keep = false } = {}) {
 
 /** One coordinator instance owns each agent file; writes replace complete bounded records. */
 export class AtomicAgentStore {
-	#directory; #namespace; #writes = new Map(); #partition; #persistedParts = new Map(); #sync; #onDamaged;
+	#directory; #namespace; #writes = new Map(); #partition; #persistedParts = new Map(); #skippedManifests = new Map(); #sync; #onDamaged;
 	// sync: false skips file.sync for a store whose folder is deleted on close, where no restart can read it back.
 	// onDamaged({ store, file, reason }) hears of every record that was set aside.
 	constructor({ directory = null, namespace, partition = null, sync = true, onDamaged = null }) {
@@ -171,6 +172,8 @@ export class AtomicAgentStore {
 		const skipClean = dirtyParts !== null && !this.#writes.has(agentId);
 		const split = this.#partition?.split(value);
 		const encoded = JSON.stringify(split?.manifest ?? value);
+		// Taken from the same state as the bytes: worked out later, it could name a change those bytes do not hold.
+		const mark = split ? fingerprintOf(JSON.stringify(split.settled)) : null;
 		const parts = [];
 		if (split) {
 			for (const [key, part] of split.parts) {
@@ -191,10 +194,22 @@ export class AtomicAgentStore {
 			}
 			// Publish new owners only after their files: a failure leaves the previous manifest intact, and existing owners are
 			// independently atomic records.
+			if (mark !== null && this.#persistedParts.get(agentId) === mark) { this.#skippedManifests.set(agentId, encoded); return; }
+			this.#persistedParts.delete(agentId);
+			this.#skippedManifests.delete(agentId);
 			await this.#writeRecord(agentId, encoded, sync);
+			if (mark !== null) this.#persistedParts.set(agentId, mark);
 		});
 		this.#writes.set(agentId, pending);
 		return pending.finally(() => { if (this.#writes.get(agentId) === pending) this.#writes.delete(agentId); });
+	}
+	/** For an orderly stop: writes each manifest whose last save was skipped, so one lost or replaced during play is whole again. */
+	async writeSkipped() {
+		await Promise.all([...this.#skippedManifests].map(async ([agentId, encoded]) => {
+			// A folder deleted since the last save stays deleted.
+			await this.#writeRecord(agentId, encoded, this.#sync).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+			if (this.#skippedManifests.get(agentId) === encoded) this.#skippedManifests.delete(agentId);
+		}));
 	}
 	#partitionKey(agentId, key) { return `part:${createHash('sha256').update(JSON.stringify([agentId, key])).digest('hex')}`; }
 	#writeRecord(agentId, encoded, sync) {
@@ -238,12 +253,12 @@ function bucketFill({ actionType, args, state, reasonCode, message }, scope) {
 /** Retains only observations and action failures, partitioned by world, dimension and height. */
 export class ObservedMemoryStore {
 	#agents = new Map(); #loads = new Map(); #loaded = new Set(); #epochs = new Map(); #lifecycles = new Map(); #disk; #maximumCells; #maximumBlocks; #maximumScopes; #staleAfterTicks; #blockedForTicks;
-	constructor({ directory = null, onDamaged = null, maximumCells = 256, maximumBlocks = 1024, maximumScopes = 16, staleAfterTicks = 1200, blockedForTicks = 200 } = {}) {
+	constructor({ directory = null, onDamaged = null, maximumCells = 256, maximumBlocks = 1024, maximumScopes = 16, staleAfterTicks = 1200, blockedForTicks = 200, changesBytes = undefined } = {}) {
 		for (const value of [maximumCells, maximumBlocks, maximumScopes, staleAfterTicks, blockedForTicks]) {
 			if (!Number.isSafeInteger(value) || value < 1) throw new TypeError('memory bounds must be positive integers');
 		}
 		if (maximumCells > 2048 || maximumBlocks > 2048 || maximumScopes > 32) throw new TypeError('memory capacity exceeds the durable record budget');
-		this.#disk = new AtomicAgentStore({ directory, namespace: 'observed', onDamaged });
+		this.#disk = new SeenSave({ directory, onDamaged, changesBytes });
 		this.#maximumCells = maximumCells; this.#maximumBlocks = maximumBlocks; this.#maximumScopes = maximumScopes;
 		this.#staleAfterTicks = staleAfterTicks; this.#blockedForTicks = blockedForTicks;
 	}
@@ -293,9 +308,8 @@ export class ObservedMemoryStore {
 		if ((this.#epochs.get(agentId) ?? 0) !== epoch) return;
 		const agent = this.#agents.get(agentId);
 		// Drops may move or despawn while offline, so only durable block sightings are restored.
-		const tags = tagTable();
-		const scopes = agent ? [...agent.scopes.values()].filter((scope) => !scope.worldId.startsWith('session:') && scope.dimension !== UNKNOWN_DIMENSION).map(({ items: _transientDrops, rayDisproofs: _sessionDisproofs, sampleWallMs: _sessionWall, ...scope }) => ({ ...scope, cells: [...scope.cells.values()], blocks: [...scope.blocks.values()].map(tags.pack), search: serializeSearch(scope.search) })) : [];
-		return this.#disk.write(agentId, { version: 1, tagSets: tags.sets, scopes });
+		const scopes = agent ? [...agent.scopes.values()].filter((scope) => !scope.worldId.startsWith('session:') && scope.dimension !== UNKNOWN_DIMENSION).map(({ items: _transientDrops, rayDisproofs: _sessionDisproofs, sampleWallMs: _sessionWall, ...scope }) => ({ ...scope, cells: [...scope.cells.values()], blocks: [...scope.blocks.values()], search: serializeSearch(scope.search) })) : [];
+		return this.#disk.write(agentId, scopes, tagTable);
 	}
 	ingest(agentId, observation, { snapshot = true, admitted = false } = {}) {
 		const worldId = observationWorldId(observation), dimension = observationDimension(observation);
@@ -587,7 +601,7 @@ export class ObservedMemoryStore {
 	}
 	clear(agentId) {
 		for (const id of agentId === undefined ? new Set([...this.#agents.keys(), ...this.#loads.keys(), ...this.#loaded]) : [agentId]) {
-			this.#agents.delete(id); this.#loaded.delete(id); this.#loads.delete(id); this.#lifecycles.delete(id);
+			this.#agents.delete(id); this.#loaded.delete(id); this.#loads.delete(id); this.#lifecycles.delete(id); this.#disk.forget(id);
 			this.#epochs.set(id, (this.#epochs.get(id) ?? 0) + 1);
 		}
 	}

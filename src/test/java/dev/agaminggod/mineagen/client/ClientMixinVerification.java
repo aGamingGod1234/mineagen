@@ -54,7 +54,8 @@ public final class ClientMixinVerification {
 		setOldHeight.invoke(camera, 0.0F);
 		assertHeight(cameraType, camera, "eyeHeight", 0.0F);
 		assertHeight(cameraType, camera, "eyeHeightOld", 0.0F);
-		System.out.println("Client mixin verification passed (18 checks); Minecraft client main was not invoked.");
+		Object signs = target.loadClass("dev.agaminggod.mineagen.client.gui.PixelMarkVerification").getMethod("verify").invoke(null);
+		System.out.println("Client mixin verification passed (18 checks, " + signs + " signs compared); Minecraft client main was not invoked.");
 	}
 
 	private static void verifyProfileSkinLookup(ClassLoader target) throws Exception {

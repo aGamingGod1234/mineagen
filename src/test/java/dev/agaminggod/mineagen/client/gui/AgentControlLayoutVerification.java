@@ -81,10 +81,19 @@ public final class AgentControlLayoutVerification {
 		assertEquals("Signed in", AgentControlScreen.providerSignIn(accountOnly), "an account name alone is never shown");
 		assertEquals("API key saved", AgentControlScreen.providerSignIn(accountOnly.withApiKeySaved(true)),
 				"a stored key shows only that it is saved");
+		dev.agaminggod.mineagen.control.AgentControlProvider signedOut = new dev.agaminggod.mineagen.control.AgentControlProvider(
+				"codex", "Codex", 0x42D39B, true, "0.171.0", false, null, null, null, List.of(), "plan_percent", null, 0L);
+		assertTrue(AgentControlScreen.offersSignIn(signedOut, true, true), "the host signs in from the keys page");
+		assertTrue(!AgentControlScreen.offersSignIn(signedOut, false, true), "a guest's press would open a browser on somebody else's screen");
+		assertTrue(!AgentControlScreen.offersSignIn(signedOut, true, false), "a host who may only look can't sign in");
+		assertTrue(!AgentControlScreen.offersSignIn(signedOut.withApiKeySaved(true), true, true), "a saved key needs no sign-in");
+		assertTrue(!AgentControlScreen.offersSignIn(accountOnly, true, true), "a signed-in tool needs no sign-in");
+		int narrow = AgentControlLayout.calculate(320, 240).formWidth();
+		assertTrue(narrow - 104 - 8 - AgentControlScreen.signInWidth(narrow, 50) - 43 >= 80, "the row's text keeps its room on the narrowest page");
 		verifyReviewFixes();
 		verifyStatusBanner();
 		verifyBannerCap();
-		return 62 + verifyMissionBoard();
+		return 68 + verifyMissionBoard();
 	}
 
 	/** The first page at GUI scales 2, 3 and 4 of a 1080p screen and smaller: regions stay ordered and inside the frame. */

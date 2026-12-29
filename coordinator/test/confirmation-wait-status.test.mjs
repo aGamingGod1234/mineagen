@@ -35,8 +35,9 @@ function scriptedPlanner(registry, turns) {
 	return planner;
 }
 
-async function launch(turns) {
+async function launch(turns, { automaticInspections = true } = {}) {
 	const bridge = new DeferredCompletionBridge();
+	bridge.automaticInspections = automaticInspections;
 	const registry = new AgentRegistry();
 	const planner = scriptedPlanner(registry, turns);
 	const run = await start({ bridge, registry, planner, config: NATIVE_CONFIG });
@@ -88,6 +89,35 @@ test('a finish awaiting confirmation sends waiting at once, and a body action wh
 		assert.equal((await taskView(bridge, 1)).waiting, 'operator_confirmation');
 	} finally {
 		await run.coordinator.stop();
+	}
+});
+
+test('a question still open ends at once when Minecraft has already moved on, and its late answer changes nothing', async () => {
+	const questions = [
+		[FINISH, 'goal_completed', 'NATIVE_COMPLETION_CANCELLED', (bridge) => answerCompletion(bridge, 0, true)],
+		[{ kind: 'observe' }, 'inspection_request', 'INSPECTION_CANCELLED', (bridge, asked) => bridge.emit('inspection_result', { agentId: 'agent-a', payload: {
+			goalRevision: 1, requestId: asked.payload.requestId, error: { code: 'STALE_REVISION', message: 'Inspection goal revision is stale' } } })],
+	];
+	for (const [tool, type, code, answerLate] of questions) {
+		for (const control of [{ operation: 'complete', goalRevision: 2 }, { operation: 'steer', goalRevision: 2, goal: 'Dig a cellar.' }]) {
+			const { bridge, planner, registry, run } = await launch([[tool]], { automaticInspections: false });
+			try {
+				await eventually(() => bridge.sent.some((message) => message.type === type));
+				const asked = bridge.sent.find((message) => message.type === type);
+				bridge.emit('goal_control', { agentId: 'agent-a', payload: control });
+				await eventually(() => planner.outcomes.length > 0 && registry.get('agent-a').goalRevision === 2);
+				assert.equal(planner.outcomes[0].error?.code, code, control.operation);
+				await settle();
+				const now = () => [registry.get('agent-a').currentGoal, registry.get('agent-a').state, planner.outcomes.length];
+				const before = now();
+				answerLate(bridge, asked);
+				await settle();
+				assert.deepEqual(now(), before, `${type} ${control.operation}`);
+				assert.equal(bridge.sent.some((message) => message.type === 'agent_error'), false, `${type} ${control.operation}`);
+			} finally {
+				await run.coordinator.stop();
+			}
+		}
 	}
 });
 

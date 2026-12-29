@@ -28,16 +28,25 @@ const TOKEN_CATEGORIES = new Set(['input', 'output', 'reasoning', 'cached', 'cac
 const MAX_KEY_CACHE = 4_096;
 const SENSITIVE_KEY_CACHE = new Map();
 const OPERATIONAL_KIND_CACHE = new Map();
-// Deep-frozen plain data trees minted by protocol-v2 validation cannot hold Proxies, getters, or symbol keys.
-const TRUSTED_FROZEN_DATA = new WeakSet();
+/**
+ * The mark of data the protocol check itself built: plain data, frozen all the way down, so no Proxy, getter or symbol key.
+ * The mark is a private field on the object. Only freezeTrustedData can set it: text, copies, clones, wrappers and objects
+ * that inherit from a marked one never carry it. A collection of marked objects would hold the event loop each time it had
+ * to grow: with 16 bots, one WeakSet of every object in every message held it for 70 to 270 ms at a time.
+ */
+class TrustedMark extends class { constructor(value) { return value; } } {
+	#trusted;
+	static on(value) { return #trusted in value; }
+}
 
-export function markTrustedFrozenData(value) {
-	if (value !== null && typeof value === 'object') TRUSTED_FROZEN_DATA.add(value);
-	return value;
+/** Freezes `value`, whose children are already frozen and trusted, and marks it. Marked first: a frozen object may refuse new fields. */
+export function freezeTrustedData(value) {
+	if (!TrustedMark.on(value)) new TrustedMark(value);
+	return Object.freeze(value);
 }
 
 export function isTrustedFrozenData(value) {
-	return value !== null && typeof value === 'object' && TRUSTED_FROZEN_DATA.has(value);
+	return value !== null && typeof value === 'object' && TrustedMark.on(value);
 }
 
 function isAllDigits(value) {
@@ -141,7 +150,7 @@ export function sanitizeDiagnosticValue(value, {
 		if (type !== 'object') return DIAGNOSTIC_UNSAFE;
 		if (depth > maxDepth || nodes >= maxNodes) return '[BOUNDED]';
 		nodes += 1;
-		const isTrusted = trusted || TRUSTED_FROZEN_DATA.has(input);
+		const isTrusted = trusted || isTrustedFrozenData(input);
 		if (isTrusted) {
 			if (seen.has(input)) return '[CIRCULAR]';
 			seen.add(input);

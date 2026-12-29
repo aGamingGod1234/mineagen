@@ -44,19 +44,32 @@ export function isCodexAllowanceError(info) {
 	return ALLOWANCE_ERROR_INFO.has(info) || codexErrorHttpStatus(info) === 429;
 }
 
+/** The provider itself is in trouble (overloaded, HTTP 5xx), so asking again at once only adds to it. */
+export function isCodexRefusal(info) {
+	return info === 'serverOverloaded' || info === 'internalServerError' || codexErrorHttpStatus(info) >= 500;
+}
+
+function noConnection(info) {
+	return info !== null && typeof info === 'object' && codexErrorHttpStatus(info) === null
+		&& (Object.hasOwn(info, 'httpConnectionFailed') || Object.hasOwn(info, 'responseStreamConnectionFailed'));
+}
+
 /**
  * The error for a failed Codex turn. It keeps the provider's typed codexErrorInfo and names the two failures no retry
- * can fix soon: RATE_LIMITED and PROVIDER_NOT_AUTHENTICATED. Anything else stays TURN_FAILED.
+ * can fix soon: RATE_LIMITED and PROVIDER_NOT_AUTHENTICATED. PROVIDER_UNAVAILABLE with `providerRefused` passes by
+ * itself but wants a wait (provider-wait.mjs). Anything else stays TURN_FAILED.
  */
 export function codexTurnError(turnError, fallbackMessage) {
 	const info = turnError?.codexErrorInfo ?? null;
 	const code = isCodexAllowanceError(info) ? 'RATE_LIMITED'
 		: info === 'unauthorized' || codexErrorHttpStatus(info) === 401 ? 'PROVIDER_NOT_AUTHENTICATED'
-			: 'TURN_FAILED';
+			: isCodexRefusal(info) || noConnection(info) ? 'PROVIDER_UNAVAILABLE'
+				: 'TURN_FAILED';
 	const message = typeof turnError?.message === 'string' && turnError.message.length > 0 ? turnError.message : fallbackMessage;
 	const error = new CodexProtocolError(code, message);
 	error.codexErrorInfo = info;
 	if (code === 'RATE_LIMITED') error.rateLimited = true;
+	if (code === 'PROVIDER_UNAVAILABLE') error.providerRefused = true;
 	return error;
 }
 

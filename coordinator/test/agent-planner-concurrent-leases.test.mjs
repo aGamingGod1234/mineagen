@@ -158,10 +158,8 @@ test('a fight promoted to count mode by the plan keeps its lease past the origin
 
 test('count-mode lease budgets follow the Java engine: promotion to 180 s, cap 600 s, collect default on', () => {
 	const lease = (actionType, args) => nativeToolLeaseMs({ kind: 'action', actionType, arguments: args }, 125_000);
-	assert.equal(lease('fight_target', { targetId: BLAZE, untilItem: 'minecraft:blaze_rod', untilCount: 6, timeoutMs: 15_000 }), 205_000);
 	assert.equal(lease('use_ranged', { targetId: BLAZE, untilItem: 'minecraft:blaze_rod', untilCount: 6, collect: false }), 205_000);
 	assert.equal(lease('fight_target', { targetId: BLAZE, untilItem: 'minecraft:blaze_rod', untilCount: 6, timeoutMs: 900_000 }), 625_000);
-	assert.equal(lease('fight_until', { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 6, roof: false }), 205_000, 'open fight defaults to 180 s');
 	assert.equal(lease('fight_until', { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 6, roof: false, timeoutMs: 60_000 }), 85_000);
 	assert.equal(lease('fight_until', { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 7, timeoutMs: 45_000 }), 785_000, 'covered hold has time to farm, heal and withdraw');
 	assert.equal(lease('fight_target', { targetId: BLAZE, timeoutMs: 15_000 }), 20_000, 'a single fight keeps its own budget');

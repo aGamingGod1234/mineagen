@@ -85,6 +85,7 @@ To update, close the game and replace the two JARs in the instance's `mods` fold
 | `/mineagen status [agent]` | Show the state, current task and queue. |
 | `/mineagen respawn <agent>` | Respawn a dead agent. |
 | `/mineagen remove <agent>` | Delete an agent and its saved state. |
+| `/mineagen removeall` | Delete every agent and what Mineagen keeps in the world, for good. It asks first. |
 
 ### Give tasks
 

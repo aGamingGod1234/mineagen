@@ -4,12 +4,19 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import java.util.List;
 import java.util.Objects;
 
-/** Immutable geometry candidates captured before current facing and line-of-sight filtering. */
+/**
+ * Immutable geometry candidates captured before current facing and line-of-sight filtering. {@code pending}: some of the
+ * scanned ground was still being made, so the scan is only good for one look.
+ */
 public record RawSpatialObservation(List<BlockObservationOrdering.Candidate> blocks,
-		List<ContainerCandidate> containers) {
+		List<ContainerCandidate> containers, boolean pending) {
 	public RawSpatialObservation {
 		blocks = List.copyOf(Objects.requireNonNull(blocks, "blocks must not be null"));
 		containers = List.copyOf(Objects.requireNonNull(containers, "containers must not be null"));
+	}
+
+	public RawSpatialObservation(List<BlockObservationOrdering.Candidate> blocks, List<ContainerCandidate> containers) {
+		this(blocks, containers, false);
 	}
 
 	public record Key(AgentId agentId, String dimension, int x, int y, int z, long mutationRevision) {
