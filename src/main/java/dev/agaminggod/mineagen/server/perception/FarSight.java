@@ -5,8 +5,8 @@ import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.SightedFeatures.Cell;
-import dev.agaminggod.mineagen.world.ChunkDemotionHook;
 import dev.agaminggod.mineagen.world.ChunkMutationRevisionAccess;
+import dev.agaminggod.mineagen.world.LevelReads;
 import dev.agaminggod.mineagen.world.ReadyChunks;
 import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
@@ -375,9 +375,19 @@ public final class FarSight {
 
 	/** The loaded chunks west, east, north and south of {@code chunk}; null where one is not loaded. */
 	private static LevelChunk[] beside(ServerLevel level, LevelChunk chunk) {
+		return beside(level, chunk, new Long2ObjectOpenHashMap<>());
+	}
+
+	/** {@link #beside} that first looks among chunks this look already holds. */
+	private static LevelChunk[] beside(ServerLevel level, LevelChunk chunk, Long2ObjectOpenHashMap<LevelChunk> held) {
 		int x = chunk.getPos().x(), z = chunk.getPos().z();
-		var source = level.getChunkSource();
-		return new LevelChunk[]{source.getChunkNow(x - 1, z), source.getChunkNow(x + 1, z), source.getChunkNow(x, z - 1), source.getChunkNow(x, z + 1)};
+		return new LevelChunk[]{chunkNow(level, x - 1, z, held), chunkNow(level, x + 1, z, held),
+				chunkNow(level, x, z - 1, held), chunkNow(level, x, z + 1, held)};
+	}
+
+	private static LevelChunk chunkNow(ServerLevel level, int x, int z, Long2ObjectOpenHashMap<LevelChunk> held) {
+		LevelChunk chunk = held.get(ChunkPos.pack(x, z));
+		return chunk != null ? chunk : ReadyChunks.chunk(level, x, z);
 	}
 
 	private static final class ChunkScan {
@@ -437,7 +447,7 @@ public final class FarSight {
 			if (scan == null || scan.chunk.get() != chunk) {
 				scan = new ChunkScan(chunk);
 				chunks.put(key, scan);
-				if (unchecked == null && DEMOTIONS_REPORTED && chunk.getLevel() instanceof ServerLevel level) listen(level, this);
+				if (unchecked == null && ReadyChunks.DEMOTIONS_REPORTED && chunk.getLevel() instanceof ServerLevel level) listen(level, this);
 				if (unchecked != null) unchecked.add(key);
 			}
 			return scan;
@@ -499,8 +509,6 @@ public final class FarSight {
 		}
 	}
 
-	/** Whether this server's chunk holders report drops below full status (false for verification doubles). */
-	private static final boolean DEMOTIONS_REPORTED = ChunkDemotionHook.class.isAssignableFrom(net.minecraft.server.level.ChunkHolder.class);
 	private static final Map<ServerLevel, List<java.lang.ref.WeakReference<LevelIndex>>> LISTENING = WorldMemory.perWorld(new java.util.WeakHashMap<>());
 
 	// Called with the index's lock held, before its first scan, so no demotion of a scanned chunk is missed.
@@ -535,7 +543,7 @@ public final class FarSight {
 
 	/** Whether a block was written after generation while its chunk has been loaded (a player's or a mob's change). */
 	static boolean changedSinceLoad(ServerLevel level, BlockPos position) {
-		LevelChunk chunk = level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+		LevelChunk chunk = ReadyChunks.chunk(level, position.getX() >> 4, position.getZ() >> 4);
 		return chunk instanceof ChunkMutationRevisionAccess access && access.mineagen$changedSinceLoad(position);
 	}
 
@@ -649,7 +657,7 @@ public final class FarSight {
 			if (ny < level.getMinY() || ny > level.getMaxY()) neighbour = Blocks.AIR.defaultBlockState();
 			else if (nx >> 4 == chunk.getPos().x() && nz >> 4 == chunk.getPos().z()) neighbour = chunk.getBlockState(cursor.set(nx, ny, nz));
 			else {
-				LevelChunk other = level.getChunkSource().getChunkNow(nx >> 4, nz >> 4);
+				LevelChunk other = ReadyChunks.chunk(level, nx >> 4, nz >> 4);
 				if (other == null) continue;
 				neighbour = other.getBlockState(cursor.set(nx, ny, nz));
 			}
@@ -727,6 +735,7 @@ public final class FarSight {
 
 	static final class Sight {
 		private final ServerLevel level;
+		private final LevelReads reads;
 		private final Vec3 eye;
 		private final Vec3 view;
 		private final double range;
@@ -744,6 +753,7 @@ public final class FarSight {
 
 		Sight(ServerLevel level, Vec3 eye, Vec3 view, double range, CollisionContext context, SightCache cache, int budget) {
 			this.level = level;
+			this.reads = new LevelReads(level);
 			this.eye = eye;
 			this.view = view;
 			this.range = range;
@@ -805,8 +815,10 @@ public final class FarSight {
 			clips++;
 			BlockPos end = null;
 			if (loadedPath(point)) {
+				reads.start();
 				end = BlockGetter.traverseBlocks(eye, point, clip, (context, position) -> {
-					BlockState state = level.getBlockState(position);
+					BlockState state = reads.getBlockState(position);
+					if (state.isAir()) return null;
 					if (state.getFluidState().is(FluidTags.LAVA)) return position.immutable();
 					BlockHitResult hit = level.clipWithInteractionOverride(eye, point, position, context.getBlockShape(state, level, position), state);
 					return hit == null || hit.getType() == HitResult.Type.MISS ? null : hit.getBlockPos().immutable();
@@ -831,7 +843,7 @@ public final class FarSight {
 
 		/** Never loads the chunk. */
 		BlockState loadedState(BlockPos position) {
-			LevelChunk chunk = level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+			LevelChunk chunk = ReadyChunks.chunk(level, position.getX() >> 4, position.getZ() >> 4);
 			return chunk == null ? null : chunk.getBlockState(position);
 		}
 
@@ -1030,8 +1042,10 @@ public final class FarSight {
 			if (request.clips() == 0) return Result.EMPTY;
 			List<LevelChunk> loaded = new ArrayList<>();
 			for (int[] offset : CHUNK_OFFSETS) {
-				LevelChunk chunk = level.getChunkSource().getChunkNow(eyeChunkX + offset[0], eyeChunkZ + offset[1]);
-				if (chunk != null && horizontalDistanceToChunk(eye, chunk.getPos()) <= RANGE) loaded.add(chunk);
+				// Most of the square is out of range or not loaded: the arithmetic comes before the lookup.
+				if (horizontalDistanceToChunk(eye, eyeChunkX + offset[0], eyeChunkZ + offset[1]) > RANGE) continue;
+				LevelChunk chunk = ReadyChunks.chunk(level, eyeChunkX + offset[0], eyeChunkZ + offset[1]);
+				if (chunk != null) loaded.add(chunk);
 			}
 			List<StartView> starts = new ArrayList<>();
 			Map<Long, List<BoundingBox>> structureBoxes = new Long2ObjectOpenHashMap<>();
@@ -1119,8 +1133,12 @@ public final class FarSight {
 	}
 
 	private static double horizontalDistanceToChunk(Vec3 eye, ChunkPos chunk) {
-		double dx = Math.max(0.0D, Math.max(chunk.getMinBlockX() - eye.x, eye.x - (chunk.getMaxBlockX() + 1)));
-		double dz = Math.max(0.0D, Math.max(chunk.getMinBlockZ() - eye.z, eye.z - (chunk.getMaxBlockZ() + 1)));
+		return horizontalDistanceToChunk(eye, chunk.x(), chunk.z());
+	}
+
+	private static double horizontalDistanceToChunk(Vec3 eye, int chunkX, int chunkZ) {
+		double dx = Math.max(0.0D, Math.max((chunkX << 4) - eye.x, eye.x - ((chunkX << 4) + 16)));
+		double dz = Math.max(0.0D, Math.max((chunkZ << 4) - eye.z, eye.z - ((chunkZ << 4) + 16)));
 		return Math.sqrt(dx * dx + dz * dz);
 	}
 
@@ -1143,7 +1161,7 @@ public final class FarSight {
 					var id = registry.getKey(references.getKey());
 					String key = id + "@" + ChunkPos.getX(reference) + "," + ChunkPos.getZ(reference);
 					if (!seen.add(key)) continue;
-					LevelChunk startChunk = level.getChunkSource().getChunkNow(ChunkPos.getX(reference), ChunkPos.getZ(reference));
+					LevelChunk startChunk = ReadyChunks.chunk(level, ChunkPos.getX(reference), ChunkPos.getZ(reference));
 					if (startChunk == null) continue;
 					StructureStart start = startChunk.getStartForStructure(references.getKey());
 					if (start == null || !start.isValid()) continue;
@@ -1173,6 +1191,8 @@ public final class FarSight {
 			Map<Long, List<BoundingBox>> structureBoxes) {
 		boolean complete = true;
 		int eyeY = Mth.floor(eye.y);
+		Long2ObjectOpenHashMap<LevelChunk> held = new Long2ObjectOpenHashMap<>(loaded.size());
+		for (LevelChunk chunk : loaded) held.put(chunk.getPos().pack(), chunk);
 		for (LevelChunk chunk : loaded) {
 			ChunkScan scan = index.scanOf(chunk);
 			LevelChunk[] beside = null;
@@ -1186,7 +1206,7 @@ public final class FarSight {
 				if (minY + 15 >= eyeY - FAR_VERTICAL_BAND && minY <= eyeY + FAR_VERTICAL_BAND) wanted |= FAR_KINDS;
 				if (near && minY + 15 >= eyeY - ORE_VERTICAL_BAND && minY <= eyeY + ORE_VERTICAL_BAND) wanted |= NEAR_KINDS;
 				if (wanted == 0) continue;
-				if (beside == null) beside = beside(level, chunk);
+				if (beside == null) beside = beside(level, chunk, held);
 				if (!scanSection(level, index, chunk, beside, scan, sectionIndex, wanted, dimensionClass)) complete = false;
 				SectionScan section = scan.sections[sectionIndex];
 				if (section == null) continue;
@@ -1362,6 +1382,19 @@ public final class FarSight {
 		return rows;
 	}
 
+	/** The indices of the {@code count} smallest distances, nearest first and equal ones in list order: the head of a stable sort. */
+	static int[] nearest(double[] distances, int count) {
+		int[] head = new int[Math.min(count, distances.length)];
+		int size = 0;
+		for (int i = 0; i < distances.length; i++) {
+			if (size == head.length && (size == 0 || distances[i] >= distances[head[size - 1]])) continue;
+			int at = size < head.length ? size++ : size - 1;
+			while (at > 0 && distances[head[at - 1]] > distances[i]) head[at] = head[--at];
+			head[at] = i;
+		}
+		return head;
+	}
+
 	/**
 	 * A structure is seen when a clear line toward one of its pieces ends on a built block of it that was there since
 	 * generation. Near ones are named; far ones list the built blocks seen and their extent ({@link #seenSpan}).
@@ -1373,17 +1406,16 @@ public final class FarSight {
 			if (rows.size() >= limit || examined >= MAX_STARTS_TESTED) break;
 			if (view.distance() > sight.range) continue;
 			examined++;
-			List<StructurePiece> pieces = new ArrayList<>(view.start().getPieces());
-			pieces.sort(Comparator.comparingDouble(piece -> boxDistance(sight.eye, piece.getBoundingBox())));
+			// A mineshaft has hundreds of pieces and only the nearest few are tested.
+			List<StructurePiece> pieces = view.start().getPieces();
+			double[] distances = new double[pieces.size()];
+			for (int i = 0; i < distances.length; i++) distances[i] = boxDistance(sight.eye, pieces.get(i).getBoundingBox());
 			BlockPos nearest = null;
 			Set<String> seenBlocks = new java.util.LinkedHashSet<>();
 			List<BlockPos> seen = new ArrayList<>();
-			int tested = 0;
-			for (StructurePiece piece : pieces) {
-				if (tested >= 6) break;
-				BoundingBox box = piece.getBoundingBox();
-				if (boxDistance(sight.eye, box) > sight.range) break;
-				tested++;
+			for (int index : nearest(distances, 6)) {
+				BoundingBox box = pieces.get(index).getBoundingBox();
+				if (distances[index] > sight.range) break;
 				for (Vec3 aim : aimPoints(sight.eye, box)) {
 					if (!sight.inView(aim)) continue;
 					BlockPos end = sight.lineEnd(aim);
@@ -1568,7 +1600,7 @@ public final class FarSight {
 			int opened = 0;
 			// Far sight runs off the server thread: read the chunk's existing block entity, never create or wait for one.
 			if (NOTABLE_BLOCK_IDS.contains(id)) {
-				LevelChunk chunk = level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+				LevelChunk chunk = ReadyChunks.chunk(level, position.getX() >> 4, position.getZ() >> 4);
 				var entity = chunk == null ? null : chunk.getBlockEntities().get(position);
 				if (entity instanceof net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity box) opened = box.getLootTable() == null ? 1 : 0;
 			}
@@ -1626,7 +1658,7 @@ public final class FarSight {
 		List<SectionRef> sections = new ArrayList<>();
 		for (int cx = (center.getX() - SMALL_SIGHT) >> 4; cx <= (center.getX() + SMALL_SIGHT) >> 4; cx++) {
 			for (int cz = (center.getZ() - SMALL_SIGHT) >> 4; cz <= (center.getZ() + SMALL_SIGHT) >> 4; cz++) {
-				LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+				LevelChunk chunk = ReadyChunks.chunk(level, cx, cz);
 				if (chunk == null) continue;
 				for (int sectionIndex = 0; sectionIndex < chunk.getSections().length; sectionIndex++) {
 					int minY = chunk.getSectionYFromSectionIndex(sectionIndex) << 4;
@@ -1695,7 +1727,7 @@ public final class FarSight {
 	}
 
 	static String biomeAt(ServerLevel level, BlockPos position) {
-		LevelChunk chunk = level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+		LevelChunk chunk = ReadyChunks.chunk(level, position.getX() >> 4, position.getZ() >> 4);
 		if (chunk == null) return null;
 		return chunk.getNoiseBiome(QuartPos.fromBlock(position.getX()), QuartPos.fromBlock(position.getY()), QuartPos.fromBlock(position.getZ()))
 				.unwrapKey().map(key -> key.identifier().toString()).orElse(null);

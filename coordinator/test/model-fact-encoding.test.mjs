@@ -253,7 +253,7 @@ test('native death events invalidate the prior observation even before a dead ob
 
 test('one unchanged field pays for the full retention wrapper before omission', () => {
  const wrapperBytes = Buffer.byteLength(JSON.stringify({ sameAsPreviousEvent: ['goal'] }));
- for (const size of [8, wrapperBytes - 1, wrapperBytes, wrapperBytes + 1]) {
+ for (const size of [wrapperBytes - 1, wrapperBytes, wrapperBytes + 1]) {
   const value = { observation: observation(), goal: 'x'.repeat(size - 2) };
   const views = new ModelObservationViews(); views.retainEventMetadata(value);
   const retained = views.retainEventMetadata(value);

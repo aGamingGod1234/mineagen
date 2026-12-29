@@ -168,6 +168,8 @@ public final class ThreatPerception {
 	// Threat signals ("uuid.signal") the coordinator has received as attention facts; absent until the first delivery.
 	private final Map<AgentId, Set<String>> announced = new HashMap<>();
 	private final Map<AgentId, Tracked> latest = new HashMap<>();
+	/** Every mob the last scan looked at, seen or not. */
+	private final Map<AgentId, List<LivingEntity>> nearby = new HashMap<>();
 
 	public synchronized Snapshot sample(AgentId agentId, ServerPlayer agent) {
 		Objects.requireNonNull(agentId, "agentId must not be null");
@@ -179,8 +181,17 @@ public final class ThreatPerception {
 		return snapshot;
 	}
 
+	/** A hostile mob within {@link #RELEASE_RANGE} that can see the agent, also one that is not after it yet; as of the last {@link #sample}. */
+	public synchronized boolean hostileInSight(AgentId agentId, ServerPlayer agent) {
+		for (LivingEntity entity : nearby.getOrDefault(agentId, List.of())) {
+			if (entity.isAlive() && (!(entity instanceof Mob mob) || mob.getSensing().hasLineOfSight(agent))) return true;
+		}
+		return false;
+	}
+
 	public synchronized void retain(Set<AgentId> agents) {
 		latches.keySet().retainAll(agents);
+		nearby.keySet().retainAll(agents);
 		latest.keySet().retainAll(agents);
 		announced.keySet().retainAll(agents);
 	}
@@ -286,6 +297,8 @@ public final class ThreatPerception {
 								anyAttackers && RiskAssessment.attackedRecently(agent, entity))
 								// A latched neutral that briefly drops its target stays present so its signals debounce.
 								|| held != null && held.tracks(entity.getUUID().toString())));
+		if (candidates.isEmpty()) nearby.remove(agentId);
+		else nearby.put(agentId, candidates);
 		if (candidates.isEmpty() && held == null) return Snapshot.EMPTY;
 		Set<String> raw = new HashSet<>();
 		Set<String> present = new HashSet<>();

@@ -248,8 +248,8 @@ public final class ServerObservationRayTargetVerification {
 						random.nextInt(49) - 24);
 				world.states.put(position, shapes[random.nextInt(shapes.length)]);
 			}
-			int raysWithNonAir = 0;
-			int raysWithoutNonAir = 0;
+			int hits = 0;
+			int misses = 0;
 			for (int index = 0; index < 5_000; index++) {
 				Vec3 start = new Vec3(random.nextDouble() * 48.0D - 24.0D,
 						random.nextDouble() * 22.0D + 55.5D, random.nextDouble() * 48.0D - 24.0D);
@@ -257,21 +257,13 @@ public final class ServerObservationRayTargetVerification {
 						random.nextDouble() * 22.0D + 55.5D, random.nextDouble() * 48.0D - 24.0D);
 				ClipContext context = new ClipContext(start, end, ClipContext.Block.VISUAL, ClipContext.Fluid.ANY, contextPlayer);
 				BlockHitResult vanilla = world.clip(context);
-				boolean candidate = ServerObservationCollector.rayContainsNonAir(start, end, context,
-						position -> !world.getBlockState(position).isAir());
-				if (candidate) {
-					raysWithNonAir++;
-					assertSameBlockHit(vanilla, world.clip(context), "ray (" + index + ") with a non-air cell");
-				} else {
-					raysWithoutNonAir++;
-					if (vanilla.getType() != HitResult.Type.MISS) {
-						throw new AssertionError("air-only ray skipped a vanilla block hit at sample " + index);
-					}
-				}
+				BlockHitResult actual = dev.agaminggod.mineagen.world.LevelReads.clip(world, world, context);
+				assertSameBlockHit(vanilla, actual, "ray (" + index + ")");
+				if (vanilla.getType() == HitResult.Type.BLOCK) hits++;
+				else misses++;
 			}
-			if (raysWithNonAir < 500 || raysWithoutNonAir < 500) {
-				throw new AssertionError("random rays did not cover both skip and clip paths: nonAir="
-						+ raysWithNonAir + ", air=" + raysWithoutNonAir);
+			if (hits < 500 || misses < 500) {
+				throw new AssertionError("random rays did not cover both hits and misses: hits=" + hits + ", misses=" + misses);
 			}
 		}
 

@@ -30,7 +30,7 @@ public final class BrinkGuard {
 	static final double[] BRACE_STEPS = {0.35D, 0.7D, 1.05D, BRACE_REACH};
 	private static final double[] LEVEL_BRACE_STEPS = {0.35D, 0.7D, 1.05D, BRACE_REACH, 2.0D, 2.7D};
 
-	private static final Map<ServerPlayer, Memory> MEMORY = WorldMemory.perBody();
+	private static final Map<ServerPlayer, Memory> MEMORY = WorldMemory.perLife();
 
 	private BrinkGuard() { }
 

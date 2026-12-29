@@ -12,7 +12,9 @@ You need Java 25, Node.js 22 or newer, and the Codex CLI or Claude Code on the c
 4. Sign in to the AI **as the system user that runs the server**: `codex login` or `claude auth login`. If the server runs as a service, it needs that user's home folder, and `codex` or `claude` must be on the service's `PATH`.
 5. Start the server. It unpacks its AI side into `mineagen-runtime`. Give yourself operator rights with `op <your name>`, then type `/mineagen summon`.
 
-**Every player needs the mod too.** Someone without Fabric, Fabric API, Carpet and Mineagen for the same Minecraft version is turned away when they join.
+**Friends don't need the mod.** They join with a plain Minecraft of the same version, see the agents as ordinary players with default skins, read what they say and answer them in chat. The control center, an agent's own view and its skin need Mineagen on the player's side. Giving tasks and summoning are for operators, with or without the mod. From Minecraft 26.3 on, a new server starts with its whitelist on: let a friend in with `whitelist add <name>`.
+
+A player who does use Mineagen needs the same version as the server. A newer Mineagen can't join a server that still has 0.3.0-test.6 or older, so update the server first.
 
 ## Settings
 
@@ -42,7 +44,7 @@ The file is strict: a misspelled name, a comment or a number in quotes is refuse
 
 - **`spawn-protection`** (16 by default): once the server has an operator, only operators can dig or build this close to the world's spawn point. Agents are not operators, so they cannot either, and an agent that respawns there is stuck with it. Set it to `0`, or send agents further out. Mineagen tells operators once when an agent joins inside that area.
 - **`max-players`**: agents count as players. With 10 places and 4 agents, 6 people fit.
-- **`pause-when-empty-seconds`**: a server with an agent on it is not empty, so it does not pause, and the agents go on using your AI account. Type `/mineagen stop <agent>` for each agent when you want quiet.
+- **`pause-when-empty-seconds`**: a server with an agent on it is not empty, so it does not pause, and the agents go on using your AI account. Type `/mineagen stop <agent>` for each agent when you want quiet. With no agent and no player on, the server pauses as usual and the agents' link to the coordinator stays up, so whoever joins next, or an agent you make from the console, does not wait for it.
 - **`/kick`** does not remove an agent. It comes back by itself. Use `/mineagen remove <agent>`.
 
 ## When the agents can't think
@@ -64,12 +66,21 @@ Stop the server, copy the world and `mineagen-runtime` somewhere safe, replace t
 
 Your settings file is never changed by an update, so new defaults, such as newer Claude models, do not reach you. To get them, stop the server, rename `dynamic-agents.json` and start: Mineagen writes a fresh one, and you copy your own changes over.
 
+Tell your players which version you run now: everybody needs the same one. With another one they can still play, but if the two versions don't understand each other, the control center says so and stays empty.
+
 If a new version's AI side fails three times at the start, Mineagen goes back to the one that worked before.
+
+If a version can't read one of your saved agents, for example after you went back to an older Mineagen, the others stay. The console names the missing one, and the saved file is kept beside the new one as `codex_agents-unread-<date>.dat`, in `dimensions/minecraft/overworld/data/mineagen` in the world folder.
+
+## Put a backup back
+
+Stop the server and put back the world and `mineagen-runtime` from the same backup. With only the world put back, the agents still remember places and notes from the time that is now undone, until they see for themselves.
 
 ## Remove it
 
-1. Type `/mineagen remove <agent>` for each agent.
-2. Stop the server and delete the Mineagen JARs from `mods`. Carpet can go too if nothing else needs it.
-3. Delete `mineagen-runtime`. It holds the agents' notes, the settings and any saved keys. The sign-in of Codex or Claude Code is not in there; use `codex logout` or `claude auth logout` for that.
+1. Type `/mineagen removeall`, read what goes, then type `/mineagen removeall confirm`. All agents leave at once, with everything they carry.
+2. Stop the server. Mineagen then deletes its files and the agents' player files from the world folder, and says so in the console.
+3. Delete the Mineagen JARs from `mods`. Carpet can go too if nothing else needs it.
+4. Delete `mineagen-runtime`. It holds the agents' notes, the settings and any saved keys. The sign-in of Codex or Claude Code is not in there; use `codex logout` or `claude auth logout` for that.
 
-The mod adds no blocks or items, so the world stays as it is, with everything the agents built. A few small files whose names start with `mineagen` stay in the world's `data` folder; you can delete them.
+The mod adds no blocks or items, so the world stays as it is, with everything the agents built.
