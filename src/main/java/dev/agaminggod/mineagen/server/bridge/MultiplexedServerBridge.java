@@ -25,6 +25,7 @@ import dev.agaminggod.mineagen.server.AgentSavedData;
 import dev.agaminggod.mineagen.server.AgentRuntimeRouter;
 import dev.agaminggod.mineagen.server.AgentChatReporter;
 import dev.agaminggod.mineagen.server.AgentChatSanitizer;
+import dev.agaminggod.mineagen.server.DraftRefusal;
 import dev.agaminggod.mineagen.server.GoalVerificationDedupe;
 import dev.agaminggod.mineagen.server.AgentManager;
 import dev.agaminggod.mineagen.server.GoalControl;
@@ -1500,6 +1501,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			sendGoalSpecResult(agentId, requestIdValue, "accepted", duplicate ? "PROPOSAL_ALREADY_STAGED" : "PROPOSAL_STAGED");
 		} catch (AgentDomainException | BridgeProtocolException exception) {
 			String code = exception instanceof AgentDomainException domain ? domain.code() : ((BridgeProtocolException) exception).code();
+			if (DraftRefusal.end(manager, agentId, requestId, code, exception.getMessage())) bumpRegistryPublicationRevision();
 			sendGoalSpecResult(agentId, requestIdValue, "rejected", code);
 		}
 	}
@@ -1899,6 +1901,13 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private void acceptAgentNotice(BridgeEnvelope envelope) {
 		AgentId agentId = AgentId.parse(envelope.agentId());
 		AgentNotice notice = decodeAgentNotice(envelope.payload());
+		if (notice.requestId() != null) {
+			// A late or repeated refusal must never discard a different order or a proposal awaiting confirmation.
+			PendingGoalDraft draft = manager.goalDraft(notice.requestId()).orElse(null);
+			if (draft == null || !draft.agentId().equals(agentId) || !draft.intent().acceptsCoordinatorProposal()
+					|| draft.proposedPredicate().isPresent() || !manager.removeGoalDraft(draft.draftId())) return;
+			bumpRegistryPublicationRevision();
+		}
 		AgentRecord record = null;
 		try {
 			if (manager.registry().contains(agentId)) record = manager.registry().require(agentId);
@@ -1949,20 +1958,32 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	}
 
 	static AgentNotice decodeAgentNotice(JsonObject payload) {
-		requireKeys(payload, Set.of("severity", "code", "message"), "agent_notice");
+		String code = requiredString(payload, "code", 128);
+		boolean refusal = code.equals("TASK_NOT_READ");
+		requireKeys(payload, refusal ? Set.of("severity", "code", "message", "requestId")
+				: Set.of("severity", "code", "message"), "agent_notice");
 		String severity = requiredString(payload, "severity");
 		if (!AgentChatReporter.NOTICE_SEVERITIES.contains(severity)) {
 			throw new BridgeProtocolException("INVALID_AGENT_NOTICE", "agent_notice.severity is not supported");
 		}
-		String code = requiredString(payload, "code", 128);
+		UUID requestId = null;
+		if (refusal) {
+			String id = requiredString(payload, "requestId", 36);
+			try {
+				requestId = UUID.fromString(id);
+				if (!severity.equals("warning") || !requestId.toString().equalsIgnoreCase(id)) throw new IllegalArgumentException();
+			} catch (IllegalArgumentException invalid) {
+				throw new BridgeProtocolException("INVALID_AGENT_NOTICE", "TASK_NOT_READ requires a warning with a goal request UUID", invalid);
+			}
+		}
 		String message = requiredString(payload, "message", AgentChatReporter.MAX_NOTICE_LENGTH);
 		if (message.codePoints().anyMatch(codePoint -> codePoint < 0x20 || codePoint == 0x7f)) {
 			throw new BridgeProtocolException("INVALID_AGENT_NOTICE", "agent_notice.message must be plain text");
 		}
-		return new AgentNotice(severity, code, message);
+		return new AgentNotice(severity, code, message, requestId);
 	}
 
-	static record AgentNotice(String severity, String code, String message) { }
+	static record AgentNotice(String severity, String code, String message, UUID requestId) { }
 
 	/** What acceptAgentNotice did with one envelope; `known` is false when the agent was logged only. */
 	static record AcceptedAgentNotice(AgentId agentId, boolean known, AgentNotice notice) { }

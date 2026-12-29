@@ -4373,6 +4373,7 @@ public final class MultiplexedServerBridgeVerification {
 			super(null, null, null, null);
 		}
 
+		@Override public List<ServerPlayer> getPlayers() { return List.of(); }
 		@Override public ServerPlayer getPlayer(UUID uuid) { return null; }
 		@Override public ServerPlayer getPlayerByName(String name) { return null; }
 		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message,

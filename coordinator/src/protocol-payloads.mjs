@@ -344,11 +344,17 @@ function normalizeProtocolV2Payload(type, value) {
 			};
 		case 'agent_notice': {
 			// Launch-time CLI notices are not revision guarded: an idle agent has no active goal yet.
-			exactKeys(value, ['severity', 'code', 'message'], ['severity', 'code', 'message'], type);
+			const refusal = value.code === 'TASK_NOT_READ';
+			const keys = refusal ? ['severity', 'code', 'message', 'requestId'] : ['severity', 'code', 'message'];
+			exactKeys(value, keys, keys, type);
 			const severity = requireIdentifier(value.severity, 'severity');
 			if (!AGENT_NOTICE_SEVERITY_SET.has(severity)) throw new ProtocolV2Error('INVALID_PAYLOAD', `agent_notice severity '${severity}' is not allowed`);
+			if (refusal && (severity !== 'warning' || typeof value.requestId !== 'string' || !UUID_PATTERN.test(value.requestId))) {
+				throw new ProtocolV2Error('INVALID_PAYLOAD', 'TASK_NOT_READ requires a warning with a goal request UUID');
+			}
 			return {
 				severity,
+				...(refusal ? { requestId: value.requestId } : {}),
 				code: boundedText(value.code, 'code', MAX_REASON_CODE_LENGTH),
 				message: boundedText(value.message, 'message', MAX_RESULT_MESSAGE_LENGTH),
 			};

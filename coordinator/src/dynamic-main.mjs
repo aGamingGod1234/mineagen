@@ -47,6 +47,7 @@ import { classifyRecoveryFailure } from './recovery-policy.mjs';
 import { ReportingTransitionDeduper } from './reporting-transition-deduper.mjs';
 import { NativeToolRuntime } from './native-tool-runtime.mjs';
 import { classifyNativeGoalError } from './native-goal-error-policy.mjs';
+import { TERMINAL_GOAL_SPEC_REJECTIONS, taskRefusal, unreadTask } from './unread-task.mjs';
 import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpecContext, localGoalSpecFeedback } from './goal-spec-translator.mjs';
 import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
@@ -104,7 +105,6 @@ const REPEATED_EMPTY_OBSERVATION_RETRY_MS = 15_000;
 const GOAL_SPEC_RETRY_BASE_MS = 1_000;
 const GOAL_SPEC_RETRY_MAX_MS = 30_000;
 const GOAL_SPEC_PROPOSAL_RETRY_MS = 5_000;
-const TERMINAL_GOAL_SPEC_REJECTIONS = new Set(['UNKNOWN_GOAL_DRAFT', 'GOAL_DRAFT_AGENT_MISMATCH', 'STALE_GOAL_DRAFT']);
 const QUIET_LIFECYCLE_ERRORS = new Set(['PLAN_CANCELLED', 'STALE_PLAN', 'STALE_GOAL_REVISION', 'GOAL_REVISION_COLLISION']);
 const MAX_CONVERSATION_WAKE_TRANSACTIONS = 4_096;
 const PARKED_NATIVE_STATES = [DynamicAgentState.IDLE, DynamicAgentState.COMPLETED, DynamicAgentState.PAUSED, DynamicAgentState.ERROR];
@@ -195,6 +195,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#supervisedObservationRequests = new Map();
 	#conversationWakeTransactions = new Map();
 	#goalSpecRequests = new Map();
+	#refusedGoalSpecs = new Map();
 	#goalStartsBeforePlan;
 	#clockFollowsGame;
 	#messageIntake = null; // Null: each message is saved in the agent's queue, one by one (switch messages.savedTogether off).
@@ -790,12 +791,14 @@ export class DynamicCoordinator extends EventEmitter {
 			const key = this.#goalSpecRequestKey(message.agentId, message.payload.requestId);
 			const { playerState, ...intent } = message.payload;
 			const fingerprint = JSON.stringify(intent);
-			const existing = this.#goalSpecRequests.get(key);
+			const existing = this.#refusedGoalSpecs.get(key) ?? this.#goalSpecRequests.get(key);
 			if (existing !== undefined) {
 				if (existing.fingerprint !== fingerprint) {
 					this.#emitRuntimeError(new ProtocolV2Error('TRANSACTION_COLLISION', `Goal translation request '${message.payload.requestId}' changed during replay`));
 					return;
 				}
+				// The connection can drop before Minecraft receives the refusal. Repeat only the notice.
+				if (existing.notice) return this.#sendForEpoch(connectionEpoch, 'agent_notice', message.agentId, existing.notice);
 				if (existing.proposal !== null) {
 					void this.#sendForEpoch(connectionEpoch, 'goal_spec_proposal', message.agentId, existing.proposal).catch((error) => this.#emitRuntimeError(error));
 				}
@@ -843,11 +846,7 @@ export class DynamicCoordinator extends EventEmitter {
 				this.#scheduleGoalSpecRequest(key, existing, delay);
 				return;
 			}
-			this.#forgetGoalSpecRequest(key, existing);
-			void this.#reportAgentError(message.agentId, codedRuntimeError(
-				'GOAL_SPEC_TRANSLATION_REJECTED',
-				`Minecraft rejected ${MAX_GOAL_SPEC_CORRECTION_ATTEMPTS + 1} goal translation proposals; the pending draft requires operator correction or cancellation`,
-			), connectionEpoch);
+			return this.#refuseGoalSpecRequest(key, existing, unreadTask(`Minecraft rejected ${MAX_GOAL_SPEC_CORRECTION_ATTEMPTS + 1} goal translation proposals`));
 		});
 		this.#listen('task_view_request', async (message, connectionEpoch) => {
 			// Right after a restart the saved plan may still be on its way from disk.
@@ -3268,6 +3267,18 @@ export class DynamicCoordinator extends EventEmitter {
 		return this.#sendForEpoch(connectionEpoch, type, agentId, payload);
 	}
 
+	async #refuseGoalSpecRequest(key, entry, error) {
+		const { agentId, requestId, connectionEpoch, fingerprint } = entry;
+		const { working, notice } = taskRefusal(this.#registry.get(agentId), requestId);
+		this.#refusedGoalSpecs.set(key, { fingerprint, notice });
+		if (this.#refusedGoalSpecs.size > this.#goalSpecRequestCap) this.#refusedGoalSpecs.delete(this.#refusedGoalSpecs.keys().next().value);
+		this.#forgetGoalSpecRequest(key, entry);
+		const sent = this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, notice).catch((problem) => this.#emitRuntimeError(problem));
+		if (working) this.#emitRuntimeError(error);
+		else await this.#reportAgentError(agentId, error, connectionEpoch);
+		await sent;
+	}
+
 	async #reportAgentError(agentId, error, connectionEpoch = this.#connectionEpoch) {
 		if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
 		try {
@@ -3556,6 +3567,7 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	#invalidateServerInstance(connectionEpoch) {
+		this.#refusedGoalSpecs.clear();
 		this.#cancelGoalSpecRequests();
 		this.#taskRequests.cancel(undefined, 'BRIDGE_DISCONNECTED', 'Minecraft restarted before answering.');
 		this.#healthRegistry.reset();
@@ -3654,8 +3666,7 @@ export class DynamicCoordinator extends EventEmitter {
 			// The translator runs on the same sign-in as the bot: a blocked account switches sign-ins here too.
 			this.#providerTrouble.blocked(entry, error);
 			if (error?.code === 'STRICT_SPEND_AUXILIARY_DISABLED') {
-				this.#forgetGoalSpecRequest(key, entry);
-				await this.#reportAgentError(entry.agentId, error, entry.connectionEpoch);
+				await this.#refuseGoalSpecRequest(key, entry, error);
 				return;
 			}
 			const localFeedback = localGoalSpecFeedback(error, entry.rejectionAttempts + 1);
@@ -3664,9 +3675,7 @@ export class DynamicCoordinator extends EventEmitter {
 				entry.correctiveFeedback = localFeedback;
 				entry.proposal = null;
 				if (entry.rejectionAttempts > MAX_GOAL_SPEC_CORRECTION_ATTEMPTS && (entry.serverRejected || fallbackCompiledDragonGoal(entry.request) === null)) {
-					this.#forgetGoalSpecRequest(key, entry);
-					await this.#reportAgentError(entry.agentId, codedRuntimeError('GOAL_SPEC_TRANSLATION_REJECTED',
-						`Goal translation failed validation after ${entry.rejectionAttempts} proposals (${localFeedback.reasonCode}); the pending draft requires operator correction or cancellation`), entry.connectionEpoch);
+					await this.#refuseGoalSpecRequest(key, entry, unreadTask(`Goal translation failed validation after ${entry.rejectionAttempts} proposals (${localFeedback.reasonCode})`));
 					return;
 				}
 				if (entry.rejectionAttempts <= MAX_GOAL_SPEC_CORRECTION_ATTEMPTS) {

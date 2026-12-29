@@ -141,7 +141,7 @@ public final class AgentChatReporter {
 	/** What a player who cannot control agents reads when an agent cannot think: the reason names the server's tools and folders. */
 	private static final String NOTICE_FOR_OTHERS = "The AI tool this agent uses needs an operator's attention.";
 	/** The coordinator's fixed lines on what was said to the bot and lost, with nothing of the server in them: everyone reads them as written. */
-	private static final Set<String> LOST_WORDS = Set.of("MESSAGES_NOT_TAKEN", "ORDER_UNREADABLE", "QUEUE_UNREADABLE");
+	private static final Set<String> LOST_WORDS = Set.of("MESSAGES_NOT_TAKEN", "ORDER_UNREADABLE", "QUEUE_UNREADABLE", "TASK_NOT_READ");
 
 	/**
 	 * Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. Only
