@@ -385,10 +385,10 @@ const AHEAD = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
 /**
  * A tunnel ordered by heading and length counts as finished at its block limit, whichever way it went. One that turned round
  * did not do what was asked: it must end at least a quarter of its blocks along the heading, half as far as a straight
- * tunnel gets, at two blocks a step. Full games are counted without this.
+ * tunnel gets, at two blocks a step. The length is the one the side was given. Full games are counted without this.
  */
-export const turnedBack = ({ code, done, order, start, end }) => {
-	const way = AHEAD[order?.heading];
+export const turnedBack = ({ code, done, order: recorded, given, start, end }) => {
+	const order = given ?? recorded, way = AHEAD[order?.heading];
 	return Boolean(done && code === 'DIG_LIMIT_REACHED' && way && order.maxBlocks && start && end) && (end[0] - start[0]) * way[0] + (end[2] - start[2]) * way[1] < order.maxBlocks / 4;
 };
 /**
@@ -509,12 +509,12 @@ export function judgeSide(names, main, side, { combined = false, mainDiedOf = []
 
 /**
  * The asked switches that did not take: some server that came home does not report exactly the value asked for, or a server of main reports that
- * value too. asked: name to value; servers: what each of the side's servers reported, a Set of name=value; main: the same of all main's servers together.
+ * value too, unless main was asked for it (mainAsked: a round measured against another build than main). asked: name to value; servers: what each of the side's servers reported, a Set of name=value; main: the same of all main's servers together.
  */
-export function switchesNotTaken(asked, servers, main) {
+export function switchesNotTaken(asked, servers, main, mainAsked = {}) {
 	return Object.entries(asked).filter(([name, value]) => {
 		const wanted = word => word.startsWith(`${name}=`) && (word === `${name}=${value}` || Number(word.slice(name.length + 1)) === Number(value));
-		return !servers.length || [...main].some(wanted) || servers.some(words => { const said = [...words].filter(word => word.startsWith(`${name}=`)); return said.length !== 1 || !wanted(said[0]); });
+		return !servers.length || (mainAsked[name] !== value && [...main].some(wanted)) || servers.some(words => { const said = [...words].filter(word => word.startsWith(`${name}=`)); return said.length !== 1 || !wanted(said[0]); });
 	}).map(([name]) => name);
 }
 

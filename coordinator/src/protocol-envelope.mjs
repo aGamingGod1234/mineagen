@@ -83,9 +83,6 @@ export function validateProtocolV2Envelope(value, { direction } = {}) {
 	if (type === 'conversation_event' && payload.recipientId !== agentId) {
 		throw new ProtocolV2Error('INVALID_AGENT_SCOPE', 'conversation_event recipientId must match the envelope agentId');
 	}
-	if (type === 'conversation_wake' && payload.event.recipientId !== agentId) {
-		throw new ProtocolV2Error('INVALID_AGENT_SCOPE', 'conversation_wake event recipientId must match the envelope agentId');
-	}
 	const normalized = deepFreeze({ protocolVersion: MULTIPLEXED_PROTOCOL_VERSION, serverInstanceId, agentId, type, messageId, payload });
 	TRUSTED_ENVELOPES.add(normalized);
 	return normalized;
@@ -110,6 +107,13 @@ export function validateEnvelopeHeader(value, direction) {
 	const messageId = requireText(value.messageId, 'messageId', MAX_COMMAND_ID_LENGTH);
 	if (!isPlainObject(value.payload)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'Protocol v2 payload must be an object');
 	validateDirection(type, direction);
+	// Recovery can discard unreadable content, never the identity it belongs to.
+	if (type === 'conversation_wake' && value.payload.event?.recipientId !== agentId) {
+		throw new ProtocolV2Error('INVALID_AGENT_SCOPE', 'conversation_wake event recipientId must match the envelope agentId');
+	}
+	if ((type === 'agent_registered' || type === 'registry_entry') && value.payload.agentId !== agentId) {
+		throw new ProtocolV2Error('INVALID_AGENT_SCOPE', 'Registered agent must match the envelope agentId');
+	}
 	if ((type === 'auth_challenge' || type === 'auth_response' || type === 'hello' || type === 'hello_ack' || type === 'registry_complete' || type === 'catalog_request' || type === 'catalog_snapshot' || type === 'coordinator_status' || type === 'heartbeat' || type === 'shutdown') && agentId !== 'server') {
 		throw new ProtocolV2Error('INVALID_AGENT_SCOPE', `Message type '${type}' must use agentId 'server'`);
 	}

@@ -1,5 +1,5 @@
-# #711 One bot whose saved order cannot be read no longer keeps every bot cut off
+# #711 Keep other bots online when one order is unreadable
 
-- **Problem:** One damaged or oddly saved order in one bot silenced every bot in the world, again after each reconnect.
-- **Solution:** The AI side keeps what it can read of that bot, stops only that bot, and tells the player in chat.
-- **Result:** In 11 of 11 staged cases the line stays up, before in 0 of 11 (measured with a pretend game).
+- **Problem** A single damaged order could disconnect every bot each time Minecraft sent the saved orders. The first fix could confirm an order meant for another bot or forget that a bot was dead.
+- **Solution** Each bot keeps its own place in the queue and its death and respawn details. The coordinator checks who the order belongs to and confirms it only after handling it or recognizing a replay.
+- **Result** The first fix passed 0 of 17 additional checks for damaged messages, queues and respawns. The repaired version passed 17 of 17. These checks used simulated Minecraft messages.

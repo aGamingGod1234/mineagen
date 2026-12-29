@@ -107,10 +107,18 @@ test('server queue rejections synchronize each exact head before promoting later
 	registry.applyGoalControl('agent-a', { operation: 'queue', goalRevision: 1, goal: 'C', goalSpec: laterSpec });
 	registry.setState('agent-a', DynamicAgentState.COMPLETED, { goalRevision: 1 });
 
-	const unknown = registry.applyGoalControl('agent-a', {
-		operation: 'dequeue', goalRevision: 1, goal: 'Removed block goal', goalSpec: laterSpec, updatedAtEpochMs: 4,
-	});
-	assert.deepEqual(unknown.queue.map((entry) => entry.goal), ['Removed block goal', 'C'], 'an order not known here takes no other with it');
+	assert.throws(
+		() => registry.applyGoalControl('agent-a', {
+			operation: 'dequeue', goalRevision: 1, goal: 'C', goalSpec: laterSpec, updatedAtEpochMs: 4,
+		}),
+		(error) => error instanceof AgentRegistryError && error.code === 'QUEUED_GOAL_MISMATCH',
+	);
+	assert.throws(
+		() => registry.applyGoalControl('agent-a', {
+			operation: 'dequeue', goalRevision: 1, goal: 'Removed block goal', goalSpec: laterSpec, updatedAtEpochMs: 4,
+		}),
+		(error) => error instanceof AgentRegistryError && error.code === 'QUEUED_GOAL_MISMATCH',
+	);
 	const rejected = registry.applyGoalControl('agent-a', {
 		operation: 'dequeue', goalRevision: 1, goal: 'Removed block goal', goalSpec: removedSpec, updatedAtEpochMs: 5,
 	});
@@ -155,32 +163,7 @@ test('a goal may complete during planning without fabricating a physical action'
 	assert.equal(registry.get('agent-a').state, DynamicAgentState.COMPLETED);
 });
 
-test('server promotion after coordinator completion consumes the queued head', () => {
-	const registry = new AgentRegistry({ queueCap: 2 });
-	registry.register(record('agent-a'));
-	registry.applyGoalControl('agent-a', { operation: 'start', goalRevision: 1, goal: 'A' });
-	registry.applyGoalControl('agent-a', { operation: 'queue', goalRevision: 1, goal: 'B' });
-	registry.applyGoalControl('agent-a', { operation: 'queue', goalRevision: 1, goal: 'C' });
-	registry.setState('agent-a', DynamicAgentState.PLANNING, { goalRevision: 1 });
-	registry.setState('agent-a', DynamicAgentState.ACTING, { goalRevision: 1 });
-	registry.setState('agent-a', DynamicAgentState.COMPLETED, { goalRevision: 1 });
-
-	const promoted = registry.applyGoalControl('agent-a', { operation: 'start', goalRevision: 2, goal: 'B' });
-	assert.equal(promoted.state, DynamicAgentState.STARTING);
-	assert.equal(promoted.currentGoal, 'B');
-	assert.deepEqual(promoted.queue.map((entry) => entry.goal), ['C']);
-});
-
-test('a goal may complete during planning without fabricating a physical action', () => {
-	const registry = new AgentRegistry();
-	registry.register(record('agent-a'));
-	registry.applyGoalControl('agent-a', { operation: 'start', goalRevision: 1, goal: 'Inspect current facts' });
-	registry.setState('agent-a', DynamicAgentState.PLANNING, { goalRevision: 1 });
-	registry.setState('agent-a', DynamicAgentState.COMPLETED, { goalRevision: 1 });
-	assert.equal(registry.get('agent-a').state, DynamicAgentState.COMPLETED);
-});
-
-test('the order Minecraft starts next is taken, also when it is not the head of the list kept here', () => {
+test('server start promotions reject a goal that is not the queued head', () => {
 	const registry = new AgentRegistry({ queueCap: 2 });
 	registry.register(record('agent-a'));
 	registry.applyGoalControl('agent-a', { operation: 'start', goalRevision: 1, goal: 'A' });
@@ -189,11 +172,10 @@ test('the order Minecraft starts next is taken, also when it is not the head of 
 	registry.setState('agent-a', DynamicAgentState.PLANNING, { goalRevision: 1 });
 	registry.setState('agent-a', DynamicAgentState.ACTING, { goalRevision: 1 });
 
-	// Minecraft holds the queue. An order that could not be read is missing here, and refusing its turn would leave the bot without work.
-	const missing = registry.applyGoalControl('agent-a', { operation: 'start', goalRevision: 2, goal: 'Not known here' });
-	assert.deepEqual([missing.currentGoal, missing.state, missing.queue.map((entry) => entry.goal)], ['Not known here', DynamicAgentState.STARTING, ['B', 'C']]);
-	const later = registry.applyGoalControl('agent-a', { operation: 'start', goalRevision: 3, goal: 'C' });
-	assert.deepEqual([later.currentGoal, later.queue], ['C', []], 'what stood before it has had its turn');
+	assert.throws(
+		() => registry.applyGoalControl('agent-a', { operation: 'start', goalRevision: 2, goal: 'C' }),
+		(error) => error instanceof AgentRegistryError && error.code === 'PROMOTED_GOAL_MISMATCH',
+	);
 });
 
 test('reconciliation disconnects in-flight persisted agents, preserves explicit pauses, and rejects duplicate identities', () => {

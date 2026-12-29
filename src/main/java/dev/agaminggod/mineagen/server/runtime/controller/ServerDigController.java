@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.server.runtime.ArmSwing;
 import carpet.script.utils.Tracer;
+import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.server.perception.PoolMemory;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
@@ -193,6 +194,8 @@ public final class ServerDigController implements ServerController {
 	private float lookLastYaw;
 	private BlockPos caveFloor;
 	private BlockPos caveLava;
+	/** A sight line of the look round ended at ground the game had not made yet. */
+	private boolean caveCut;
 	private final Integer targetY;
 	private final Integer targetX;
 	private final Integer targetZ;
@@ -2329,8 +2332,14 @@ public final class ServerDigController implements ServerController {
 			// From a little above level (lava across the cave) to steeply down (its floor below).
 			for (int pitchStep = -4; pitchStep <= 3; pitchStep++) {
 				Vec3 direction = Vec3.directionFromRotation(Mth.clamp(player.getXRot() + pitchStep * 10.0F, -90.0F, 90.0F), player.getYRot() + yawStep * 10.0F);
-				BlockHitResult hit = level.clip(new ClipContext(eye, eye.add(direction.scale(CAVE_SIGHT)), ClipContext.Block.VISUAL, ClipContext.Fluid.ANY, player));
-				if (hit.getType() != HitResult.Type.BLOCK) continue;
+				// Ground the game is still making is not seen: reading it would hold the whole server until it is made.
+				ObservationVisibility.ReadyLine line = ObservationVisibility.readyLine(level, eye, direction, CAVE_SIGHT);
+				BlockHitResult hit = line.end() == null ? null
+						: level.clip(new ClipContext(eye, line.end(), ClipContext.Block.VISUAL, ClipContext.Fluid.ANY, player));
+				if (hit == null || hit.getType() != HitResult.Type.BLOCK) {
+					caveCut |= !line.whole();
+					continue;
+				}
 				BlockPos at = hit.getBlockPos();
 				BlockState state = level.getBlockState(at);
 				if (state.getFluidState().is(FluidTags.LAVA)) {
@@ -2365,6 +2374,7 @@ public final class ServerDigController implements ServerController {
 		if (caveFloor != null && caveFloor.getY() < at.getY()) text.append("; lowest floor seen ").append(cell(caveFloor)).append(" (")
 				.append(fmt(Math.hypot(caveFloor.getX() - at.getX(), caveFloor.getZ() - at.getZ()))).append(" blocks across, dy").append(signed(caveFloor.getY() - at.getY())).append(')');
 		else text.append("; no floor in sight below this one");
+		if (caveCut) text.append("; part of the cave further off was not loaded yet and not seen");
 		if (caveLava != null || caveFloor != null && caveFloor.getY() < at.getY())
 			text.append("; travel_to with that x, y and z walks down the cave (drops of up to 3 blocks; stopWhenSeen minecraft:lava stops at the first lava in view)");
 		return text.toString();

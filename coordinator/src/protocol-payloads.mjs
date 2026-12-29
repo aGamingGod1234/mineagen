@@ -560,14 +560,30 @@ function normalizeCoordinatorStatus(value) {
 	};
 }
 
+export function normalizeRegisteredQueue(value, field, recover = false) {
+	const queue = boundedArray(value.queue, `${field}.queue`, 256);
+	const specs = value.queueGoalSpecs === undefined ? [] : boundedArray(value.queueGoalSpecs, `${field}.queueGoalSpecs`, 256);
+	if (specs.length !== 0 && specs.length !== queue.length) {
+		if (recover) return queue.map((_, index) => ({ orderLost: true, goalRevision: index + 1 }));
+		throw new ProtocolV2Error('INVALID_PAYLOAD', `${field}.queueGoalSpecs must align with queue`);
+	}
+	return queue.map((goal, index) => {
+		try {
+			return { goal: boundedText(goal, `${field}.queue[${index}]`, MAX_GOAL_LENGTH), goalRevision: index + 1,
+				goalSpec: specs.length === 0 ? null : parseGoalSpec(specs[index]) };
+		} catch (error) {
+			if (!recover) throw error;
+			return { orderLost: true, goalRevision: index + 1 };
+		}
+	});
+}
+
 function normalizeRegisteredAgent(value, field) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must be an object`);
 	const keys = ['schemaVersion', 'agentId', 'entityUuid', 'name', 'chatLabel', 'provider', 'model', 'reasoningEffort', 'serviceTier', 'gameMode', 'skinVariant', 'state', 'currentGoal', 'currentGoalSpec', 'goalRevision', 'queue', 'queueGoalSpecs', 'lastSummary', 'death', 'createdAtEpochMs', 'updatedAtEpochMs', 'lastError'];
 	const required = ['schemaVersion', 'agentId', 'model', 'reasoningEffort', 'skinVariant', 'state', 'goalRevision', 'queue', 'createdAtEpochMs', 'updatedAtEpochMs'];
 	exactKeys(value, keys, required, field);
-	const queue = boundedArray(value.queue, `${field}.queue`, 256).map((goal, index) => boundedText(goal, `${field}.queue[${index}]`, MAX_GOAL_LENGTH));
-	const queueGoalSpecs = value.queueGoalSpecs === undefined ? [] : boundedArray(value.queueGoalSpecs, `${field}.queueGoalSpecs`, 256).map(parseGoalSpec);
-	if (queueGoalSpecs.length !== 0 && queueGoalSpecs.length !== queue.length) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field}.queueGoalSpecs must align with queue`);
+	const queue = normalizeRegisteredQueue(value, field);
 	let lastError = null;
 	if (value.lastError !== undefined) {
 		exactKeys(value.lastError, ['code', 'message'], ['code', 'message'], `${field}.lastError`);
@@ -596,7 +612,7 @@ function normalizeRegisteredAgent(value, field) {
 		currentGoal: value.currentGoal === undefined ? null : boundedText(value.currentGoal, `${field}.currentGoal`, MAX_PLANNER_GOAL_LENGTH),
 		currentGoalSpec: value.currentGoalSpec === undefined ? null : parseGoalSpec(value.currentGoalSpec),
 		goalRevision: revision(value.goalRevision, `${field}.goalRevision`),
-		queue: queue.map((goal, index) => ({ goal, goalRevision: index + 1, goalSpec: queueGoalSpecs[index] ?? null })),
+		queue,
 		lastSummary: value.lastSummary === undefined ? null : boundedText(value.lastSummary, `${field}.lastSummary`, MAX_SUMMARY_LENGTH),
 		death,
 		respawnPolicy: {},
@@ -608,8 +624,9 @@ function normalizeRegisteredAgent(value, field) {
 }
 
 function normalizeCatalogSnapshot(value) {
-	exactKeys(value, ['refreshedAtEpochMs', 'models', 'providers'], ['refreshedAtEpochMs', 'models'], 'catalog_snapshot');
+	exactKeys(value, ['refreshedAtEpochMs', 'models', 'providers', 'partial'], ['refreshedAtEpochMs', 'models'], 'catalog_snapshot');
 	return {
+		...(value.partial === undefined ? {} : { partial: boolean(value.partial, 'partial') }),
 		...(value.providers === undefined ? {} : { providers: boundedArray(value.providers, 'providers', 16).map(normalizeCatalogProvider) }),
 		refreshedAtEpochMs: nonnegativeInteger(value.refreshedAtEpochMs, 'refreshedAtEpochMs'),
 		models: boundedArray(value.models, 'models', MAX_CATALOG_MODELS).map((model, index) => {
@@ -672,26 +689,38 @@ function normalizeProvider(value, field) {
 	return normalizeProviderId(requireIdentifier(value, field), field, { ErrorType: ProtocolV2Error, code: 'INVALID_PAYLOAD' });
 }
 
-function normalizeGoalControl(value) {
-	exactKeys(value, ['operation', 'goalRevision', 'updatedAtEpochMs', 'goal', 'goalSpec', 'death', 'resumeGoal', 'orderLost'], ['operation', 'goalRevision', 'updatedAtEpochMs'], 'goal_control');
+// Only order content and chat text can be lost. Identity, lifecycle fields and revisions use the normal wire checks.
+export function recoverOrderPayload(type, value) {
+	if (type === 'goal_control') return normalizeGoalControl(value, true);
+	if (type === 'conversation_wake') return normalizeConversationWake(value, true);
+	throw new ProtocolV2Error('INVALID_MESSAGE_TYPE', 'Expected an order or conversation wake');
+}
+
+function normalizeGoalControl(value, recover = false) {
+	exactKeys(value, ['operation', 'goalRevision', 'updatedAtEpochMs', 'goal', 'goalSpec', 'death', 'resumeGoal'], ['operation', 'goalRevision', 'updatedAtEpochMs'], 'goal_control');
 	const operation = boundedText(value.operation, 'operation', MAX_REASON_CODE_LENGTH);
 	if (!['start', 'replace', 'stop', 'queue', 'dequeue', 'steer', 'resume', 'complete', 'fail', 'disconnect', 'dead', 'respawn'].includes(operation)) throw new ProtocolV2Error('INVALID_PAYLOAD', `Unsupported goal operation '${operation}'`);
 	const normalized = { operation, goalRevision: revision(value.goalRevision, 'goalRevision'), updatedAtEpochMs: nonnegativeInteger(value.updatedAtEpochMs, 'updatedAtEpochMs') };
-	if (value.goal !== undefined) normalized.goal = boundedText(value.goal, 'goal',
-		['start', 'replace', 'steer'].includes(operation) ? MAX_PLANNER_GOAL_LENGTH : MAX_GOAL_LENGTH);
-	if (value.goalSpec !== undefined) normalized.goalSpec = parseGoalSpec(value.goalSpec);
 	if (value.death !== undefined) normalized.death = normalizeDeath(value.death);
-	if (['start', 'replace', 'steer', 'queue', 'dequeue'].includes(operation) && normalized.goal === undefined) throw new ProtocolV2Error('MISSING_FIELD', `goal_control ${operation} requires goal`);
-	if (!['start', 'replace', 'steer', 'queue', 'dequeue'].includes(operation) && normalized.goal !== undefined) throw new ProtocolV2Error('INVALID_PAYLOAD', `goal_control ${operation} must not include goal`);
-	if (!['start', 'replace', 'steer', 'queue', 'dequeue'].includes(operation) && normalized.goalSpec !== undefined) throw new ProtocolV2Error('INVALID_PAYLOAD', `goal_control ${operation} must not include goalSpec`);
-	if (operation === 'dequeue' && normalized.goalSpec === undefined) throw new ProtocolV2Error('MISSING_FIELD', 'goal_control dequeue requires goalSpec');
+	const hasOrder = ['start', 'replace', 'steer', 'queue', 'dequeue'].includes(operation);
+	if (hasOrder && value.goal === undefined) throw new ProtocolV2Error('MISSING_FIELD', `goal_control ${operation} requires goal`);
+	if (!hasOrder && value.goal !== undefined) throw new ProtocolV2Error('INVALID_PAYLOAD', `goal_control ${operation} must not include goal`);
+	if (!hasOrder && value.goalSpec !== undefined) throw new ProtocolV2Error('INVALID_PAYLOAD', `goal_control ${operation} must not include goalSpec`);
+	if (operation === 'dequeue' && value.goalSpec === undefined) throw new ProtocolV2Error('MISSING_FIELD', 'goal_control dequeue requires goalSpec');
 	if (operation === 'dead' && normalized.death === undefined) throw new ProtocolV2Error('MISSING_FIELD', 'goal_control dead requires death facts');
 	if (operation !== 'dead' && normalized.death !== undefined) throw new ProtocolV2Error('INVALID_PAYLOAD', `goal_control ${operation} must not include death facts`);
 	if (operation === 'respawn') normalized.resumeGoal = value.resumeGoal === undefined ? false : boolean(value.resumeGoal, 'resumeGoal');
 	else if (value.resumeGoal !== undefined) throw new ProtocolV2Error('INVALID_PAYLOAD', `goal_control ${operation} must not include resumeGoal`);
-	if (value.orderLost !== undefined) {
-		if (operation !== 'fail') throw new ProtocolV2Error('INVALID_PAYLOAD', `goal_control ${operation} must not include orderLost`);
-		normalized.orderLost = boolean(value.orderLost, 'orderLost');
+	if (hasOrder) {
+		try {
+			const goal = boundedText(value.goal, 'goal', ['start', 'replace', 'steer'].includes(operation) ? MAX_PLANNER_GOAL_LENGTH : MAX_GOAL_LENGTH);
+			const goalSpec = value.goalSpec === undefined ? undefined : parseGoalSpec(value.goalSpec);
+			normalized.goal = goal;
+			if (goalSpec !== undefined) normalized.goalSpec = goalSpec;
+		} catch (error) {
+			if (!recover) throw error;
+			normalized.orderLost = true;
+		}
 	}
 	return normalized;
 }
@@ -736,7 +765,7 @@ function normalizeDeath(value) {
 	});
 }
 
-function normalizeConversationEvent(value) {
+function normalizeConversationEvent(value, recover = false) {
 	exactKeys(
 		value,
 		['sequence', 'kind', 'sourceId', 'sourceName', 'operator', 'recipientId', 'scope', 'text', 'goalRevision', 'observedAtEpochMs', 'wakes'],
@@ -757,8 +786,14 @@ function normalizeConversationEvent(value) {
 	if (!['public', 'direct', 'proximity'].includes(scope)) {
 		throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.scope is invalid');
 	}
-	const text = boundedCodePointText(value.text, 'conversation_event.text', MAX_CONVERSATION_LENGTH);
-	if (BLANK_CONVERSATION_TEXT.test(text)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.text must not be blank');
+	let text;
+	try {
+		text = boundedCodePointText(value.text, 'conversation_event.text', MAX_CONVERSATION_LENGTH);
+		if (BLANK_CONVERSATION_TEXT.test(text)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.text must not be blank');
+	} catch (error) {
+		if (!recover) throw error;
+		text = null;
+	}
 	return {
 		sequence: nonnegativeInteger(value.sequence, 'conversation_event.sequence'),
 		kind,
@@ -774,10 +809,10 @@ function normalizeConversationEvent(value) {
 	};
 }
 
-function normalizeConversationWake(value) {
+function normalizeConversationWake(value, recover = false) {
 	exactKeys(value, ['transactionId', 'event', 'control'], ['transactionId', 'event', 'control'], 'conversation_wake');
-	const event = normalizeConversationEvent(value.event);
-	const control = normalizeGoalControl(value.control);
+	const event = normalizeConversationEvent(value.event, recover);
+	const control = normalizeGoalControl(value.control, recover);
 	if (!['start', 'replace'].includes(control.operation)) {
 		throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_wake control must be start or replace');
 	}

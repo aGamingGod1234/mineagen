@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { AgentPlanner } from './agent-planner.mjs';
 import { AgentRegistry, AgentRegistryError, DynamicAgentState } from './agent-registry.mjs';
+import { lostOrderNotice } from './protocol-readable.mjs';
 import { ActiveGoalSupervisor } from './active-goal-supervisor.mjs';
 import { MAX_LEASE_TIMEOUT_MS, ORDER_ALIVE_MS, actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
 import { AgentWorkspaceManager } from './agent-workspace.mjs';
@@ -32,6 +33,7 @@ import { LiveTaskViews, updateUsage } from './live-task-view.mjs';
 import { ObservedMemoryStore, isDiskFault } from './observed-memory-store.mjs';
 import { ExplorationOccupancy } from './explore-frontier.mjs';
 import { ProviderService } from './provider-service.mjs';
+import { ProviderStartup, providerProbeDue } from './provider-startup.mjs';
 import { ProviderTurnRecorder } from './provider-turn-recorder.mjs';
 import { DangerSteerCoalescer } from './danger-steer-coalescer.mjs';
 import { owedWakeEvents, protectedNativeWake, waitedWakeEvents, withWaitedSightings } from './native-wake-events.mjs';
@@ -49,6 +51,7 @@ import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpec
 import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
 import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor, programName } from './provider-cli-health.mjs';
+import { ProviderTrouble } from './provider-trouble.mjs';
 import { PROVIDER_IDS, TOOL_BOUNDARY_STEER_PROVIDERS } from './provider-identity.mjs';
 import { ProviderDiscovery, createAccountReaders } from './provider-discovery.mjs';
 import { registerDiscoveredPrice } from './call-cost.mjs';
@@ -98,7 +101,6 @@ export { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION
 export { buildNativeEventInput, compactEventInstruction, EVENT_BLOCK_DEFAULTS, EVENT_ITEM_DEFAULTS, GENERIC_FACTS_INSTRUCTION, isLeanDangerWake, LEAN_DANGER_NOTE } from './wake-input.mjs';
 
 const REPEATED_EMPTY_OBSERVATION_RETRY_MS = 15_000;
-const FAILOVER_RESTART_DELAY_MS = 1_000;
 const GOAL_SPEC_RETRY_BASE_MS = 1_000;
 const GOAL_SPEC_RETRY_MAX_MS = 30_000;
 const GOAL_SPEC_PROPOSAL_RETRY_MS = 5_000;
@@ -112,7 +114,6 @@ const STEP_NAMED_TRIGGERS = new Set(['resource_discovery', 'structure_sighted', 
 // Longest an ordinary wake is held for the model's own running action. Long walks (navigate_to ran up to 37 s) must
 // still let the model change course, and the model's own decision p95 is about 8 s.
 const ORDINARY_WAKE_HOLD_MS = 15_000;
-const ACCOUNT_PROBLEM_REPEAT_MS = 10 * 60_000;
 const DEFAULT_CONNECTION_OPERATION_CAP = 256;
 const DEFAULT_AGENT_OPERATION_CAP = DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP;
 const MAX_PUBLIC_NARRATIVE_RAW_CHARS = 1_024;
@@ -146,8 +147,6 @@ export class DynamicCoordinator extends EventEmitter {
 	#wakeFilter = new WakeFilter();
 	#deathRecorder = new DeathRecorder();
 	#lifecycleGenerations = new Map();
-	#providerProbeDeadlines = new Map();
-	#deferredProviderRecovery = new Map();
 	#nativeRuntimeEpochs = new Map();
 	#traceUsageSamples = new Map();
 	#conversationMemories = new Map();
@@ -213,6 +212,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#latestActionDispatches = new Map();
 	#goalSupervisor;
 	#reconciliation = Promise.resolve();
+	#providerStartup = null;
 	#started = false;
 	#stopping = false;
 	#closed = false;
@@ -246,7 +246,18 @@ export class DynamicCoordinator extends EventEmitter {
 	#runtimeHooks;
 	#providerCliHealth;
 	#providerCliNotices = { connectionEpoch: null, agents: new Set() };
-	#accountProblemNotices = new Map();
+	#providerTrouble = new ProviderTrouble({
+		epochNow: () => safeClockRead(this.#epochNow),
+		usageLedger: () => this.#usageLedger,
+		failover: (provider, details) => this.#codexService.failover?.(provider, details),
+		trace: (event, details) => this.#writeTrace(event, details),
+		atWork: (agentId) => this.#providerWork.has(agentId),
+		hasKeptTalk: (agentId) => this.#nativeConversationRecoveries.has(agentId),
+		recoverAt: (record, request, epochMs) => this.#waitForProvider(record, request, epochMs),
+		reaches: (agentId, connectionEpoch, provider) => this.#isConnectionEpochCurrent(connectionEpoch) && this.#registry.get(agentId) !== null
+			&& (provider === undefined || this.#registry.get(agentId).provider === provider),
+		send: (connectionEpoch, agentId, notice) => this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, notice),
+	});
 	#providerCliStartupLogged = false;
 	#providerDiscovery;
 	#usageLedger;
@@ -274,7 +285,7 @@ export class DynamicCoordinator extends EventEmitter {
 			adopt: async (entry, plan) => { const record = this.#registry.get(entry.agentId); return record !== null && this.#taskViews.adoptPlan(record, entry.request.originalRequest, plan); },
 			forget: (entry) => this.#taskViews.forgetSuggestion(entry.agentId, entry.request.originalRequest), stored: (entry) => this.#taskViews.hasSuggestion(entry.agentId, entry.request.originalRequest),
 			cancel: (entry) => this.#cancelTranslation(entry), trace: (event, fields) => this.#writeTrace(event, fields),
-			ask: async (entry) => { await this.#reconciliation; return (await this.#planner.requestGoalSpec({ agentId: entry.agentId, request: entry.request })).plan; }, directory: memoryDirectory,
+			ask: async (entry) => { await this.#agentReconciled(entry.agentId); return (await this.#planner.requestGoalSpec({ agentId: entry.agentId, request: entry.request })).plan; }, directory: memoryDirectory,
 		});
 		this.#decisionLog = decisionLog;
 		if (providerCliHealth !== null && typeof providerCliHealth.check !== 'function') throw new TypeError('providerCliHealth.check must be a function');
@@ -301,7 +312,7 @@ export class DynamicCoordinator extends EventEmitter {
 		// One observed memory serves the native tools and the plan's need options (remembered sightings and blocks).
 		const occupancy = new ExplorationOccupancy({ memoryStore: new ObservedMemoryStore({ directory: memoryDirectory, onDamaged: this.#onDamagedSave }) });
 		this.#observedMemory = occupancy;
-		this.#taskViews = new LiveTaskViews({ environment, directory: memoryDirectory ? path.join(memoryDirectory, 'plans') : null,
+		this.#taskViews = new LiveTaskViews({ environment, directory: memoryDirectory ? path.join(memoryDirectory, 'plans') : null, known: (agentId) => this.#registry.has(agentId),
 			sources: (record, observation, blockPattern) => occupancy.knownSources(record.agentId, observation, blockPattern), instincts: reflexInstincts });
 		// The player's action bar shows what the step is doing (planning_state.stepStatus); display only.
 		this.#stepStatus = new StepStatusPublisher({ send: (epoch, agentId, payload) => this.#sendForEpoch(epoch, 'planning_state', agentId, payload), line: (record) => this.#taskViews.doingLine(record),
@@ -639,8 +650,7 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#traceUsageSamples.clear();
 		this.#providerDiscovery.stop();
 		this.#memorySummaries.clear();
-		this.#providerProbeDeadlines.clear();
-		this.#deferredProviderRecovery.clear();
+		this.#providerTrouble.dropAll();
 		this.#nativeRuntimeEpochs.clear();
 		this.#conversationMemories.clear();
 		this.#nativeConversationRecoveries.clear();
@@ -725,10 +735,8 @@ export class DynamicCoordinator extends EventEmitter {
 				void recovery.catch((error) => this.#reportAgentError(record.agentId, error, connectionEpoch));
 			}
 			await this.#publishStatus(connectionEpoch);
-		}, { connectionEpoch, transactional: true, holdsMessages: true }));
-		this.#listen('agent_removed', (message, connectionEpoch) => this.#run(async () => {
-			await this.#reconciliation;
-			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
+		}, { connectionEpoch, transactional: true, holdsMessages: true, provider: (message.payload.record ?? message.payload).provider }));
+		this.#listen('agent_removed', (message, connectionEpoch) => this.#enqueueAgent(message.agentId, async () => {
 			this.#publishVerbose(message.agentId, message.payload.goalRevision, 'lifecycle', 'Agent removed from the coordinator roster.', connectionEpoch);
 			// Removal also owns persisted mailboxes not yet opened after restart.
 			const inbox = this.#pendingConversationInbox(message.agentId);
@@ -745,11 +753,12 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#pendingAttention.delete(message.agentId);
 			this.#dropDeferredWake(message.agentId);
 			await this.#planner.remove(message.agentId);
+			// Before the link is asked about again: once it dropped, nothing names this bot any more.
+			this.#forgetLooks(message.agentId);
 			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
 			this.#lifecycleGenerations.delete(message.agentId);
-			this.#providerProbeDeadlines.delete(message.agentId);
-			this.#accountProblemNotices.delete(message.agentId);
-			this.#deferredProviderRecovery.delete(message.agentId);
+			this.#providerTrouble.drop(message.agentId);
+			this.#providerTrouble.notices.forget(message.agentId);
 			this.#memorySummaries.delete(message.agentId);
 			this.#playerMemory.forget(message.agentId);
 			this.#conversationMemories.delete(message.agentId);
@@ -759,7 +768,6 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#nativeObservationSignatures.delete(message.agentId);
 			this.#hazardContacts.delete(message.agentId);
 			this.#survivalQuietSince.delete(message.agentId);
-			this.#nativeWorldSignals.delete(message.agentId);
 			this.#eventContexts.delete(message.agentId);
 			this.#situationChanges.delete(message.agentId);
 			this.#contextEntries.delete(message.agentId);
@@ -776,7 +784,7 @@ export class DynamicCoordinator extends EventEmitter {
 				void Promise.resolve(this.#runtimeHooks.onRemoved?.(message.agentId)).catch((error) => this.#emitRuntimeError(error));
 			} catch (error) { this.#emitRuntimeError(error); }
 			await this.#publishStatus(connectionEpoch);
-		}, connectionEpoch));
+		}, { connectionEpoch, transactional: true, removal: true }));
 
 		this.#listen('goal_spec_request', (message, connectionEpoch) => {
 			const key = this.#goalSpecRequestKey(message.agentId, message.payload.requestId);
@@ -800,7 +808,7 @@ export class DynamicCoordinator extends EventEmitter {
 			let resolveCompletion;
 			const completion = new Promise((resolve) => { resolveCompletion = resolve; });
 			const entry = {
-				agentId: message.agentId, requestId: message.payload.requestId, request: this.#withGoalSpecContext(message.agentId, message.payload),
+				agentId: message.agentId, provider: this.#registry.get(message.agentId)?.provider, requestId: message.payload.requestId, request: this.#withGoalSpecContext(message.agentId, message.payload),
 				fingerprint, proposal: null, attempts: 0, rejectionAttempts: 0, correctiveFeedback: null, serverRejected: false,
 				translation: null, retryHandle: null, connectionEpoch, completion, resolveCompletion, releaseCapacity,
 			};
@@ -862,6 +870,9 @@ export class DynamicCoordinator extends EventEmitter {
 				};
 				if (!acceptedStillCurrent()) return;
 				this.#publishVerbose(record.agentId, record.goalRevision, 'lifecycle', `Goal lifecycle operation '${message.payload.operation}' accepted.`, connectionEpoch);
+				if (message.payload.orderLost && message.payload.operation !== 'dequeue') {
+					await this.#sendForEpoch(connectionEpoch, 'agent_notice', record.agentId, lostOrderNotice(message.payload.operation === 'queue'));
+				}
 				if (message.payload.operation === 'dead') {
 					void this.#installDeadStatePlan(record, message.payload.death, connectionEpoch).catch((error) => this.#reportAgentError(record.agentId, error, connectionEpoch));
 				}
@@ -891,7 +902,7 @@ export class DynamicCoordinator extends EventEmitter {
 				onAdmitted: () => {
 					const previous = this.#registry.get(message.agentId);
 					record = this.#registry.applyGoalControl(message.agentId, message.payload);
-					if (['start','replace','steer'].includes(message.payload.operation)) this.#taskViews.begin(record, { fresh: ['start','replace'].includes(message.payload.operation) });
+					if (!message.payload.orderLost && ['start','replace','steer'].includes(message.payload.operation)) this.#taskViews.begin(record, { fresh: ['start','replace'].includes(message.payload.operation) });
 					if (message.payload.operation === 'dead') this.#traceDeath(record, message.payload.death);
 					// The death screen's respawn target is where the next body appears: the plan's spawn:bed fact.
 					if (message.payload.operation === 'dead') void this.#taskViews.observe(record, { ready: false, player: { dead: true }, ...(message.payload.death ? { death: message.payload.death } : {}) }).catch(() => {});
@@ -922,53 +933,57 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#listen('conversationDropped', (message) => this.#messageIntake?.missed(message, message.error), { lifecycle: true });
 		this.#listen('conversation_wake', (message, connectionEpoch) => {
 			return this.#enqueueAgent(message.agentId, async () => {
-				this.#publishVerbose(message.agentId, message.payload.event.goalRevision, 'conversation', `Conversation wake '${message.payload.event.kind}' received.`, connectionEpoch);
-				const fingerprint = JSON.stringify({ agentId: message.agentId, event: message.payload.event, control: message.payload.control });
-				const existing = this.#conversationWakeTransactions.get(message.payload.transactionId);
-				if (existing !== undefined) {
-					if (existing.fingerprint !== fingerprint) {
-						throw new ProtocolV2Error('TRANSACTION_COLLISION', `Conversation wake '${message.payload.transactionId}' changed during replay`);
-					}
-					const record = this.#registry.applyConversationWake(message.agentId, message.payload.control);
-					this.#goalSupervisor.activate(this.#supervisionKey(record));
-					await this.#sendForEpoch(connectionEpoch, 'conversation_wake_ack', message.agentId, {
-						transactionId: message.payload.transactionId,
-						goalRevision: record.goalRevision,
-					});
-					await this.#sendForEpoch(connectionEpoch, 'agent_ready', record.agentId, { goalRevision: record.goalRevision });
-					return;
+				const { agentId, payload: { event, control, transactionId } } = message;
+				const readableChat = event.text !== null && !control.orderLost;
+				this.#publishVerbose(agentId, event.goalRevision, 'conversation', `Conversation wake '${event.kind}' received.`, connectionEpoch);
+				const fingerprint = JSON.stringify({ agentId, event, control });
+				const existing = this.#conversationWakeTransactions.get(transactionId);
+				if (existing !== undefined && existing.fingerprint !== fingerprint) {
+					throw new ProtocolV2Error('TRANSACTION_COLLISION', `Conversation wake '${transactionId}' changed during replay`);
 				}
-				const previous = this.#registry.get(message.agentId);
-				if (previous !== null) {
-					await this.#pendingConversationInbox(message.agentId).checkWake(this.#serverInstanceId, message.payload.event,
-						{ transactionId: message.payload.transactionId, fingerprint });
+				const previous = this.#registry.get(agentId);
+				if (previous !== null && existing === undefined && readableChat) {
+					await this.#pendingConversationInbox(agentId).checkWake(this.#serverInstanceId, event, { transactionId, fingerprint });
 					if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
 				}
 				let record;
 				try {
-					record = this.#registry.applyConversationWake(message.agentId, message.payload.control);
+					record = this.#registry.applyConversationWake(agentId, control);
 				} catch (error) {
 					if (error instanceof AgentRegistryError && ['STALE_GOAL_REVISION', 'GOAL_REVISION_COLLISION', 'INVALID_AGENT_STATE'].includes(error.code)) return;
 					throw error;
 				}
-				if (previous !== null && record.goalRevision > previous.goalRevision) {
-					this.#retireGoalSupervision(previous, message.payload.control.operation);
-					this.#invalidateAcceptedLifecycle(message.agentId);
-					await this.#nativeRuntime.dispose(previous.agentId, 'conversation_wake');
-					if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
+				const advanced = previous !== null && record.goalRevision > previous.goalRevision;
+				if (advanced) {
+					this.#retireGoalSupervision(previous, control.operation);
+					this.#invalidateAcceptedLifecycle(agentId);
 				}
-				await this.#admitConversation(message.agentId, message.payload.event, connectionEpoch,
-					{ transactionId: message.payload.transactionId, fingerprint });
-				this.#goalSupervisor.activate(this.#supervisionKey(record));
-				this.#rememberPendingAttention(record.agentId, record.goalRevision, { priority: 'urgent', trigger: 'conversation_wake' });
-				this.#scheduleNativeConversation(record, message.payload.event, 'conversation_wake');
-				this.#rememberConversationWake(message.payload.transactionId, message.agentId, fingerprint);
-				await this.#sendForEpoch(connectionEpoch, 'conversation_wake_ack', record.agentId, {
-					transactionId: message.payload.transactionId,
-					goalRevision: record.goalRevision,
-				});
-				await this.#sendForEpoch(connectionEpoch, 'agent_ready', record.agentId, { goalRevision: record.goalRevision });
-				this.emit('conversationEvent', { ...message, payload: message.payload.event });
+				const generation = this.#lifecycleGeneration(agentId);
+				const current = () => this.#isConnectionEpochCurrent(connectionEpoch)
+					&& this.#isLifecycleGenerationCurrent(agentId, generation) && this.#registry.get(agentId)?.goalRevision === record.goalRevision;
+				if (advanced) {
+					await this.#nativeRuntime.dispose(agentId, 'conversation_wake');
+					if (!current()) return;
+				}
+				// Only acknowledge an applied order or a confirmed replay. A lost order must never wake the
+				// planner on half a request, and a lost chat line must never be written to the inbox.
+				if (existing === undefined && readableChat) await this.#admitConversation(agentId, event, connectionEpoch, { transactionId, fingerprint });
+				if (!current()) return;
+				if (!control.orderLost) {
+					this.#goalSupervisor.activate(this.#supervisionKey(record));
+					if (existing === undefined) {
+						this.#rememberPendingAttention(agentId, record.goalRevision, { priority: 'urgent', trigger: 'conversation_wake' });
+						if (readableChat) this.#scheduleNativeConversation(record, event, 'conversation_wake');
+					}
+				} else if (advanced) {
+					await this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, lostOrderNotice());
+					if (!current()) return;
+				}
+				if (existing === undefined) this.#rememberConversationWake(transactionId, agentId, fingerprint);
+				await this.#sendForEpoch(connectionEpoch, 'conversation_wake_ack', agentId, { transactionId, goalRevision: record.goalRevision });
+				if (!control.orderLost && current()) await this.#sendForEpoch(connectionEpoch, 'agent_ready', agentId, { goalRevision: record.goalRevision });
+				if (existing !== undefined) return;
+				if (readableChat) this.emit('conversationEvent', { ...message, payload: event });
 				this.emit('goalControl', record);
 			}, { waitForReconciliation: false, connectionEpoch, transactional: true, holdsMessages: true });
 		});
@@ -1309,8 +1324,7 @@ export class DynamicCoordinator extends EventEmitter {
 			void this.#nativeRuntime.disposeAll('bridge_disconnected');
 			this.#pendingAttention.clear();
 			this.#dropAllDeferredWakes();
-			this.#providerProbeDeadlines.clear();
-			this.#deferredProviderRecovery.clear();
+			this.#providerTrouble.dropAll();
 			this.#providerWork.clear();
 			await Promise.allSettled(this.#registry.list().map(async (record) => {
 				if ([DynamicAgentState.STARTING, DynamicAgentState.PLANNING, DynamicAgentState.ACTING].includes(record.state)) {
@@ -1360,60 +1374,36 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#writeTrace(paused ? 'bridge_server_paused' : 'bridge_server_resumed', { tickAgeMs });
 	}
 
+	/** What a removed bot last saw, about a third of a megabyte. Its plan and notes on disk stay. */
+	#forgetLooks(agentId) {
+		this.#taskViews.forgetAgent(agentId);
+		this.#deathRecorder.forget(agentId);
+		this.#nativeWorldSignals.delete(agentId);
+	}
+
 	#beginReconciliation(registry, connectionEpoch, { providerOnly = false } = {}) {
+		this.#providerStartup?.release();
+		const startup = this.#providerStartup = new ProviderStartup({
+			current: () => this.#isConnectionEpochCurrent(connectionEpoch),
+			waiting: this.#waitingForProvider,
+			publish: (catalog, options) => this.#publishCatalog(catalog, connectionEpoch, options),
+			announce: (profiles) => this.#announceReconciled(profiles, connectionEpoch),
+		});
 		let startedReconciliation;
 		try {
-			startedReconciliation = this.#planner.beginReconcile(registry, providerOnly ? { recovery: true, providerOnly: true } : { recovery: true });
+			startedReconciliation = startup.begin(this.#planner, registry, providerOnly);
 		} catch (error) {
 			startedReconciliation = { complete: Promise.reject(error) };
 		}
+		// Bots removed while the link was down.
+		for (const agentId of startedReconciliation.registry?.removed ?? []) {
+			this.#forgetLooks(agentId);
+			void this.#nativeRuntime.dispose(agentId, 'agent_removed').catch((error) => this.#emitRuntimeError(error));
+		}
 		const reconciliation = Promise.resolve().then(async () => {
-			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
-			if (typeof this.#codexService.bootstrapCatalog === 'function') {
-				const catalog = await this.#codexService.bootstrapCatalog(registry);
-				if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
-				await this.#publishCatalog(catalog, connectionEpoch);
-			}
-			const result = await startedReconciliation.complete;
-			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
-			const providers = result.providers ?? result.codex;
-			await this.#publishCatalog(providers.catalog, connectionEpoch);
-			for (const profile of providers.valid) {
-				if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
-				const record = this.#registry.get(profile.agentId);
-				if (record === null) throw new ProtocolV2Error('UNKNOWN_AGENT', `Reconciled provider profile references unknown agent '${profile.agentId}'`);
-				const lifecycleGeneration = this.#lifecycleGeneration(record.agentId);
-				if (this.#supportedAgentIds.has(profile.agentId)) continue;
-				if (record.state === DynamicAgentState.STARTING && record.currentGoal !== null) {
-					this.#goalSupervisor.activate(this.#supervisionKey(record));
-				}
-				await this.#sendForEpoch(connectionEpoch, 'agent_ready', profile.agentId, { goalRevision: record.goalRevision, reconciled: true });
-				this.#supportedAgentIds.add(profile.agentId);
-				this.#usageLedger.registerAgent(record);
-				this.#publishVerbose(record.agentId, record.goalRevision, 'lifecycle', 'Agent reconciled and ready.', connectionEpoch);
-				this.#prewarmNativeAgent(record);
-				this.#checkProviderCli(record, connectionEpoch);
-				if ([DynamicAgentState.IDLE, DynamicAgentState.PAUSED, DynamicAgentState.COMPLETED].includes(record.state)) {
-					await this.#resumeUnreadNativeConversation(record, connectionEpoch, lifecycleGeneration);
-				}
-				if (record.state === DynamicAgentState.DEAD) {
-					const recovery = this.#installDeadStatePlan(record, record.death, connectionEpoch);
-					// Native recovery is already supervised. Its body may need receipts
-					// admitted only after reconciliation, so readiness cannot join the turn.
-					void recovery.catch((error) => this.#reportAgentError(record.agentId, error, connectionEpoch));
-				}
-			}
-			for (const invalid of providers.invalid) {
-				if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
-				const agentId = invalid.agentId ?? invalid.profile?.agentId;
-				await this.#sendForEpoch(connectionEpoch, 'agent_error', agentId, {
-					goalRevision: this.#registry.get(agentId)?.goalRevision ?? 0,
-					code: sanitizeDiagnosticCode(invalid.code, { fallback: 'INVALID_PROFILE' }),
-					message: sanitizeDiagnosticText(invalid.message ?? 'Provider profile is unavailable.', { maxBytes: 2_048 }),
-				});
-			}
-			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
-			this.#reconciledStatus = !this.#hasUnsupportedAgents();
+			const result = await startup.finish(startedReconciliation.complete, this.#codexService, registry);
+			if (!result || !this.#isConnectionEpochCurrent(connectionEpoch)) return null;
+			this.#reconciledStatus = !this.#registry.list().some(this.#waitingForProvider);
 			await this.#publishStatus(connectionEpoch);
 			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
 			// The catalogs above only cover providers with saved agents. The bridge treats any
@@ -1423,10 +1413,74 @@ export class DynamicCoordinator extends EventEmitter {
 			this.emit('reconciled', result);
 			return result;
 		});
-		this.#reconciliation = reconciliation.catch((error) => {
+		this.#reconciliation = reconciliation.catch(async (error) => {
+			await startup.settled();
 			if (this.#isConnectionEpochCurrent(connectionEpoch)) this.#emitRuntimeError(error);
 			return null;
 		});
+		void this.#reconciliation.then(() => startup.release());
+	}
+
+	/** Tells Minecraft which reconciled agents may play and which may not. False once the connection is gone. */
+	async #announceReconciled({ valid, invalid }, connectionEpoch) {
+		for (const profile of valid) {
+			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return false;
+			if (this.#removing(profile.agentId)) continue;
+			const record = this.#registry.get(profile.agentId);
+			if (record === null) throw new ProtocolV2Error('UNKNOWN_AGENT', `Reconciled provider profile references unknown agent '${profile.agentId}'`);
+			const lifecycleGeneration = this.#lifecycleGeneration(record.agentId);
+			if (this.#supportedAgentIds.has(profile.agentId)) continue;
+			if (record.state === DynamicAgentState.STARTING && record.currentGoal !== null) {
+				this.#goalSupervisor.activate(this.#supervisionKey(record));
+			}
+			await this.#sendForEpoch(connectionEpoch, 'agent_ready', profile.agentId, { goalRevision: record.goalRevision, reconciled: true });
+			// A link replaced during the send has its own round of agent_ready; this one must not count for it.
+			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return false;
+			if (this.#removing(profile.agentId)) continue;
+			this.#supportedAgentIds.add(profile.agentId);
+			this.#usageLedger.registerAgent(record);
+			this.#publishVerbose(record.agentId, record.goalRevision, 'lifecycle', 'Agent reconciled and ready.', connectionEpoch);
+			this.#prewarmNativeAgent(record);
+			this.#checkProviderCli(record, connectionEpoch);
+			if ([DynamicAgentState.IDLE, DynamicAgentState.PAUSED, DynamicAgentState.COMPLETED].includes(record.state)) {
+				await this.#resumeUnreadNativeConversation(record, connectionEpoch, lifecycleGeneration);
+			}
+			if (record.state === DynamicAgentState.DEAD) {
+				const recovery = this.#installDeadStatePlan(record, record.death, connectionEpoch);
+				// Native recovery is already supervised. Its body may need receipts
+				// admitted only after reconciliation, so readiness cannot join the turn.
+				void recovery.catch((error) => this.#reportAgentError(record.agentId, error, connectionEpoch));
+			}
+		}
+		for (const refused of invalid) {
+			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return false;
+			const agentId = refused.agentId ?? refused.profile?.agentId;
+			if (this.#removing(agentId)) continue;
+			const waiting = this.#registry.get(agentId);
+			// A program slow to start is started again (#requestProviderRecovery). An agent_error would end the bot's order in Minecraft for good.
+			if (waiting !== null && classifyRecoveryFailure(refused).kind === 'infrastructure') {
+				if (this.#providerTrouble.notices.notStarted(waiting, connectionEpoch)) this.#checkProviderCli(waiting, connectionEpoch);
+				continue;
+			}
+			await this.#sendForEpoch(connectionEpoch, 'agent_error', agentId, {
+				goalRevision: this.#registry.get(agentId)?.goalRevision ?? 0,
+				code: sanitizeDiagnosticCode(refused.code, { fallback: 'INVALID_PROFILE' }),
+				message: sanitizeDiagnosticText(refused.message ?? 'Provider profile is unavailable.', { maxBytes: 2_048 }),
+			});
+		}
+		return this.#isConnectionEpochCurrent(connectionEpoch);
+	}
+
+	/** Until when work for an agent waits: its own provider's gate, or everyone when its provider is unknown or alone. */
+	#agentReconciled(agentId, provider = this.#registry.get(agentId)?.provider) {
+		return this.#providerStartup?.wait(provider) ?? this.#reconciliation;
+	}
+
+	/** Minecraft has dropped the ID already. Cleanup waits for its provider, ahead of any new registration of that ID. */
+	#removing(agentId) {
+		const queue = this.#agentOperations.get(agentId);
+		const removed = (item) => item?.removal && item.connectionEpoch === this.#connectionEpoch;
+		return queue !== undefined && (removed(queue.running) || queue.items.some(removed));
 	}
 
 	#bindProviderRecovery() {
@@ -1438,37 +1492,18 @@ export class DynamicCoordinator extends EventEmitter {
 
 	#requestProviderRecovery(connectionEpoch, { force = false } = {}) {
 		if (!this.#isConnectionEpochCurrent(connectionEpoch) || this.#providerRecoveryPending) return;
-		if (!this.#hasUnsupportedAgents()) return;
-		if (!force && !this.#providerProbeDue()) return;
+		const waiting = this.#registry.list().filter(this.#waitingForProvider);
+		if (!waiting.length || (!force && !providerProbeDue(this.#codexService, waiting, safeClockRead(this.#epochNow)))) return;
 		this.#providerRecoveryPending = true;
 		void Promise.resolve(this.#reconciliation).finally(() => {
 			this.#providerRecoveryPending = false;
 			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
-			if (!this.#hasUnsupportedAgents()) return;
+			if (!this.#registry.list().some(this.#waitingForProvider)) return;
 			this.#beginReconciliation(this.#registry.list(), connectionEpoch, { providerOnly: true });
 		});
 	}
 
-	#hasUnsupportedAgents() {
-		return this.#registry.list().some(({ agentId }) => !this.#supportedAgentIds.has(agentId));
-	}
-
-	#providerProbeDue() {
-		if (typeof this.#codexService.recoverySnapshot !== 'function') return true;
-		let recovery;
-		try { recovery = this.#codexService.recoverySnapshot(); }
-		catch { return true; }
-		if (!Array.isArray(recovery)) return true;
-		const missingProviders = new Set(this.#registry.list()
-			.filter(({ agentId }) => !this.#supportedAgentIds.has(agentId))
-			.map(({ provider }) => provider ?? 'codex'));
-		const now = safeClockRead(this.#epochNow);
-		for (const provider of missingProviders) {
-			const record = recovery.find((entry) => entry?.provider === provider);
-			if (record?.state !== 'degraded' || record.nextProbeAtEpochMs === null || now === null || now >= record.nextProbeAtEpochMs) return true;
-		}
-		return false;
-	}
+	#waitingForProvider = ({ agentId }) => !this.#supportedAgentIds.has(agentId) && !this.#removing(agentId);
 
 	#listen(event, listener, { lifecycle = false } = {}) {
 		const registered = lifecycle ? listener : (message) => {
@@ -1840,6 +1875,7 @@ export class DynamicCoordinator extends EventEmitter {
 			connectionEpoch,
 			preserveState: conversationOnly,
 			conversationOnly,
+			playerSpoke: event?.kind === 'player_message',
 			nativeEvent: {
 				event: event?.kind ?? 'conversation',
 				trigger,
@@ -1894,7 +1930,7 @@ export class DynamicCoordinator extends EventEmitter {
 				|| !this.#isLifecycleGenerationCurrent(record.agentId, request.lifecycleGeneration)) return;
 		if (this.#confirmationBlocksRequest(record, request)) return;
 		if (this.#awaitingNativeConfirmation(record, request.lifecycleGeneration)) request = { ...request, preserveState: true };
-		request = this.#afterProviderProbeDeadline(record, request);
+		request = this.#providerTrouble.admit(record, request);
 		if (request === null) return;
 		const existing = this.#providerWork.get(record.agentId);
 		if (existing !== undefined) {
@@ -1921,6 +1957,7 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#goalSupervisor.activate(supervisionKey);
 		const work = {
 			agentId: record.agentId,
+			provider: record.provider,
 			goalRevision: record.goalRevision,
 			lifecycleGeneration: request.lifecycleGeneration,
 			connectionEpoch: request.connectionEpoch,
@@ -2579,6 +2616,7 @@ export class DynamicCoordinator extends EventEmitter {
 		call.done = new Promise((resolve) => { call.resolve = resolve; });
 		const finishPredecessors = toolRequest.tool.kind === 'finish' ? [...work.toolSupervision.values()].map((pending) => pending.done) : [];
 		work.toolSupervision.set(toolRequest.callId, call);
+		this.#providerTrouble.answered(work.provider, work);
 		if (!onlyLooks(toolRequest.tool)) work.request.nativeConversationDelivery?.inbox.acted(work.request.nativeConversationDelivery.token); // It acts on what it read, so nobody has to say that again.
 		let supervisionToken = null;
 		let result;
@@ -2694,6 +2732,8 @@ export class DynamicCoordinator extends EventEmitter {
 		// Persistence is part of delivery. A failed commit still owns the exact
 		// supervision entry, so failNativeTurn can arrange autonomous recovery.
 		this.#goalSupervisor.end(work.supervisionToken, { progress: (result?.toolCalls ?? 0) > 0 });
+		this.#providerTrouble.notices.worked(work.agentId);
+		this.#providerTrouble.answered(work.provider, work);
 		if (work.request.conversationOnly === true && this.#providerWork.get(work.agentId) === work) this.#goalSupervisor.terminate(work.supervisionKey);
 		// Disk completion can race replacement work just like provider completion.
 		if (this.#providerWork.get(work.agentId) !== work) return null;
@@ -2752,7 +2792,8 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	async #failNativeTurn(work, error) {
-		this.#noteProviderBlocked(work.agentId, error);
+		this.#providerTrouble.blocked(work, error);
+		const refused = this.#providerTrouble.refused(work, error);
 		let recovery = classifyRecoveryFailure(error);
 		let classification = recovery.retryable ? 'recoverable' : classifyNativeGoalError(error);
 		this.#writeTrace('native_turn_failed', { agentId: work.agentId, goalRevision: work.goalRevision,
@@ -2781,7 +2822,8 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#reschedulePendingNativeTurn(pending);
 			return null;
 		}
-		await this.#nativeRuntime.dispose(work.agentId, 'native_turn_failed');
+		// A refusal between two tools says nothing about the body: it goes on with what it is doing.
+		if (!refused || work.toolSupervision.size > 0) await this.#nativeRuntime.dispose(work.agentId, 'native_turn_failed');
 		// The goal can change while the session is disposed (a steer, a replacement, the mod failing the goal). This failure
 		// then belongs to the old goal: writing it would be refused as stale, and its agent_error would fail the new goal.
 		record = this.#registry.get(work.agentId);
@@ -2824,26 +2866,6 @@ export class DynamicCoordinator extends EventEmitter {
 			|| this.#stopping || this.#closed;
 	}
 
-	/** A used-up allowance or an expired login: the Usage view shows it, and recovery waits for the reset instead of 2 s. */
-	#noteProviderBlocked(agentId, error) {
-		if (!['RATE_LIMITED', 'PROVIDER_NOT_AUTHENTICATED'].includes(error?.code)) return;
-		const provider = this.#registry.get(agentId)?.provider;
-		const now = safeClockRead(this.#epochNow) ?? Date.now();
-		this.#usageLedger.recordBlocked(provider, error.code, now);
-		const retryAt = Number.isFinite(error.nextProbeAtEpochMs) ? error.nextProbeAtEpochMs : this.#usageLedger.blockedRetryAt(provider, error.code, now);
-		// Account failover: with a second sign-in configured, the provider moves to it and the goal restarts almost at once
-		// instead of waiting for this account's reset. With every sign-in blocked, the wait runs to the earliest reset.
-		const failover = this.#codexService.failover?.(provider, { agentId, code: error.code, retryAtEpochMs: retryAt, now })
-			?? { switched: false, alreadySwitched: false, sources: 1, retryAtEpochMs: retryAt };
-		if (failover.switched) this.#usageLedger.accountChanged(provider);
-		error.nextProbeAtEpochMs = failover.switched || failover.alreadySwitched
-			? now + FAILOVER_RESTART_DELAY_MS
-			: Math.max(retryAt, Number.isFinite(failover.retryAtEpochMs) ? failover.retryAtEpochMs : retryAt);
-		this.#writeTrace('provider_blocked', { agentId, provider, code: error.code, nextProbeAtEpochMs: error.nextProbeAtEpochMs,
-			signIns: failover.sources ?? 1, ...(failover.switched ? { switchedFrom: failover.from, switchedTo: failover.to } : {}),
-			...(failover.alreadySwitched ? { alreadySwitched: true } : {}) });
-	}
-
 	#reschedulePendingNativeTurn(request, { released = false } = {}) {
 		if (request === null || request === undefined || this.#stopping || this.#closed) return false;
 		const record = this.#registry.get(request.agentId);
@@ -2880,21 +2902,13 @@ export class DynamicCoordinator extends EventEmitter {
 			&& [DynamicAgentState.STARTING, DynamicAgentState.PLANNING, DynamicAgentState.ACTING, DynamicAgentState.DEAD].includes(record.state);
 	}
 
-	#afterProviderProbeDeadline(record, request) {
-		const probeDeadline = this.#providerProbeDeadlines.get(record.agentId);
-		const now = safeClockRead(this.#epochNow);
-		if (probeDeadline !== undefined && now !== null && now < probeDeadline) {
-			const deferred = this.#deferredProviderRecovery.get(record.agentId);
-			this.#deferredProviderRecovery.set(record.agentId, mergePlannerRequest(deferred, request));
-			return null;
-		}
-		if (probeDeadline !== undefined) {
-			this.#providerProbeDeadlines.delete(record.agentId);
-			const deferred = this.#deferredProviderRecovery.get(record.agentId);
-			this.#deferredProviderRecovery.delete(record.agentId);
-			request = mergePlannerRequest(deferred, request);
-		}
-		return request;
+	/** The bot asks again at that time. What was said to a resting bot is kept here until then; any other wake in the caller. */
+	#waitForProvider(record, request, nextProbeAtEpochMs) {
+		const supervisionKey = this.#supervisionKey(record, request.lifecycleGeneration);
+		this.#goalSupervisor.activate(supervisionKey);
+		if (request.conversationOnly === true) this.#nativeConversationRecoveries.set(record.agentId, { supervisionKey, request });
+		this.#nativeObservationSignatures.delete(record.agentId);
+		this.#goalSupervisor.recover(supervisionKey, this.#recoveryDetails(record.agentId, { errorCode: 'PROVIDER_UNAVAILABLE', recoveryKind: 'infrastructure', nextProbeAtEpochMs }));
 	}
 
 	#unbindBridge() {
@@ -2940,8 +2954,7 @@ export class DynamicCoordinator extends EventEmitter {
 
 	#recoveryDetails(agentId, { errorCode, recoveryKind, nextProbeAtEpochMs }) {
 		const deadline = Number.isFinite(nextProbeAtEpochMs) && nextProbeAtEpochMs >= 0 ? nextProbeAtEpochMs : null;
-		if (deadline === null) this.#providerProbeDeadlines.delete(agentId);
-		else this.#providerProbeDeadlines.set(agentId, deadline);
+		this.#providerTrouble.setAskAgainAt(agentId, deadline, errorCode);
 		const now = safeClockRead(this.#epochNow);
 		return {
 			errorCode,
@@ -2985,8 +2998,7 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#survivalQuietSince.delete(agentId);
 		this.#supervisedObservationRequests.delete(agentId);
 		this.#nativeConversationRecoveries.delete(agentId);
-		this.#providerProbeDeadlines.delete(agentId);
-		this.#deferredProviderRecovery.delete(agentId);
+		this.#providerTrouble.drop(agentId);
 		this.#nativeWorldSignals.delete(agentId);
 		// A death's unread assessment outlives the revision changes a respawn brings (see #pendingAssessment); only the
 		// delivery that was in flight is void now.
@@ -3016,11 +3028,9 @@ export class DynamicCoordinator extends EventEmitter {
 		return this.#lifecycleGeneration(agentId) === generation;
 	}
 
-	#enqueueAgent(agentId, operation, { waitForReconciliation = true, connectionEpoch = this.#connectionEpoch, coalesceKey = null, terminal = false, terminalKey = null, transactional = false, holdsMessages = false, onAdmitted = null } = {}) {
+	#enqueueAgent(agentId, operation, { waitForReconciliation = true, connectionEpoch = this.#connectionEpoch, coalesceKey = null, terminal = false, terminalKey = null, transactional = false, holdsMessages = false, onAdmitted = null, provider = undefined, removal = false } = {}) {
 		const releaseCapacity = this.#reserveAgentOperation(agentId);
-		let resolve;
-		let reject;
-		const promise = new Promise((resolveValue, rejectValue) => { resolve = resolveValue; reject = rejectValue; });
+		const { promise, resolve, reject } = Promise.withResolvers();
 		const waiter = {
 			releaseCapacity,
 			resolve: (value) => { releaseCapacity(); resolve(value); },
@@ -3068,7 +3078,7 @@ export class DynamicCoordinator extends EventEmitter {
 				if (queue.drainPromise === null) this.#agentOperations.delete(agentId);
 				return promise;
 			}
-			queue.items.push({ operation, waitForReconciliation, connectionEpoch, coalesceKey, terminal, terminalKey, transactional, holdsMessages, waiters: [waiter] });
+			queue.items.push({ operation, waitForReconciliation, connectionEpoch, coalesceKey, terminal, terminalKey, transactional, holdsMessages, provider, removal, waiters: [waiter] });
 		}
 		promise.catch((error) => this.#reportAgentError(agentId, error, connectionEpoch));
 		if (queue.drainPromise === null) queue.drainPromise = Promise.resolve().then(() => this.#drainAgentOperations(agentId, queue));
@@ -3080,7 +3090,7 @@ export class DynamicCoordinator extends EventEmitter {
 			const item = queue.items.shift();
 			queue.running = item;
 			try {
-				if (this.#isConnectionEpochCurrent(item.connectionEpoch) && item.waitForReconciliation) await this.#reconciliation;
+				if (this.#isConnectionEpochCurrent(item.connectionEpoch) && item.waitForReconciliation) await this.#agentReconciled(agentId, item.provider);
 				const value = this.#isConnectionEpochCurrent(item.connectionEpoch) ? await item.operation() : undefined;
 				for (const waiter of item.waiters) waiter.resolve(value);
 			} catch (error) {
@@ -3326,7 +3336,7 @@ export class DynamicCoordinator extends EventEmitter {
 		const reporter = (stage, message) => {
 			try {
 				if (stage === 'provider_event') { this.#traceProviderEvent(agentId, goalRevision, message); return; }
-				if (stage === 'account_problem') { this.#publishAccountProblem(agentId, message, connectionEpoch); return; }
+				if (stage === 'account_problem') { this.#providerTrouble.notices.said(agentId, message, connectionEpoch); return; }
 				// Usage statistics and account limits are per agent and per account, independent of the goal revision.
 				if (stage === 'live_allowance') {
 					const allowance = JSON.parse(message);
@@ -3366,25 +3376,6 @@ export class DynamicCoordinator extends EventEmitter {
 			} catch { /* verbose reporting is observational */ }
 		};
 		return reporter;
-	}
-
-	/**
-	 * Says why a bot stopped thinking, such as used-up credit or an expired login. Minecraft shows the reason to operators
-	 * and a plain line to everyone else. Failed turns are retried, so the same problem is repeated at most every ten minutes.
-	 */
-	#publishAccountProblem(agentId, reason, connectionEpoch) {
-		if (!this.#isConnectionEpochCurrent(connectionEpoch) || this.#registry.get(agentId) === null) return;
-		const message = sanitizeDiagnosticText(reason, { maxBytes: 400 });
-		if (message.length === 0) return;
-		// Request ids and times change from one failure to the next.
-		const problem = message.replace(/[^a-z ]+/gi, '').slice(0, 40);
-		const last = this.#accountProblemNotices.get(agentId);
-		const now = Date.now();
-		if (last?.connectionEpoch === connectionEpoch && last.problem === problem && now - last.at < ACCOUNT_PROBLEM_REPEAT_MS) return;
-		const notice = { connectionEpoch, problem, at: now };
-		this.#accountProblemNotices.set(agentId, notice);
-		void this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, { severity: 'warning', code: 'PROVIDER_ACCOUNT_PROBLEM', message })
-			.catch(() => { if (this.#accountProblemNotices.get(agentId) === notice) this.#accountProblemNotices.delete(agentId); });
 	}
 
 	/** Provider stage timestamps (turn sent, steer delivered) ride the verbose channel so providers need no trace dependency. */
@@ -3431,8 +3422,9 @@ export class DynamicCoordinator extends EventEmitter {
 		}
 	}
 
-	async #publishCatalog(snapshot, connectionEpoch = this.#connectionEpoch) {
-		this.#lastCatalog = snapshot;
+	/** `partial`: only the providers that have answered. Minecraft accepts their models and goes on waiting for the whole list. */
+	async #publishCatalog(snapshot, connectionEpoch = this.#connectionEpoch, { partial = false } = {}) {
+		if (!partial) this.#lastCatalog = snapshot;
 		for (const model of snapshot.models) registerDiscoveredPrice(model.provider ?? 'codex', model.id, { free: model.free === true, listPrice: model.listPrice ?? null });
 		const providers = this.#providerDiscovery.rows(snapshot.models, this.#usageLedger.limitSummaries());
 		// Only what this machine can run is offered: a provider whose CLI is missing or signed out lists no models.
@@ -3442,7 +3434,7 @@ export class DynamicCoordinator extends EventEmitter {
 			// Discovery metadata travels in the providers rows; the model entries keep their wire shape.
 			models: snapshot.models.filter((model) => usable.has(model.provider ?? 'codex'))
 				.map(({ free, listPrice, isDefault, defaultReasoningEffort, ...wire }) => wire),
-			providers,
+			...(partial ? { partial: true } : { providers }),
 		});
 	}
 
@@ -3579,8 +3571,7 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#supervisedObservationRequests.clear();
 		this.#conversationWakeTransactions.clear();
 		this.#providerWork.clear();
-		this.#providerProbeDeadlines.clear();
-		this.#deferredProviderRecovery.clear();
+		this.#providerTrouble.dropAll();
 		this.#nativeRuntimeEpochs.clear();
 		for (const record of this.#registry.list()) {
 			this.#goalSupervisor.terminate(this.#supervisionKey(record));
@@ -3624,10 +3615,16 @@ export class DynamicCoordinator extends EventEmitter {
 			if (this.#goalSpecRequests.get(key) === entry) this.#scheduleGoalSpecRequest(key, entry, GOAL_SPEC_PROPOSAL_RETRY_MS);
 			return;
 		}
+		const translator = `${key} order`;
+		const waitMs = this.#providerTrouble.holdOrder(entry, translator);
+		if (waitMs !== null) {
+			this.#scheduleGoalSpecRequest(key, entry, waitMs);
+			return;
+		}
 		const translation = {};
 		entry.translation = translation;
 		try {
-			await this.#reconciliation;
+			await this.#agentReconciled(entry.agentId);
 			if (this.#goalSpecRequests.get(key) !== entry || this.#serverInstanceId === null
 					|| !this.#isConnectionEpochCurrent(entry.connectionEpoch)) return;
 			const { plan, ...proposal } = await this.#planner.requestGoalSpec({
@@ -3636,12 +3633,14 @@ export class DynamicCoordinator extends EventEmitter {
 				...(entry.correctiveFeedback === null ? {} : { correctiveFeedback: entry.correctiveFeedback }),
 				...(this.#goalStartsBeforePlan ? { onGoal: this.#beforePlans.listener(entry, () => this.#goalSpecRequests.get(key) === entry) } : {}),
 			});
+			this.#providerTrouble.answered(entry.provider, translation);
 			if (entry.translation !== translation) return;
 			if (!await this.#beforePlans.arrived(entry, plan)) this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, plan);
 			// A goal already sent stays the one Minecraft judges.
 			entry.proposal ??= proposal;
 			entry.attempts = 0;
 		} catch (error) {
+			this.#providerTrouble.refused(entry, error, translator);
 			if (entry.translation !== translation) return;
 			if (entry.proposal !== null) {
 				// The goal was already sent, so only its optional plan is lost.
@@ -3653,7 +3652,7 @@ export class DynamicCoordinator extends EventEmitter {
 			if (this.#goalSpecRequests.get(key) !== entry) return;
 			this.#emitRuntimeError(error);
 			// The translator runs on the same sign-in as the bot: a blocked account switches sign-ins here too.
-			this.#noteProviderBlocked(entry.agentId, error);
+			this.#providerTrouble.blocked(entry, error);
 			if (error?.code === 'STRICT_SPEND_AUXILIARY_DISABLED') {
 				this.#forgetGoalSpecRequest(key, entry);
 				await this.#reportAgentError(entry.agentId, error, entry.connectionEpoch);
@@ -3870,7 +3869,7 @@ export class DynamicCoordinator extends EventEmitter {
 			}
 			if (reservation) {
 				const delivered = builtPayload.conversation;
-				inbox.trim(reservation.token, delivered.entries.length);
+				inbox.keep(reservation.token, delivered.entries.map((entry) => entry.sequence));
 				// takeTask may only credit a player whose message this turn actually delivered.
 				request.deliveredPlayerRequests = delivered.entries
 					.filter((entry) => ((entry.kind === 'player_message' && entry.scope === 'direct')

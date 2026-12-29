@@ -35,7 +35,6 @@ const PROMOTION_SOURCE_STATES = new Set([
 	DynamicAgentState.PLANNING,
 	DynamicAgentState.ACTING,
 ]);
-/** The order this bot has in Minecraft cannot be read here. */
 export const ORDER_LOST = Object.freeze({ code: 'ORDER_UNREADABLE', message: 'The order this bot had cannot be read. Give it a new one.' });
 const GOAL_OPERATIONS = new Set(['start', 'replace', 'stop', 'queue', 'dequeue', 'steer', 'resume', 'complete', 'fail', 'disconnect', 'dead', 'respawn']);
 const ALLOWED_STATE_TRANSITIONS = Object.freeze({
@@ -126,6 +125,12 @@ export class AgentRegistry {
 			throw new AgentRegistryError('INVALID_GOAL_OPERATION', 'Conversation wake requires a start or replace control');
 		}
 		const revision = nonnegativeInteger(value.goalRevision, 'goalRevision');
+		if (current.state === DynamicAgentState.DEAD) {
+			throw new AgentRegistryError('INVALID_AGENT_STATE', 'A conversation wake cannot respawn an agent');
+		}
+		if (revision > current.goalRevision + 1) {
+			throw new AgentRegistryError('STALE_GOAL_REVISION', 'Conversation wake skipped the current goal revision');
+		}
 		if (revision > current.goalRevision) {
 			const updated = validateMutation(reduceGoalControl(current, value, { queueCap: this.#queueCap }));
 			this.#agents.set(id, updated);
@@ -134,8 +139,9 @@ export class AgentRegistry {
 		if (revision < current.goalRevision) {
 			throw new AgentRegistryError('STALE_GOAL_REVISION', `Conversation wake revision ${revision} is older than ${current.goalRevision}`);
 		}
-		const goal = requirePlannerGoal(value.goal);
-		if (current.currentGoal !== goal) {
+		if (value.orderLost === true && current.currentGoal === null && current.lastError?.code === ORDER_LOST.code) return clone(current);
+		if (value.orderLost === true || current.currentGoal !== requirePlannerGoal(value.goal)
+				|| (value.goalSpec !== undefined && current.currentGoalSpec?.fingerprint !== parseGoalSpec(value.goalSpec).fingerprint)) {
 			throw new AgentRegistryError('GOAL_REVISION_COLLISION', 'Conversation wake revision belongs to a different goal');
 		}
 		if (![DynamicAgentState.STARTING, DynamicAgentState.PLANNING, DynamicAgentState.ACTING, DynamicAgentState.PAUSED, DynamicAgentState.DISCONNECTED].includes(current.state)) {
@@ -247,14 +253,6 @@ function requireProvider(value) {
 	return normalizeProviderId(requireIdentifier(value, 'provider'));
 }
 
-/**
- * What still waits once Minecraft has taken `taken` from the queue. Minecraft holds the queue and decides what comes next;
- * the list here can lack orders that could not be read, and refusing its choice over that would leave the bot without work.
- */
-function stillWaiting(queue, taken) {
-	return queue.slice(queue.findIndex(taken) + 1);
-}
-
 export function reduceGoalControl(recordValue, controlValue, { queueCap = DEFAULT_GOAL_QUEUE_CAP } = {}) {
 	const record = normalizeAgentRecord(recordValue, { queueCap });
 	if (!isPlainObject(controlValue)) throw new TypeError('goal control must be an object');
@@ -267,18 +265,23 @@ export function reduceGoalControl(recordValue, controlValue, { queueCap = DEFAUL
 		if (record.queue.length >= queueCap) throw new AgentRegistryError('GOAL_QUEUE_FULL', `Agent goal queue is limited to ${queueCap} entries`);
 		return {
 			...record,
-			queue: [...record.queue, normalizeQueuedGoal({ goal: controlValue.goal, goalRevision: revision, goalSpec: controlValue.goalSpec }, record.queue.length)],
+			queue: [...record.queue, normalizeQueuedGoal(controlValue, record.queue.length)],
 			updatedAtEpochMs: nonnegativeInteger(controlValue.updatedAtEpochMs ?? Date.now(), 'updatedAtEpochMs'),
 		};
 	}
 	if (operation === 'dequeue') {
 		if (revision !== record.goalRevision) throw new AgentRegistryError('STALE_GOAL_REVISION', `Dequeued goal revision ${revision} does not match current revision ${record.goalRevision}`);
 		if (record.state !== DynamicAgentState.COMPLETED) throw new AgentRegistryError('INVALID_GOAL_CONTROL', `Cannot dequeue rejected work while agent is '${record.state}'`);
-		const rejectedGoal = requireGoal(controlValue.goal);
-		const rejectedSpec = parseGoalSpec(controlValue.goalSpec);
+		const queuedHead = record.queue[0];
+		const matches = queuedHead?.orderLost === true || (queuedHead !== undefined && controlValue.orderLost !== true
+			&& queuedHead.goal === requireGoal(controlValue.goal)
+			&& queuedHead.goalSpec?.fingerprint === parseGoalSpec(controlValue.goalSpec).fingerprint);
+		if (!matches) {
+			throw new AgentRegistryError('QUEUED_GOAL_MISMATCH', 'Rejected goal does not match the queued head');
+		}
 		return {
 			...record,
-			queue: stillWaiting(record.queue, (queued) => queued.goal === rejectedGoal && queued.goalSpec?.fingerprint === rejectedSpec.fingerprint),
+			queue: record.queue.slice(1),
 			updatedAtEpochMs: nonnegativeInteger(controlValue.updatedAtEpochMs ?? Date.now(), 'updatedAtEpochMs'),
 		};
 	}
@@ -295,16 +298,38 @@ export function reduceGoalControl(recordValue, controlValue, { queueCap = DEFAUL
 	}
 	const now = nonnegativeInteger(controlValue.updatedAtEpochMs ?? Date.now(), 'updatedAtEpochMs');
 	const next = { ...record, goalRevision: revision, updatedAtEpochMs: now, lastError: null };
-	// Minecraft still has the order that cannot be read here, so it can stop it or take it up again. The bot keeps standing until it gets a new one.
-	if (['stop', 'resume', 'disconnect'].includes(operation) && record.currentGoal === null && record.lastError?.code === 'ORDER_UNREADABLE') return { ...next, lastError: record.lastError };
+	// Minecraft still knows the lost order. Its stop and resume must never revive the order it replaced.
+	if (record.currentGoal === null && record.lastError?.code === ORDER_LOST.code) {
+		if (['stop', 'resume', 'disconnect'].includes(operation)) return { ...next, lastError: record.lastError };
+		if (operation === 'dead' || operation === 'respawn') next.lastError = record.lastError;
+	}
 	if (operation === 'start' || operation === 'replace' || operation === 'steer') {
-		const nextGoal = requirePlannerGoal(controlValue.goal);
+		if (record.state === DynamicAgentState.DEAD && operation !== 'steer') {
+			throw new AgentRegistryError('INVALID_AGENT_STATE', 'An order cannot respawn an agent');
+		}
+		const nextGoal = controlValue.orderLost === true ? null : requirePlannerGoal(controlValue.goal);
 		const promotesQueuedGoal = PROMOTION_SOURCE_STATES.has(record.state)
 			|| (record.state === DynamicAgentState.COMPLETED && record.queue.length > 0);
-		if (operation === 'start' && promotesQueuedGoal) next.queue = stillWaiting(record.queue, (queued) => queued.goal === nextGoal);
+		if (operation === 'start' && promotesQueuedGoal) {
+			const promoted = record.queue[0];
+			if (promoted === undefined || (promoted.orderLost !== true && promoted.goal !== nextGoal)) {
+				throw new AgentRegistryError(
+					'PROMOTED_GOAL_MISMATCH',
+					`Promoted goal '${nextGoal}' does not match the queued head`,
+				);
+			}
+			next.queue = record.queue.slice(1);
+		}
 		next.currentGoal = nextGoal;
-		next.currentGoalSpec = controlValue.goalSpec === undefined ? promotedGoalSpec(record, operation) : parseGoalSpec(controlValue.goalSpec);
-		next.state = DynamicAgentState.STARTING;
+		if (nextGoal === null) {
+			next.currentGoalSpec = null;
+			next.lastError = ORDER_LOST;
+			next.state = record.state === DynamicAgentState.DEAD ? DynamicAgentState.DEAD : DynamicAgentState.ERROR;
+			return next;
+		}
+		next.currentGoalSpec = controlValue.goalSpec === undefined
+			? promotedGoalSpec(record, operation, promotesQueuedGoal) : parseGoalSpec(controlValue.goalSpec);
+		next.state = record.state === DynamicAgentState.DEAD ? DynamicAgentState.DEAD : DynamicAgentState.STARTING;
 		return next;
 	}
 	if (operation === 'stop') {
@@ -335,9 +360,7 @@ export function reduceGoalControl(recordValue, controlValue, { queueCap = DEFAUL
 	}
 	if (operation === 'fail') {
 		next.state = DynamicAgentState.ERROR;
-		next.lastError = normalizeError(controlValue.error ?? (controlValue.orderLost === true ? ORDER_LOST : { code: 'AGENT_ERROR', message: 'Agent goal failed' }));
-		// The player replaced the old order with one that cannot be read: a later resume must not bring the old one back.
-		if (controlValue.orderLost === true) Object.assign(next, { currentGoal: null, currentGoalSpec: null });
+		next.lastError = normalizeError(controlValue.error ?? { code: 'AGENT_ERROR', message: 'Agent goal failed' });
 		return next;
 	}
 	if (operation === 'complete') {
@@ -387,6 +410,8 @@ function assertCurrentGoalRevision(record, revisionValue) {
 function normalizeQueuedGoal(value, index) {
 	if (typeof value === 'string') return { goal: requireGoal(value), goalRevision: index + 1, goalSpec: null };
 	if (!isPlainObject(value)) throw new TypeError('queued goal must be an object');
+	// Keep a slot for a damaged order. Only the head may be started or rejected by Minecraft.
+	if (value.orderLost === true) return { orderLost: true, goalRevision: nonnegativeInteger(value.goalRevision, 'queued goalRevision') };
 	return {
 		goal: requireGoal(value.goal),
 		goalRevision: nonnegativeInteger(value.goalRevision ?? index + 1, 'queued goalRevision'),
@@ -394,9 +419,9 @@ function normalizeQueuedGoal(value, index) {
 	};
 }
 
-function promotedGoalSpec(record, operation) {
+function promotedGoalSpec(record, operation, promotesQueuedGoal) {
 	if (operation === 'steer') return record.currentGoalSpec;
-	if (operation === 'replace') return null;
+	if (operation === 'replace' || !promotesQueuedGoal) return null;
 	return record.queue[0]?.goalSpec ?? null;
 }
 

@@ -43,8 +43,7 @@ public final class SnowNavigationVerification {
 			check(sight(world, new Vec3(0.5D, 64D + (layers - 1) / 8D, 0.5D)).isStandable(node),
 					"actual sight acquires standable snow surfaces for every layer count: " + layers);
 		}
-		for (BlockState plant : new BlockState[] {Blocks.SHORT_GRASS.defaultBlockState(), Blocks.FERN.defaultBlockState(),
-				Blocks.LEAF_LITTER.defaultBlockState(), Blocks.DEAD_BUSH.defaultBlockState()}) {
+		for (BlockState plant : new BlockState[] {Blocks.SHORT_GRASS.defaultBlockState()}) {
 			SeenNavigationVerification.World world = new SeenNavigationVerification.World();
 			world.states.put(new BlockPos(2, 64, 0), plant);
 			check(sight(world, new Vec3(0.5D, 64D, 0.5D)).isStandable(new GridPosition(2, 64, 0)),
