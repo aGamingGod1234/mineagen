@@ -6,7 +6,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { finishRun, fixtureSummary, roomVerdict, terminalCounter } from '../../scripts/quality/lib/fixture-run.mjs';
-import { deathCounter, deathEvidence } from '../../scripts/quality/lib/damage-counter.mjs';
+import { deathCounter, deathEvidence, requiredDeathCount } from '../../scripts/quality/lib/damage-counter.mjs';
+import { lavaDrop, outageDeath } from '../../scripts/quality/test-reflex-outage-live.mjs';
 import { healthFloor, startHealthWatch, reflexHold, refusedBeforeRunning } from '../../scripts/quality/lib/room-evidence.mjs';
 import { shouldRepeat, findSpotVerdict, findSpotLabel, callEntry, awaitActionReceipts } from '../../scripts/quality/lib/find-spot.mjs';
 import { surviveTicks, proposedGoalTicks, newerGoalRevision, liveRecord } from '../../scripts/quality/watch-replay.mjs';
@@ -245,11 +246,38 @@ test('a repeated refused receipt is one refusal, and a conflicting receipt for i
 	assert.deepEqual(counter.snapshot(), { terminalResults: 0, byReason: {}, duplicates: 2, missingActionIds: 0, conflicts: 1, refused: 1 });
 });
 
-test('no live fixture reads the deaths scoreboard with a trailing-number parse', async () => {
-	// `number(reply) || 0` reads "Probe has 1 [deaths]" as NaN and then 0.
+test('the outage counts a death even when the body already has full health again', async () => {
+	const command = reply => async text => {
+		if (text === 'scoreboard players get Keeper deaths') return reply;
+		if (text === 'data get entity Keeper Health') return 'Keeper has the following entity data: 20.0f';
+		return 'Test failed'; // already out of the lava
+	};
+	const wait = async () => {};
+	const respawned = command('Keeper has 1 [deaths]');
+	assert.equal(await outageDeath(respawned, 0), true);
+	assert.equal((await lavaDrop(respawned, 0, wait)).escaped, false);
+	assert.equal(await outageDeath(respawned, 1), false, 'an earlier death is outside the outage');
+	assert.equal((await lavaDrop(command("Can't get value of deaths for Keeper; none is set"), 0, wait)).escaped, true);
+	for (const reply of ['Unknown scoreboard objective', 'Keeper has 1 [wrong]', 'Keeper has 0 [deaths]', '']) {
+		await assert.rejects(outageDeath(command(reply), 1), /death counter/);
+		await assert.rejects(lavaDrop(command(reply), 1, wait), /death counter/);
+	}
+});
+
+test('live death checks read the objective and reject unknown evidence for both command forms', async () => {
+	for (const objective of ['qo_death', 'deaths', 'sbDeaths', 'probeDeaths']) {
+		const session = { command: async text => {
+			assert.equal(text, `scoreboard players get Probe ${objective}`);
+			return `Probe has 1 [${objective}]`;
+		} };
+		assert.equal(await requiredDeathCount(text => session.command(text), 'Probe', { objective }), 1);
+		await assert.rejects(requiredDeathCount(async () => 'none is set', 'Probe', { objective }), /death counter/);
+	}
+	// A trailing-number parse misses the bracketed objective. Catch inline reads even when the session method is wrapped.
+	const direct = /\bcommand\s*\(\s*[`'"]scoreboard players get\s+\S+\s+(?:deaths|qo_death|sbDeaths|probeDeaths|fixture_deaths)[`'"]/;
+	for (const call of ['command', 's.command']) assert.match('number(await ' + call + '(`scoreboard players get ${agent} deaths`)) || 0', direct);
 	for (const name of (await readdir(quality)).filter(file => file.endsWith('.mjs'))) {
-		const text = await readFile(path.join(quality, name), 'utf8');
-		assert.doesNotMatch(text, /number\(await s\.command\(`scoreboard players get \$\{\w+\} deaths`\)\)/, `${name} parses the deaths reply as a trailing number`);
+		assert.doesNotMatch(await readFile(path.join(quality, name), 'utf8'), direct, name + ' should use the death counter');
 	}
 });
 

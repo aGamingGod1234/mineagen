@@ -6,6 +6,7 @@
     "AbstractArrowInvoker",
     "ArrowImpactReceiptMixin",
     "AbstractFurnaceBlockEntityAccessor",
+    "ArgumentTypeInfosAccessor",
     "CachedUserNameToIdResolverAccessor",
     "CachedProfileInfoAccessor",
     "CarpetBoatInputMixin",
@@ -46,7 +47,8 @@
     "ServerCommonPacketListenerImplAccessor",
     "FixtureHostMainMixin",
     "FixtureHostDedicatedServerMixin",
-    "FixtureHostMinecraftServerMixin"
+    "FixtureHostMinecraftServerMixin",
+    "MinecraftServerEmptyPauseMixin"
   ],
   "injectors": {
     "defaultRequire": 1

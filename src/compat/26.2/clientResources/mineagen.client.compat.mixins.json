@@ -13,7 +13,6 @@
     "ItemInHandRendererPovMixin",
     "LevelRendererPovMixin",
     "ScreenEffectRendererPovMixin",
-    "WeatherSpecksMixin",
     "WindowLightMixin"
   ]
 }

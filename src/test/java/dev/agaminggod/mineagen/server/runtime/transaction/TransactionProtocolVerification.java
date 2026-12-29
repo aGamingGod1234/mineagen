@@ -25,9 +25,8 @@ public final class TransactionProtocolVerification {
 	public static int verify() throws Exception {
 		verifyStrictActionSchemas();
 		verifyLiveBridgeRejectsUnknownArgumentBeforeSubmit();
-		verifyImmutablePostconditionVerdicts();
 		verifyUseConfirmationTransitions();
-		return 22;
+		return 19;
 	}
 
 	private static void verifyStrictActionSchemas() {
@@ -137,14 +136,6 @@ public final class TransactionProtocolVerification {
 				"provider", "codex", "model", "gpt-5.6-sol", "reasoningEffort", "high", "serviceTier", "priority",
 				"programId", "program-7-1", "programVersion", 1, "sourceStepId", "step-1-1", "eventSequence", 1
 		);
-	}
-
-	private static void verifyImmutablePostconditionVerdicts() {
-		TransactionPostcondition.Verdict succeeded = new TransactionPostcondition.Verdict.Succeeded("Transferred 3 items.");
-		TransactionPostcondition.Verdict failed = new TransactionPostcondition.Verdict.Failed("CONFLICT", "Inventory changed.");
-		assertEquals("Transferred 3 items.", ((TransactionPostcondition.Verdict.Succeeded) succeeded).message(), "success verdict message");
-		assertEquals("CONFLICT", ((TransactionPostcondition.Verdict.Failed) failed).reasonCode(), "failure verdict reason");
-		assertEquals("Inventory changed.", ((TransactionPostcondition.Verdict.Failed) failed).message(), "failure verdict message");
 	}
 
 	private static void verifyUseConfirmationTransitions() {

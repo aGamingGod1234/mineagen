@@ -20,7 +20,9 @@ public final class McClientCompat {
 	}
 
 	/** Where this version keeps the switch that lets a world's host use operator commands. */
-	public static final String ALLOW_CHEATS = "Press Esc, Open to LAN, turn on Allow Cheats and start it.";
+	public static String allowCheats(boolean hardcore) {
+		return "Press Esc, Open to LAN, turn on Allow Cheats and start it.";
+	}
 
 	public static final InputConstants.Type KEYBOARD = InputConstants.Type.KEYSYM;
 

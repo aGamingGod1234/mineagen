@@ -38,6 +38,14 @@ test('an owner can lower the number of agents by changing that one number', () =
 	assert.throws(() => normalizeDynamicConfig(shippedWith({ planningConcurrency: 17 })), /limits\.planningConcurrency must not exceed 16/);
 });
 
+// An update never changes an owner's file, and a refused one stops every agent. So never edit this fixture: add the next release's file beside it.
+test('the settings file written by the six 0.3.0 test releases still loads', async () => {
+	const file = fileURLToPath(new URL('./fixtures/settings-file-0.3.0-tests.json', import.meta.url));
+	const { limits } = await loadDynamicConfig(file);
+	assert.equal(limits.agentCap, 16);
+	assert.equal(limits.planningConcurrency, 16);
+});
+
 test('a file saved with a byte order mark loads', async () => {
 	await withFile(`\uFEFF${SHIPPED}`, async (file) => assert.equal((await loadDynamicConfig(file)).limits.agentCap, 16));
 });

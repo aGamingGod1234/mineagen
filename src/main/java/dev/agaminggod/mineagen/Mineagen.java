@@ -1,6 +1,5 @@
 package dev.agaminggod.mineagen;
 
-import dev.agaminggod.mineagen.agent.AgentEntities;
 import dev.agaminggod.mineagen.server.AgentControlSync;
 import dev.agaminggod.mineagen.server.AgentModelArgumentType;
 import dev.agaminggod.mineagen.server.AgentCommands;
@@ -15,7 +14,6 @@ public final class Mineagen implements ModInitializer {
 			dev.agaminggod.mineagen.server.audit.StartupWorldProvenance.capture(
 					net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir(), net.fabricmc.loader.api.FabricLoader.getInstance().getLaunchArguments(false));
 		}
-		AgentEntities.register();
 		AgentModelArgumentType.register();
 		AgentControlSync.register();
 		dev.agaminggod.mineagen.risk.RiskOverlayPublisher.register();

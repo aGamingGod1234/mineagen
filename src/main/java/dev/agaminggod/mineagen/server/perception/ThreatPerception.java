@@ -168,6 +168,8 @@ public final class ThreatPerception {
 	// Threat signals ("uuid.signal") the coordinator has received as attention facts; absent until the first delivery.
 	private final Map<AgentId, Set<String>> announced = new HashMap<>();
 	private final Map<AgentId, Tracked> latest = new HashMap<>();
+	/** Every mob the last scan looked at, seen or not. */
+	private final Map<AgentId, List<LivingEntity>> nearby = new HashMap<>();
 
 	public synchronized Snapshot sample(AgentId agentId, ServerPlayer agent) {
 		Objects.requireNonNull(agentId, "agentId must not be null");
@@ -179,8 +181,17 @@ public final class ThreatPerception {
 		return snapshot;
 	}
 
+	/** A hostile mob within {@link #RELEASE_RANGE} that can see the agent, also one that is not after it yet; as of the last {@link #sample}. */
+	public synchronized boolean hostileInSight(AgentId agentId, ServerPlayer agent) {
+		for (LivingEntity entity : nearby.getOrDefault(agentId, List.of())) {
+			if (entity.isAlive() && (!(entity instanceof Mob mob) || mob.getSensing().hasLineOfSight(agent))) return true;
+		}
+		return false;
+	}
+
 	public synchronized void retain(Set<AgentId> agents) {
 		latches.keySet().retainAll(agents);
+		nearby.keySet().retainAll(agents);
 		latest.keySet().retainAll(agents);
 		announced.keySet().retainAll(agents);
 	}
@@ -286,6 +297,8 @@ public final class ThreatPerception {
 								anyAttackers && RiskAssessment.attackedRecently(agent, entity))
 								// A latched neutral that briefly drops its target stays present so its signals debounce.
 								|| held != null && held.tracks(entity.getUUID().toString())));
+		if (candidates.isEmpty()) nearby.remove(agentId);
+		else nearby.put(agentId, candidates);
 		if (candidates.isEmpty() && held == null) return Snapshot.EMPTY;
 		Set<String> raw = new HashSet<>();
 		Set<String> present = new HashSet<>();
@@ -379,11 +392,13 @@ public final class ThreatPerception {
 
 	/**
 	 * "clear" when the eye has a line to the threat's middle, box top or eye past every collision shape (what stops an
-	 * arrow); otherwise the id of the first block on the line to its middle.
+	 * arrow); otherwise the id of the first block on the line to its middle, or null when that line runs into ground still being made.
 	 */
 	static String shotLine(ServerPlayer agent, Entity entity) {
 		Vec3 eye = agent.getEyePosition();
 		return shotLine(entity.getBoundingBox(), entity.getEyePosition(), aim -> {
+			// Ground still being made hides the line: neither clear nor blocked by a known block.
+			if (!ObservationVisibility.hasLoadedSightPath(agent.level(), eye, aim)) return null;
 			BlockHitResult hit = agent.level().clip(new ClipContext(eye, aim, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, agent));
 			return hit.getType() == HitResult.Type.BLOCK
 					? BuiltInRegistries.BLOCK.getKey(agent.level().getBlockState(hit.getBlockPos()).getBlock()).toString() : "clear";

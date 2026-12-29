@@ -49,11 +49,13 @@ A new world: choose **Allow Cheats: ON** while you create it. A world you alread
 - 26.2: **Options**, **World Options**, then **Allow Cheats**.
 - 26.1: **Open to LAN**, **Allow Cheats: ON**, then **Start LAN World**. It lasts until you leave the world.
 
+A hardcore world can't have cheats in 26.2 and 26.3, so use another world there.
+
 ### Set it up by hand (Linux, Mac, or without the package)
 
 1. Install Java 25, Fabric Loader 0.20.1 or newer for your Minecraft version, and Node.js 22 or newer.
 2. Put these into the game's `mods` folder, each for your Minecraft version: Fabric API, Fabric Carpet and `mineagen-<version>+mc<minecraft>.jar`. For voice, add `mineagen-voice-<version>+mc<minecraft>.jar` and [Simple Voice Chat](https://modrinth.com/plugin/simple-voice-chat).
-3. Tell Mineagen where Node.js is; it does not look for it by itself. Type `which node` in a terminal (`where.exe node` on Windows) to see the path. In the Minecraft Launcher, open **Installations**, edit your Fabric installation, choose **More options** and add this to the end of **JVM arguments**, with your path: `-Dmineagen.nodePath=/usr/bin/node`. If the path has a space, as on Windows, copy the file instead: `node.exe` goes to `mineagen-runtime\runtime\toolchains\node\node.exe` in the game folder.
+3. Usually there is nothing to do for Node.js: Mineagen finds it where the installer from nodejs.org or your Linux system puts it. A copy that your own account can change, such as one from Homebrew or nvm, is not used by itself, for safety. If the game says it can't find Node.js, show it the way. Type `which node` in a terminal (`where.exe node` on Windows) to see the path. In the Minecraft Launcher, open **Installations**, edit your Fabric installation, choose **More options** and add this to the end of **JVM arguments**, with your path: `-Dmineagen.nodePath=/usr/bin/node`. If the path has a space, as on Windows, copy the file instead: `node.exe` goes to `mineagen-runtime\runtime\toolchains\node\node.exe` in the game folder.
 4. Install Codex or Claude Code, then sign in: type `codex login` or `claude auth login` in a terminal.
 5. Start the game, open a world [with cheats on](#turn-on-cheats) and press `G`. The first time, the agents need a moment to wake up.
 
@@ -83,6 +85,7 @@ To update, close the game and replace the two JARs in the instance's `mods` fold
 | `/mineagen status [agent]` | Show the state, current task and queue. |
 | `/mineagen respawn <agent>` | Respawn a dead agent. |
 | `/mineagen remove <agent>` | Delete an agent and its saved state. |
+| `/mineagen removeall` | Delete every agent and what Mineagen keeps in the world, for good. It asks first. |
 
 ### Give tasks
 

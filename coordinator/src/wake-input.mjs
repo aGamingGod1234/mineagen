@@ -11,11 +11,14 @@ import { withToolWear } from './resource-facts.mjs';
 import { situationFacts } from './situation-facts.mjs';
 import { combatFacts } from './combat-facts.mjs';
 import { leanInputEnabled } from './lean-input.mjs';
+import { saidToBot } from './conversation-memory.mjs';
 import { arrivalFacts, reportsDimensionChange } from './arrival-facts.mjs';
 import { DRAGON_PERCHED_TRIGGER, dragonPerchLine } from './dragon-fight-facts.mjs';
 import { SITUATION_CHANGED_FIELD, STRATEGY_POINTER_FIELD } from './situation-changes.mjs';
 import { nightFor } from './night-cover.mjs';
 import { dangerGlance } from './danger-glance.mjs';
+import { prepareOwedEventsWith } from './native-wake-events.mjs';
+import { getSwitch } from './switches.mjs';
 import { asArray, hudFacts, inHazardContact, LAVA_FLOW_TRIGGER, lavaFlowLine } from './observation-facts.mjs';
 import { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION, compactHealingForEvent, DANGER_DECISION_TRIGGERS, dangerFactLine, FIRE_CONTACT_INSTRUCTION, HAZARD_CONTACT_INSTRUCTION, HEALING_EVENT_TRIGGERS, healingFacts, lowEligibleBody, nativeSteerInterruption, NO_TASK_DANGER_INSTRUCTION, NO_TASK_HEAL_INSTRUCTION, survivalFactLine, TASK_HEAL_INSTRUCTION, threatOutlook } from './danger-lines.mjs';
 
@@ -147,7 +150,70 @@ function historicalObservation(observation) {
 	return kept;
 }
 
-export function buildNativeEventInput(record, { event, trigger, job = null, mergedEvents, eventSequence, taskMemory = null, progress = null, goalNow = null, doing = null, skillFits = null, continuity = null, dangerSummary = null, movementLoop = false, observation = {}, conversation = { mode: 'unread', baseSequence: -1, nextSequence: -1, entries: [] }, conversationOnly = false, awaitingConfirmation = false, confirmationFacts = null, dangerWake = false, selfCareWake = false, healing = null, newContext = false, changed = null, strategy = null, contexts = null, uncovered = null, runningActionStart = null, runningAction = null, actionReceipt = observation.lastResult, ownPours = [] } = {}) {
+// Switches the facts of one event depend on. They are read again at delivery: an event prepared under other values is worked out anew.
+const factSwitches = () => `${leanInputEnabled()} ${getSwitch('end.closeWait').value} ${getSwitch('end.highDescent').value}`;
+const FACTS_ONLY = Symbol('facts only');
+const OWED_FACTS = new WeakMap();
+/**
+ * What an event says once it is history. A bot whose AI is busy or failing can owe hundreds, and building the message of
+ * each at delivery held every bot for up to 1.3 s, so this runs once per event, when it joins the list. An event is a
+ * private copy that never changes. Two versions, because a message over its byte budget is shortened and the task it is
+ * delivered under counts toward that budget. Null for an event that carries unread messages: those share the budget too.
+ */
+function ownEventFacts(entry, switches = factSwitches()) {
+	let facts = OWED_FACTS.get(entry);
+	if (facts?.switches !== switches) {
+		const simple = !(entry.conversation?.entries ?? asArray(entry.conversation)).length && entry.mergedEvents === undefined;
+		facts = { switches, ...(simple ? buildNativeEventInput(null, { ...entry, [FACTS_ONLY]: true }) : { whole: null, shortened: null }) };
+		OWED_FACTS.set(entry, facts);
+	}
+	return facts;
+}
+/** What each owed event adds to a wake. An event newer than the wake's own sample keeps its whole world. */
+function owedEventFacts(record, entries, eventSequence, observation) {
+	const switches = factSwitches();
+	const taskBytes = jsonBytes(presentGoalSpec(record?.currentGoalSpec ?? null, record?.currentGoal)) + jsonBytes(record?.goalRevision ?? 0) - jsonBytes(null) - jsonBytes(0);
+	return entries.map((entry) => {
+		const older = newestFirst(entry, eventSequence, observation);
+		if (older) {
+			const own = ownEventFacts(entry, switches), facts = taskBytes > own.room ? own.shortened : own.whole;
+			if (facts !== null) return facts;
+		}
+		const input = buildNativeEventInput(record, entry);
+		const { goal, goalSpec, goalRevision, mode, conversation, ...facts } = JSON.parse(input.slice(input.indexOf('\n') + 1));
+		if (older) facts.observation = historicalObservation(facts.observation);
+		return facts;
+	});
+}
+prepareOwedEventsWith((entry) => {
+	try { ownEventFacts(entry); } catch { /* Worked out again, and reported, when the wake is delivered. */ }
+});
+
+/** Both versions of an event's facts, and the most bytes its task may add before the shortened one is used. */
+function historicalFacts(payload, budgetBytes, observation, receipt) {
+	const withoutLooks = { ...payload.observation };
+	for (const section of ['entities', 'blocks', 'landmarks']) {
+		if (Array.isArray(withoutLooks[section])) withoutLooks[section] = withoutLooks[section].map(({ appearance, ...facts }) => facts);
+	}
+	const { goal, goalSpec, goalRevision, mode, conversation, ...own } = payload;
+	const told = (seen) => {
+		const kept = JSON.parse(JSON.stringify({ ...own, observation: historicalObservation(seen),
+			...(typeof own.situation === 'string' ? { situation: situationFacts(observation, seen.inventory.items) } : {}) }));
+		const owed = undeliveredReceipt(receipt, kept.observation);
+		return owed === null ? kept : { ...kept, _actionReceipt: owed };
+	};
+	return { room: budgetBytes - jsonBytes({ ...payload, observation: withoutLooks }), whole: told(payload.observation), shortened: told(compactEventObservationForBudget(withoutLooks)) };
+}
+
+// Provider bookkeeping keeps receipt identity even when the presentation budget removed it.
+// encodeNativeEventInput removes this internal field before sending model-facing text.
+function undeliveredReceipt(receipt, observation) {
+	if (typeof receipt?.actionId !== 'string' || !['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(receipt.state)
+		|| observation?.lastResult?.actionId === receipt.actionId && observation.lastResult.state === receipt.state) return null;
+	return { actionId: receipt.actionId, state: receipt.state, ...(receipt.reasonCode === undefined ? {} : { reasonCode: receipt.reasonCode }) };
+}
+
+export function buildNativeEventInput(record, { event, trigger, job = null, mergedEvents, eventSequence, taskMemory = null, progress = null, goalNow = null, doing = null, skillFits = null, continuity = null, dangerSummary = null, movementLoop = false, observation = {}, conversation = { mode: 'unread', baseSequence: -1, nextSequence: -1, entries: [] }, conversationOnly = false, awaitingConfirmation = false, confirmationFacts = null, dangerWake = false, selfCareWake = false, healing = null, newContext = false, changed = null, strategy = null, contexts = null, uncovered = null, runningActionStart = null, runningAction = null, actionReceipt = observation.lastResult, ownPours = [], [FACTS_ONLY]: factsOnly = false } = {}) {
 	const eventName = typeof event === 'string' && event.length > 0 ? event : event?.event;
 	const normalizedEvent = typeof eventName === 'string' && eventName.length > 0 ? eventName : 'observation';
 	const notice = conversationOnly === true ? [] : workNotices(observation, actionReceipt);
@@ -279,12 +345,7 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 	const arrival = !reportsDimensionChange(changed) ? null : arrivalFacts(observation);
 	const payload = {
 		event: normalizedEvent,
-		...(mergedEvents === undefined ? {} : { mergedEvents: mergedEvents.map((entry) => {
-			const input = buildNativeEventInput(record, entry);
-			const { goal, goalSpec, goalRevision, mode, conversation, ...facts } = JSON.parse(input.slice(input.indexOf('\n') + 1));
-			if (facts.observation != null && typeof facts.observation === 'object' && newestFirst(entry, eventSequence, observation)) facts.observation = historicalObservation(facts.observation);
-			return facts;
-		}) }),
+		...(mergedEvents === undefined ? {} : { mergedEvents: owedEventFacts(record, mergedEvents, eventSequence, observation) }),
 		trigger: typeof trigger === 'string' && trigger.length > 0 ? trigger : 'observation',
 		...(movementLoop && trigger !== 'movement_loop' ? { movementLoop: true } : {}),
 		...(typeof doing === 'string' && doing.length > 0 ? { doing } : {}),
@@ -335,9 +396,14 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 	const mergedEventBytes = payload.mergedEvents === undefined ? 0 : Buffer.byteLength(JSON.stringify({ mergedEvents: payload.mergedEvents }), 'utf8');
 	// The oldest unread message has its own allowance, as the goal text does, so a message never makes a wake too big:
 	// a wake that fits without it fits with it. Later messages wait for the next wake.
-	const oldestMessageBytes = unreadConversation.entries.length === 0 ? 0
-		: Math.min(OLDEST_MESSAGE_ALLOWANCE_BYTES, Buffer.byteLength(JSON.stringify(unreadConversation.entries[0]), 'utf8'));
+	// Even when the inbox fits in one page, the byte limit can force overheard lines to wait behind a message to the bot.
+	const firstDirected = unreadConversation.entries.find(saidToBot);
+	const canWait = (entry) => firstDirected !== undefined && !saidToBot(entry);
+	const oldestMessage = firstDirected ?? unreadConversation.entries[0];
+	const oldestMessageBytes = oldestMessage === undefined ? 0
+		: Math.min(OLDEST_MESSAGE_ALLOWANCE_BYTES, Buffer.byteLength(JSON.stringify(oldestMessage), 'utf8'));
 	const eventBudgetBytes = 16_384 + Buffer.byteLength(JSON.stringify(payload.goal), 'utf8') + loopMetadataBytes + mergedEventBytes + oldestMessageBytes;
+	if (factsOnly) return historicalFacts(payload, eventBudgetBytes, observation, actionReceipt);
 	// Appearance is optional visual detail. It must not push an otherwise fitting
 	// wake into overflow compaction, which can discard hostile rows and block facts.
 	if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > eventBudgetBytes) {
@@ -360,7 +426,7 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 		// Player messages outrank optional context. If the compacted event still leaves
 		// no room for the oldest unread message, fall back to core facts instead of
 		// failing every later turn with the same oversized context.
-		if (unreadConversation.entries.length > 0 && !fitsWithOldestMessage(overflowPayload, eventBudgetBytes)) {
+		if (unreadConversation.entries.length > 0 && !fitsWithOldestMessage(overflowPayload, oldestMessage, eventBudgetBytes)) {
 			Object.assign(overflowPayload, minimalEventContext(overflowPayload));
 			json = JSON.stringify(overflowPayload);
 		}
@@ -369,7 +435,8 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 		// The oldest is never held back: a wake still over budget with it goes out over budget, as a wake with no message
 		// does. Holding it back (or failing the goal, as this once did) gives the next wake the same input and the same result.
 		while (Buffer.byteLength(json, 'utf8') > eventBudgetBytes && overflowConversation.entries.length > 1) {
-			overflowConversation.entries.pop();
+			const waits = overflowConversation.entries.findIndex(canWait);
+			overflowConversation.entries.splice(waits === -1 ? overflowConversation.entries.length - 1 : waits, 1);
 			overflowConversation.omittedEntries += 1;
 			overflowConversation.nextSequence = overflowConversation.entries.at(-1)?.sequence ?? unreadConversation.baseSequence ?? -1;
 			json = JSON.stringify(overflowPayload);
@@ -452,15 +519,9 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 			instruction += ' Minecraft verified the factual goal conditions at your last finish check (completion.factsAtFinish). Only operator confirmation remains; keep waiting without repeating the work.';
 		}
 	}
-	// Provider bookkeeping keeps receipt identity even when the presentation budget removed it.
-	// encodeNativeEventInput removes this internal field before sending model-facing text.
-	const receipt = actionReceipt;
-	if (typeof receipt?.actionId === 'string' && ['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(receipt.state)) {
-		const delivered = JSON.parse(json);
-		if (delivered.observation?.lastResult?.actionId !== receipt.actionId || delivered.observation?.lastResult?.state !== receipt.state) {
-			delivered._actionReceipt = { actionId: receipt.actionId, state: receipt.state, ...(receipt.reasonCode === undefined ? {} : { reasonCode: receipt.reasonCode }) };
-			json = JSON.stringify(delivered);
-		}
+	if (typeof actionReceipt?.actionId === 'string') {
+		const delivered = JSON.parse(json), owedReceipt = undeliveredReceipt(actionReceipt, delivered.observation);
+		if (owedReceipt !== null) json = JSON.stringify({ ...delivered, _actionReceipt: owedReceipt });
 	}
 	if (mergedEvents !== undefined) {
 		const delivered = JSON.parse(json);
@@ -666,8 +727,8 @@ export const DEFAULT_TASK_REQUEST_TIMEOUT_MS = 10_000;
 const MINIMAL_TASK_MEMORY_BYTES = 2_048;
 const MINIMAL_OBSERVATION_FIELDS = new Set(['observedAtEpochMs', 'eventSequence', 'freshness', 'ready', 'status', 'player', 'inventory', 'sighted', 'leftBehind', 'ownStairs', 'descent', 'currentAction', 'lastResult', 'death', 'deathScreen', 'recovery', 'failureClass', 'continuity', 'resultCoverage']);
 
-function fitsWithOldestMessage(payload, budgetBytes) {
-	const probe = { ...payload, conversation: { ...payload.conversation, entries: payload.conversation.entries.slice(0, 1) } };
+function fitsWithOldestMessage(payload, oldest, budgetBytes) {
+	const probe = { ...payload, conversation: { ...payload.conversation, entries: [oldest] } };
 	return Buffer.byteLength(JSON.stringify(probe), 'utf8') <= budgetBytes;
 }
 

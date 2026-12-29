@@ -4,6 +4,7 @@ import carpet.script.utils.Tracer;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -68,7 +69,7 @@ public final class FailureBlocker {
 		}
 		if (SIGHT.contains(reasonCode)) {
 			HitResult crosshair = Tracer.rayTrace(player, 1.0F, player.blockInteractionRange(), false);
-			BlockPos in = sightBlocker(player.level(), CollisionContext.of(player), eye, target, crosshair, player.level()::isLoaded);
+			BlockPos in = sightBlocker(player.level(), CollisionContext.of(player), eye, target, crosshair, cell -> ReadyChunks.ready(player.level(), cell));
 			return in == null ? "" : sightFact(BuiltInRegistries.BLOCK.getKey(player.level().getBlockState(in).getBlock()).toString(), in);
 		}
 		return "";

@@ -6,8 +6,9 @@
 //   BOAT_RELAY_KEY=... node boat-relay.mjs serve --bridge-port N --ws-port M     (on the boat machine)
 //   BOAT_RELAY_KEY=... node boat-relay.mjs dial --url wss://... --bridge-port N  (on the PC; the mod has its own dialer)
 //
-// Frames: binary = bridge bytes; text = control ("open", "ping:<ms>", "pong:<ms>"). Text pings measure the round
-// trip through boat's proxy (a WebSocket ping could be answered by the proxy itself).
+// Frames: binary = bridge bytes, packed (see joinBridge); text = control ("open:<format>", "opened:<format>", "ping:<ms>",
+// "pong:<ms>"). Text pings measure the round trip through boat's proxy (a WebSocket ping could be answered by the proxy
+// itself). The /control socket, which carries the sign-ins and keys, is never packed.
 import { spawn } from 'node:child_process';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -16,6 +17,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 export const RELAY_PROTOCOL_PREFIX = 'mineagen-relay.';
@@ -25,6 +27,12 @@ const SPARE_WAIT_MS = 10_000;
 // With no PC on the control socket for this long, the coordinator is stopped and the sign-ins are wiped. The PC's
 // keep-alive also stops extending the machine, so boat's auto-stop ends it a few minutes later.
 const WATCHDOG_MS = 120_000;
+// Both ends must name the same format: the machine offers it in "open:<format>" and the PC confirms with "opened:<format>".
+const BRIDGE_FORMAT = 'brotli';
+const READER_WAIT_MS = 1000;
+// The PC's WebSocket has no drain event, so past this many unsent bytes the packer waits and looks again.
+const UNSENT_HIGH_BYTES = 1024 * 1024;
+const UNSENT_CHECK_MS = 20;
 export const DEFAULT_SESSION_ROOT = '/dev/shm/mineagen-session';
 
 const log = (event, fields = {}) => process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), event, ...fields })}\n`);
@@ -105,7 +113,7 @@ class ServerPeer extends EventEmitter {
 		this.#buffer = decoded.rest;
 		for (const frame of decoded.frames) {
 			if (frame.opcode === 9) { this.#write(encodeFrame(frame.payload, 10)); continue; }
-			if (frame.opcode === 8) { this.close(); continue; }
+			if (frame.opcode === 8) { this.emit('goodbye'); if (this.#closed) this.#socket.end(); else this.close(); continue; }
 			if (frame.opcode !== 1 && frame.opcode !== 2) continue;
 			// A fragmented message (a proxy may split a large one) is delivered whole.
 			this.#parts.push(frame.payload); this.#partBytes += frame.payload.length;
@@ -124,6 +132,19 @@ class ServerPeer extends EventEmitter {
 		if (this.#closed) return;
 		try { this.#socket.end(encodeFrame(Buffer.alloc(0), 8)); } catch {}
 		setTimeout(() => this.#socket.destroy(), 1000).unref();
+		this.#finish();
+	}
+	/**
+	 * Says goodbye and hangs up once the PC has answered. Boat's proxy can drop what it still carries to the PC when this
+	 * end hangs up, and the answer proves that everything before the goodbye arrived. It takes one round trip, or as long
+	 * as a slow line needs. A PC silent for WATCHDOG_MS is gone.
+	 */
+	closeAfterAnswer() {
+		if (this.#closed) return;
+		try { this.#socket.write(encodeFrame(Buffer.alloc(0), 8)); } catch {}
+		this.#socket.resume();
+		const gone = setTimeout(() => this.#socket.destroy(), WATCHDOG_MS).unref();
+		this.#socket.once('close', () => clearTimeout(gone));
 		this.#finish();
 	}
 	#finish() {
@@ -306,6 +327,61 @@ function keyMatches(offered, key) {
 }
 
 /**
+ * Joins one bridge connection to its WebSocket, packing what leaves and unpacking what arrives. The looks repeat
+ * themselves, and several bots share the stream, so the window (1 MB) has to hold every bot's last looks. Each chunk is
+ * flushed at once: no message waits for the next one. A failure ends this connection only.
+ * send(bytes) returns false when the caller must wait for resumeSending().
+ */
+function joinBridge(tcp, { send, closePeer, pausePeer = () => {}, resumePeer = () => {} }) {
+	const { BROTLI_OPERATION_FLUSH, BROTLI_PARAM_LGWIN, BROTLI_PARAM_QUALITY } = zlib.constants;
+	const pack = zlib.createBrotliCompress({ flush: BROTLI_OPERATION_FLUSH, params: { [BROTLI_PARAM_QUALITY]: 4, [BROTLI_PARAM_LGWIN]: 20 } });
+	// finishFlush: a WebSocket that dropped mid-stream still delivers what arrived.
+	const unpack = zlib.createBrotliDecompress({ finishFlush: BROTLI_OPERATION_FLUSH });
+	let giveUp = null;
+	const destroy = () => { clearInterval(giveUp); tcp.destroy(); pack.destroy(); unpack.destroy(); closePeer(); };
+	const fail = error => { log('bridge-stream-failed', { message: error.message }); destroy(); };
+	pack.on('error', fail);
+	unpack.on('error', fail);
+	tcp.on('error', () => {});
+	pack.on('data', chunk => { if (!send(chunk) && !tcp.destroyed) pack.pause(); });
+	pack.on('end', closePeer);
+	unpack.on('drain', resumePeer);
+	// The bridge connection ended: what it already said still goes out before the WebSocket closes. That little is left to
+	// the WebSocket at once, however slow the line.
+	tcp.on('close', () => {
+		clearInterval(giveUp);
+		unpack.destroy();
+		if (!pack.destroyed) { pack.end(); pack.resume(); }
+	});
+	tcp.pipe(pack);
+	unpack.pipe(tcp);
+	return {
+		receive(data) {
+			if (!unpack.writable || unpack.write(data)) return;
+			pausePeer();
+			// Only the machine's end can pause its WebSocket; the PC's must not collect without limit.
+			if (unpack.writableLength > MAX_FRAME_BYTES) fail(new Error('the bridge is not reading'));
+		},
+		resumeSending: () => pack.resume(),
+		// The WebSocket closed: what already arrived still reaches the bridge connection before that closes.
+		peerClosed() {
+			tcp.unpipe(pack);
+			pack.destroy();
+			if (tcp.destroyed) { destroy(); return; }
+			tcp.resume();
+			unpack.end();
+			// Give up only on a bridge that takes nothing more, never on an unpacker that is still busy.
+			let taken = -1;
+			giveUp ??= setInterval(() => {
+				const before = taken;
+				taken = tcp.bytesWritten - tcp.writableLength;
+				if (tcp.writableLength ? taken === before : unpack.readableEnded) destroy();
+			}, READER_WAIT_MS);
+		},
+	};
+}
+
+/**
  * The boat-machine side. Listens for the PC's WebSockets on 127.0.0.1:wsPort (boat host --localhost relays the hosted
  * URL to it) and presents the bridge on 127.0.0.1:bridgePort.
  */
@@ -382,14 +458,23 @@ export function serveRelay({ key, bridgePort, wsPort, host = '127.0.0.1', now = 
 		if (!peer || tcp.destroyed) { tcp.destroy(); peer?.close(); log('bridge-refused', { reason: peer ? 'gone' : 'no-pc' }); return; }
 		live.add(peer);
 		log('bridge-open', { live: live.size });
-		peer.sendText('open');
-		tcp.on('data', chunk => { if (!peer.sendBinary(chunk)) tcp.pause(); });
-		peer.socket.on('drain', () => tcp.resume());
-		peer.on('binary', data => { if (!tcp.write(data)) peer.socket.pause(); });
-		tcp.on('drain', () => peer.socket.resume());
-		const end = () => { tcp.destroy(); peer.close(); };
-		tcp.on('close', end); tcp.on('error', end); peer.on('close', () => { end(); log('bridge-close', { live: live.size }); });
-		tcp.resume();
+		let confirmed = false;
+		peer.on('text', text => { if (text === `opened:${BRIDGE_FORMAT}`) confirmed = true; });
+		// A PC that knows the format confirms it before it can answer a goodbye, so only an older one gets here unconfirmed.
+		peer.once('goodbye', () => { if (!confirmed) log('bridge-format-unconfirmed', { offered: BRIDGE_FORMAT }); });
+		peer.sendText(`open:${BRIDGE_FORMAT}`);
+		const joined = joinBridge(tcp, {
+			send: chunk => peer.sendBinary(chunk),
+			closePeer: () => peer.closeAfterAnswer(),
+			pausePeer: () => peer.socket.pause(),
+			resumePeer: () => peer.socket.resume(),
+		});
+		peer.socket.on('drain', joined.resumeSending);
+		peer.on('binary', joined.receive);
+		peer.on('close', () => {
+			joined.peerClosed();
+			log('bridge-close', { live: live.size });
+		});
 	});
 	const pinger = setInterval(() => {
 		for (const peer of [...spares, ...live, ...controls]) if (!peer.closed) peer.sendText(`ping:${now()}`);
@@ -419,7 +504,7 @@ export function serveRelay({ key, bridgePort, wsPort, host = '127.0.0.1', now = 
 
 /**
  * The PC side (a stand-in for the mod's own dialer): keeps one spare WebSocket to the relay and, when the relay says
- * "open", joins it to a fresh connection to the local bridge.
+ * "open", joins it to a fresh connection to the local bridge. A relay that offers another format gets no bridge connection.
  */
 export function dialRelay({ url, key, bridgePort, bridgeHost = '127.0.0.1', WebSocketImpl = globalThis.WebSocket }) {
 	let stopped = false, backoff = 500, spareOpen = false, retryTimer = null;
@@ -430,28 +515,45 @@ export function dialRelay({ url, key, bridgePort, bridgeHost = '127.0.0.1', WebS
 		const ws = new WebSocketImpl(url, [`${RELAY_PROTOCOL_PREFIX}${key}`]);
 		ws.binaryType = 'arraybuffer';
 		sockets.add(ws);
-		let tcp = null, pending = [], used = false;
+		let joined = null, used = false;
 		ws.onopen = () => { backoff = 500; log('dial-open'); };
 		ws.onmessage = event => {
 			if (typeof event.data === 'string') {
 				if (event.data.startsWith('ping:')) ws.send(`pong:${event.data.slice(5)}`);
-				else if (event.data === 'open' && !used) {
+				else if (/^open(:|$)/.test(event.data) && !used) {
+					const offered = event.data.slice(5) || 'plain';
+					if (offered !== BRIDGE_FORMAT) {
+						log('bridge-format-mismatch', { offered, expected: BRIDGE_FORMAT });
+						ws.close();
+						return;
+					}
 					used = true; spareOpen = false; openSpare();
-					tcp = net.createConnection({ host: bridgeHost, port: bridgePort });
+					ws.send(`opened:${BRIDGE_FORMAT}`);
+					const tcp = net.createConnection({ host: bridgeHost, port: bridgePort });
 					tcp.setNoDelay(true);
-					tcp.on('connect', () => { for (const chunk of pending) tcp.write(chunk); pending = null; log('bridge-connected'); });
-					tcp.on('data', chunk => ws.readyState === 1 && ws.send(chunk));
-					const end = () => { try { ws.close(); } catch {} };
-					tcp.on('close', end); tcp.on('error', end);
+					tcp.on('connect', () => log('bridge-connected'));
+					const resumeWhenSent = () => {
+						if (ws.readyState === 1 && ws.bufferedAmount > UNSENT_HIGH_BYTES) setTimeout(resumeWhenSent, UNSENT_CHECK_MS);
+						else joined.resumeSending();
+					};
+					joined = joinBridge(tcp, {
+						send: chunk => {
+							if (ws.readyState !== 1) return true;
+							ws.send(chunk);
+							if (ws.bufferedAmount <= UNSENT_HIGH_BYTES) return true;
+							setTimeout(resumeWhenSent, UNSENT_CHECK_MS);
+							return false;
+						},
+						closePeer: () => { try { ws.close(); } catch {} },
+					});
 				}
 				return;
 			}
-			const chunk = Buffer.from(event.data);
-			if (pending) pending.push(chunk); else tcp?.write(chunk);
+			joined?.receive(Buffer.from(event.data));
 		};
 		ws.onclose = event => {
 			sockets.delete(ws);
-			tcp?.destroy();
+			joined?.peerClosed();
 			if (!used) {
 				spareOpen = false;
 				log('dial-closed', { code: event.code, reason: event.reason || null });

@@ -46,12 +46,15 @@ final class RealGroundBlocks {
 	private final byte[] block = new byte[states.length];
 	/** Chests, beds, signs and the like that show: the game draws these apart from the blocks. */
 	final List<BlockPos> things = new ArrayList<>();
+	/** Where smoke, flames and sparks rise. */
+	final List<RealGroundSmoke.Source> smoke;
 
 	RealGroundBlocks(GroundBuilder builder, GroundCells cells, GroundCamera camera, GroundFar far) {
 		this.cells = cells;
 		this.camera = camera;
 		this.far = far;
 		Arrays.fill(states, AIR);
+		List<RealGroundSmoke.Source> smoking = new ArrayList<>();
 		for (int dy = LOW; dy <= HIGH; dy++) for (int a = -REACH; a <= REACH; a++) for (int b = -REACH; b <= REACH; b++) {
 			int dx = camera.x(a, b), dz = camera.z(a, b), at = index(dx, dy, dz);
 			boolean open = cells.open(dx, dy, dz);
@@ -61,7 +64,9 @@ final class RealGroundBlocks {
 			states[at] = open ? real : !cells.indoors && builder.hole(dx, dy, dz) ? MOUTH : builder.shown(real, dx, dy, dz);
 			if (!open) kinds[at] = ROCK;
 			if (GroundSight.thing(cells, dx, dy, dz)) things.add(new BlockPos(cells.x + dx, cells.y + dy, cells.z + dz));
+			if (states[at] == real && !real.isAir()) RealGroundSmoke.sources(smoking, cells, real, dx, dy, dz);
 		}
+		smoke = RealGroundSmoke.nearest(smoking);
 		for (int a = -REACH; a <= REACH; a++) for (int b = -REACH; b <= REACH; b++) {
 			end(a, b, LOW, a, b, LOW - 1);
 			if (a > -REACH && b > -REACH) continue;
