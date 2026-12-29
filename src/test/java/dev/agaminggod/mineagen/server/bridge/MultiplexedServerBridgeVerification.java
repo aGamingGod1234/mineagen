@@ -208,7 +208,7 @@ public final class MultiplexedServerBridgeVerification {
 		verifyPendingRegistrationMarkerIsFenced();
 		verifyAtomicPublicationRacesSessionClose();
 		verifyObservationWriterRacesSessionClose();
-		return 410 + dropSampleAssertions;
+		return 419 + dropSampleAssertions;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -935,7 +935,10 @@ public final class MultiplexedServerBridgeVerification {
 			String secret = "0123456789abcdef0123456789abcdef";
 			secretFile = Files.createTempFile("mineagen-partial-catalog-secret-", ".txt");
 			Files.writeString(secretFile, secret);
-			bridge = new MultiplexedServerBridge(uninitializedManager(), 0, secretFile, ServerSocket::new, System::nanoTime);
+			AgentManager manager = uninitializedManager();
+			AgentRecord bot = manager.registry().create("gpt-5.6-sol", "high", Optional.of("Waiting"), 1_000L);
+			AgentRecord dead = manager.registry().die(bot.agentId(), deathSnapshot(1_001L), 1_001L).after();
+			bridge = new MultiplexedServerBridge(manager, 0, secretFile, ServerSocket::new, System::nanoTime);
 			bridge.start();
 			BridgeEnvelopeCodec codec = new BridgeEnvelopeCodec();
 			AgentProfile claude = new AgentProfile("claude", "claude-opus-5-5", "high", "priority", Optional.empty(), 0, dev.agaminggod.mineagen.agent.AgentGameMode.SURVIVAL);
@@ -949,6 +952,7 @@ public final class MultiplexedServerBridgeVerification {
 				socket.setSoTimeout(2_000);
 				String server = authenticate(socket, reader, codec, secret, "hello-partial-catalog").serverInstanceId();
 				MultiplexedServerBridge live = bridge;
+				assertTrue(!live.canAutomaticallyRespawn(dead), "authentication alone cannot respawn the bot");
 				for (String[] step : new String[][] {
 						{"partial", "{\"refreshedAtEpochMs\":1,\"partial\":true,\"models\":[" + claudeModel + "]}"},
 						{"second partial", "{\"refreshedAtEpochMs\":1,\"partial\":true,\"models\":[" + codexModel + "]}"},
@@ -958,6 +962,16 @@ public final class MultiplexedServerBridgeVerification {
 							com.google.gson.JsonParser.parseString(step[1]).getAsJsonObject()));
 					awaitServerTaskCount(bridge, 1, step[0] + " catalog reaches the server-task handoff");
 					bridge.tick();
+					if (step[0].equals("second partial")) {
+						assertTrue(!live.canAutomaticallyRespawn(dead), "a model without this bot's readiness cannot respawn it");
+						JsonObject ready = new JsonObject();
+						ready.addProperty("goalRevision", dead.goalRevision());
+						writeEnvelope(socket, codec, new BridgeEnvelope(2, server, dead.agentId().toString(), "agent_ready", "ready-dead", ready));
+						awaitServerTaskCount(bridge, 1, "the coordinator accepts the dead bot");
+						bridge.tick();
+					}
+					assertEquals(!step[0].equals("partial"), live.canAutomaticallyRespawn(dead),
+							step[0] + " catalog allows automatic respawn only for a ready bot with its own model");
 					assertDoesNotThrow(() -> live.validateProfile(claude), step[0] + " catalog accepts the bot of the AI program that answered");
 					assertEquals(step[0].endsWith("partial") && !step[0].startsWith("late") ? 0 : 2, bridge.catalogModels().size(), step[0] + " catalog: only the whole one fills the summon menu");
 					if (step[0].equals("partial")) {
@@ -966,6 +980,24 @@ public final class MultiplexedServerBridgeVerification {
 						assertDoesNotThrow(() -> live.validateProfile(codex), step[0] + " catalog leaves the other AI program's bot accepted");
 					}
 				}
+				writeEnvelope(socket, codec, new BridgeEnvelope(2, server, "server", "catalog_snapshot", "removed-model",
+						com.google.gson.JsonParser.parseString("{\"refreshedAtEpochMs\":4,\"models\":[" + claudeModel + "]}").getAsJsonObject()));
+				awaitServerTaskCount(bridge, 1, "the revised catalog reaches the server");
+				bridge.tick();
+				assertTrue(!live.canAutomaticallyRespawn(dead), "the ready bot waits again when its model goes away");
+				writeEnvelope(socket, codec, new BridgeEnvelope(2, server, "server", "catalog_snapshot", "returned-model",
+						com.google.gson.JsonParser.parseString("{\"refreshedAtEpochMs\":5,\"models\":[" + codexModel + "]}").getAsJsonObject()));
+				awaitServerTaskCount(bridge, 1, "the model returns");
+				bridge.tick();
+				assertTrue(live.canAutomaticallyRespawn(dead), "the bot can return with its model");
+				JsonObject notice = new JsonObject();
+				notice.addProperty("severity", "error");
+				notice.addProperty("code", "PROVIDER_CLI_UNAUTHENTICATED");
+				notice.addProperty("message", "Sign in to use the model.");
+				writeEnvelope(socket, codec, new BridgeEnvelope(2, server, dead.agentId().toString(), "agent_notice", "signed-out", notice));
+				awaitServerTaskCount(bridge, 1, "the provider reports a sign-in failure");
+				bridge.tick();
+				assertTrue(!live.canAutomaticallyRespawn(dead), "a listed model cannot steer a bot while signed out");
 			}
 		} catch (Exception exception) {
 			throw new AssertionError("partial catalog verification failed", exception);

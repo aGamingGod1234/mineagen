@@ -713,6 +713,20 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	}
 
 	@Override
+	public boolean canAutomaticallyRespawn(AgentRecord record) {
+		synchronized (publicationLock) {
+			// Provider startup can report a missing or signed-out program after the bot was declared ready.
+			return authenticated() && coordinatorReadyAgentIds.contains(record.agentId())
+					&& !latestAgentNotices.containsKey(record.agentId())
+					&& catalogProfiles.contains(profileKey(record.profile()));
+		}
+	}
+
+	private static String profileKey(AgentProfile profile) {
+		return profile.provider() + "\u0000" + profile.model() + "\u0000" + profile.reasoning();
+	}
+
+	@Override
 	public void validateProfile(AgentProfile profile) {
 		if (!authenticated()) {
 			throw new AgentDomainException("COORDINATOR_DISCONNECTED", COORDINATOR_OFFLINE_MESSAGE);
@@ -720,8 +734,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		// Read first: a whole catalog arriving in between must not make the partial one look whole.
 		boolean whole = catalogLoaded;
 		Set<String> catalog = catalogProfiles;
-		String requestedProfile = profile.provider() + "\u0000" + profile.model() + "\u0000" + profile.reasoning();
-		if (!catalog.contains(requestedProfile)) {
+		if (!catalog.contains(profileKey(profile))) {
 			// Until the whole catalog is here, a missing model may belong to an AI program that has not answered yet.
 			if (!whole) {
 				throw new AgentDomainException("MODEL_CATALOG_UNAVAILABLE", "AI provider model catalog has not loaded yet");
