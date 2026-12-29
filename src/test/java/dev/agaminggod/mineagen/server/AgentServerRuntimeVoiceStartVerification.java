@@ -169,7 +169,7 @@ public final class AgentServerRuntimeVoiceStartVerification {
 					AgentServerRuntime.voiceConfigurationRevision(supervisor)),
 					"recreating the missing manual secret recovers voice on a later tick");
 			assertEquals(3, voiceStarts.get(), "missing secret recovery starts one replacement voice subsystem");
-			return 16;
+			return 16 + ServerStopVerification.verify();
 		} finally {
 			if (slot != null) slot.close();
 			if (supervisor != null) supervisor.close();
