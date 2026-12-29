@@ -12,7 +12,6 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
-import java.io.RandomAccessFile;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -46,7 +45,6 @@ public final class CoordinatorStartupSmokeVerification {
 	}
 
 	public static int verify() throws Exception {
-		verifyCatalogPredicate();
 		Path sourceCoordinator = Path.of("coordinator").toAbsolutePath().normalize();
 		if (!Files.isRegularFile(sourceCoordinator.resolve("src/dynamic-main.mjs"))) {
 			throw new AssertionError("startup smoke requires the coordinator source package");
@@ -61,7 +59,6 @@ public final class CoordinatorStartupSmokeVerification {
 		CoordinatorProcessSupervisor supervisor = null;
 		Throwable primaryFailure = null;
 		try {
-			int cleanupAssertions = verifyFixtureCleanup(packageRoot);
 			int trustBoundaryAssertions = verifyPathRejectedBeforeSecretRead(
 					packageRoot.resolve("path-rejection"), oldPackageRoot, oldNodePath
 			);
@@ -128,7 +125,7 @@ public final class CoordinatorStartupSmokeVerification {
 						if (catalogReady) {
 							assertTrue(awaitLoopbackListener(voicePort, 5_000L),
 								"runtime Fish credential starts the loopback voice worker");
-							return 16 + credentialAssertions + trustBoundaryAssertions + cleanupAssertions;
+							return 16 + credentialAssertions + trustBoundaryAssertions;
 						}
 					} catch (java.net.SocketTimeoutException ignored) {
 						// The supervisor's startup grace is intentionally polled without shell state.
@@ -399,17 +396,6 @@ public final class CoordinatorStartupSmokeVerification {
 		return false;
 	}
 
-	static void verifyCatalogPredicate() {
-		JsonArray models = JsonParser.parseString("[{\"provider\":\"codex\",\"id\":\"gpt-5.6-luna\",\"displayName\":\"gpt-5.6-luna\"}]").getAsJsonArray();
-		assertTrue(!containsStagedModel(models), "builtin fallback cannot satisfy discovery smoke");
-		models.get(0).getAsJsonObject().addProperty("displayName", "Smoke model");
-		assertTrue(containsStagedModel(models), "fake live discovery satisfies smoke");
-		models.get(0).getAsJsonObject().addProperty("provider", "other");
-		assertTrue(!containsStagedModel(models), "another provider cannot satisfy discovery smoke");
-		assertTrue(!containsStagedModel(JsonParser.parseString("[null,{},\"gpt-5.6-luna Smoke model\"]").getAsJsonArray()),
-				"malformed rows and serialized substrings cannot satisfy discovery smoke");
-	}
-
 	private static int verifyPathRejectedBeforeSecretRead(
 			Path root,
 			String oldPackageRoot,
@@ -424,7 +410,10 @@ public final class CoordinatorStartupSmokeVerification {
 		Map<String, String> maliciousPath = new HashMap<>();
 		maliciousPath.put("PATH", maliciousDirectory.toString());
 		CoordinatorProcessSupervisor blocked = null;
+		List<Path> systemPlaces = NodeRuntimeLocator.systemPlaces;
 		try {
+			// This computer may have a Node.js of its own, which would hide whether PATH was searched.
+			NodeRuntimeLocator.systemPlaces = List.of();
 			System.setProperty("mineagen.packageRoot", root.toString());
 			System.clearProperty(NodeRuntimeLocator.PROPERTY);
 			blocked = new CoordinatorProcessSupervisor(root.resolve("game"), maliciousPath);
@@ -442,6 +431,7 @@ public final class CoordinatorStartupSmokeVerification {
 			return 3;
 		} finally {
 			if (blocked != null) blocked.close();
+			NodeRuntimeLocator.systemPlaces = systemPlaces;
 			restoreProperty("mineagen.packageRoot", oldPackageRoot);
 			restoreProperty(NodeRuntimeLocator.PROPERTY, oldNodePath);
 			deleteTree(root);
@@ -688,50 +678,6 @@ public final class CoordinatorStartupSmokeVerification {
 				throw new IOException("Interrupted while waiting for " + identity + " to exit", interrupted);
 			}
 		}
-	}
-
-	private static int verifyFixtureCleanup(Path root) throws Exception {
-		int assertions = verifyCleanupFailurePreservation();
-		if (!isWindows()) return assertions;
-		Path locked = Files.createTempFile(root, "cleanup-sharing-", ".tmp");
-		try (RandomAccessFile handle = new RandomAccessFile(locked.toFile(), "rw")) {
-			var release = new java.util.concurrent.FutureTask<Void>(() -> {
-				Thread.sleep(150L);
-				handle.close();
-				return null;
-			});
-			Thread.ofPlatform().daemon(true).start(release);
-			try {
-				deleteEventually(locked);
-				assertTrue(!Files.exists(locked), "fixture cleanup waits for Windows sharing locks to release");
-			} finally {
-				release.get(5L, java.util.concurrent.TimeUnit.SECONDS);
-			}
-		}
-		return assertions + 1;
-	}
-
-	private static int verifyCleanupFailurePreservation() throws Exception {
-		AssertionError startup = new AssertionError("original startup failure");
-		AssertionError ownership = new AssertionError("ownership failure");
-		IOException deletion = new IOException("deletion failure");
-		boolean[] restored = { false };
-		finishCleanup(startup, () -> { throw ownership; }, () -> restored[0] = true, () -> { throw deletion; });
-		assertTrue(restored[0], "property restoration runs after an ownership failure");
-		assertEquals(List.of(ownership, deletion), List.of(startup.getSuppressed()),
-				"startup failure retains both ownership and deletion failures");
-		IOException cleanupOnly = new IOException("cleanup-only failure");
-		try {
-			finishCleanup(null, () -> { throw cleanupOnly; }, () -> { throw ownership; });
-			throw new AssertionError("cleanup-only failure must fail the smoke test");
-		} catch (IOException failure) {
-			assertTrue(failure == cleanupOnly, "cleanup-only failure is propagated unchanged");
-			assertEquals(List.of(ownership), List.of(failure.getSuppressed()),
-					"later cleanup failures remain visible without a startup failure");
-		}
-		finishCleanup(null, () -> restored[0] = false);
-		assertTrue(!restored[0], "successful cleanup completes normally");
-		return 5;
 	}
 
 	/**

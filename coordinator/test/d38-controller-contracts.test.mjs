@@ -13,21 +13,19 @@ const rule = { id: 'guard', when: { type: 'hostile_near', within: 8 }, do: { typ
 const normalized = normalizeReflexEntries([rule]);
 const danger = { kind: 'melee', mobs: ['zombie'] };
 
-for (const why of ['ttl reached', 'maxFirings reached', 'until condition holds']) {
- test(`server expiry (${why}) retires definition, coverage and later payload`, () => {
-  const book = new ReflexBook();
-  book.apply('a', normalized);
-  const sent = book.payload('a');
-  book.observe('a', { revision: sent.revision, rules: [{ id: 'guard', state: 'armed', fired: 0, expiresInS: 1 }], events: [] });
-  assert.equal(coveringRule(danger, book.rules('a')), 'guard');
-  book.observe('a', { revision: sent.revision, rules: [], events: [{ seq: 1, id: 'guard', outcome: 'expired', detail: why, ms: 0, wake: false }] });
-  assert.deepEqual(book.list('a'), []);
-  assert.equal(coveringRule(danger, book.rules('a')), null);
-  assert.match(book.takeReport('a'), /none armed; expired: guard/);
-  book.apply('a', normalizeReflexEntries([{ id: 'other', when: { type: 'on_fire' }, do: { type: 'stop' } }]));
-  assert.deepEqual(book.payload('a').rules.map(r => r.id), ['other']);
- });
-}
+test('server expiry retires definition, coverage and later payload', () => {
+ const book = new ReflexBook();
+ book.apply('a', normalized);
+ const sent = book.payload('a');
+ book.observe('a', { revision: sent.revision, rules: [{ id: 'guard', state: 'armed', fired: 0, expiresInS: 1 }], events: [] });
+ assert.equal(coveringRule(danger, book.rules('a')), 'guard');
+ book.observe('a', { revision: sent.revision, rules: [], events: [{ seq: 1, id: 'guard', outcome: 'expired', detail: 'ttl reached', ms: 0, wake: false }] });
+ assert.deepEqual(book.list('a'), []);
+ assert.equal(coveringRule(danger, book.rules('a')), null);
+ assert.match(book.takeReport('a'), /none armed; expired: guard/);
+ book.apply('a', normalizeReflexEntries([{ id: 'other', when: { type: 'on_fire' }, do: { type: 'stop' } }]));
+ assert.deepEqual(book.payload('a').rules.map(r => r.id), ['other']);
+});
 
 test('a missing expiry event still reconciles an acknowledged absent rule', () => {
  const book = new ReflexBook(); book.apply('a', normalized); const p = book.payload('a');

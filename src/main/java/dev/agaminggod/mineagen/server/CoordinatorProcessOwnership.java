@@ -1,12 +1,8 @@
 package dev.agaminggod.mineagen.server;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.DirectoryIteratorException;
-import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -276,7 +272,7 @@ final class CoordinatorProcessOwnership {
 		if (ownerAlive(ownership)) return 0;
 		// The recorded identity alone proves ownership: requiring a valid bundle would block cleanup when a broken
 		// generation must be moved out of the way for rollback.
-		return reapOrphanedRecord(root, ownership, PosixCoordinatorSession::terminateExisting);
+		return reapOrphanedRecord(root, ownership, PosixCoordinatorSession::terminateExisting, PosixCoordinatorSession::exists);
 	}
 
 	static synchronized int reapOrphaned(Path runtimeRoot, String activeGenerationId) throws IOException {
@@ -285,7 +281,7 @@ final class CoordinatorProcessOwnership {
 		Ownership ownership = read(root);
 		if (ownership != null && ownerAlive(ownership)) return 0;
 		if (ownership == null) return 0;
-		return reapOrphanedRecord(root, ownership, PosixCoordinatorSession::terminateExisting);
+		return reapOrphanedRecord(root, ownership, PosixCoordinatorSession::terminateExisting, PosixCoordinatorSession::exists);
 	}
 
 	static synchronized int reapOrphaned(Path runtimeRoot, SupervisorIdentity currentSupervisor) throws IOException {
@@ -296,6 +292,15 @@ final class CoordinatorProcessOwnership {
 			Path runtimeRoot,
 			SupervisorIdentity currentSupervisor,
 			PosixSessionTerminator posixTerminator
+	) throws IOException {
+		return reapOrphaned(runtimeRoot, currentSupervisor, posixTerminator, PosixCoordinatorSession::exists);
+	}
+
+	static synchronized int reapOrphaned(
+			Path runtimeRoot,
+			SupervisorIdentity currentSupervisor,
+			PosixSessionTerminator posixTerminator,
+			PosixCoordinatorSession.ProcessProbe probe
 	) throws IOException {
 		Path root = normalizeRoot(runtimeRoot);
 		Path ownershipFile = ownershipFile(root);
@@ -308,13 +313,14 @@ final class CoordinatorProcessOwnership {
 		if (ownerAlive(ownership, currentSupervisor)) return 0;
 		return reapOrphanedRecord(root, ownership, java.util.Objects.requireNonNull(
 				posixTerminator, "POSIX session terminator must not be null"
-		));
+		), probe);
 	}
 
 	private static int reapOrphanedRecord(
 			Path root,
 			Ownership ownership,
-			PosixSessionTerminator posixTerminator
+			PosixSessionTerminator posixTerminator,
+			PosixCoordinatorSession.ProcessProbe probe
 	) throws IOException {
 		Path expectedMain = root.resolve("coordinator/src/dynamic-main.mjs").normalize();
 		int reaped = 0;
@@ -323,19 +329,15 @@ final class CoordinatorProcessOwnership {
 			return 1;
 		}
 		if (ownership.posixSessionIdentity().isPresent()) {
-			PosixCoordinatorSession.Termination termination = posixTerminator.terminate(
-					root, ownership.launchId(), ownership.posixSessionIdentity().orElseThrow()
-			);
-			if (termination == PosixCoordinatorSession.Termination.TERMINATED) {
-				clearIfMatching(root, ownership);
-				return 1;
-			}
-			// The wrapper drops its claim only once the process group is empty, so no wrapper and no claim means cleaned up.
-			// After a power cut or a hard kill the claim stays, and only the processes themselves tell.
+			ProcessIdentity session = ownership.posixSessionIdentity().orElseThrow();
+			posixTerminator.terminate(root, ownership.launchId(), session);
+			// A clean wrapper removes the claim only after draining the group. A missing handle or even a
+			// successful signal does not prove that happened. Unknown file status also keeps the record.
 			Path claim = PosixCoordinatorSession.claimFile(root, ownership.launchId());
-			if (Files.exists(claim)) {
-				if (maybeRuns(ownership.posixSessionIdentity().orElseThrow().pid(), claim)
-						|| groupMayRun(ownership.pid(), expectedMain)) {
+			if (!Files.notExists(claim, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+				if (!Files.isRegularFile(claim, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+						|| (probe.exists(session.pid()) && !reusedSessionPid(session, claim))
+						|| probe.exists(-ownership.pid())) {
 					throw new IOException("Recorded POSIX coordinator session disappeared before proving group cleanup");
 				}
 				Files.deleteIfExists(claim);
@@ -356,64 +358,17 @@ final class CoordinatorProcessOwnership {
 	}
 
 	/**
-	 * Whether the process with this number may be the one started with `argument`. Numbers are given out again, after a
-	 * restart most of all. Start times do not settle it: they shift when the computer's clock is set.
+	 * The wrapper always has the claim as its second argument. Require a different start and a
+	 * different complete argument before treating a live PID as reused. Clocks alone can shift.
 	 */
-	private static boolean maybeRuns(long pid, Path argument) {
-		ProcessHandle process = ProcessHandle.of(pid).filter(ProcessHandle::isAlive).orElse(null);
-		if (process == null) return false;
-		Optional<String> user = process.info().user();
-		Optional<String> own = ProcessHandle.current().info().user();
-		if (user.isPresent() && own.isPresent() && !user.equals(own)) return false;
-		if (process.info().arguments().isEmpty() && process.info().commandLine().isEmpty()) return true;
-		return ownsMain(process, argument);
-	}
-
-	/** Whether anything of the coordinator's process group may still run. A group's number is not given out while one of it runs. */
-	private static boolean groupMayRun(long rootPid, Path expectedMain) throws IOException {
-		if (!groupRuns(rootPid)) return false;
-		boolean numberGivenOut = ProcessHandle.of(rootPid).filter(ProcessHandle::isAlive).isPresent()
-				&& !maybeRuns(rootPid, expectedMain);
-		return !numberGivenOut;
-	}
-
-	private static boolean groupRuns(long groupId) throws IOException {
-		Path processes = Path.of("/proc");
-		if (Files.isReadable(processes.resolve("self/stat"))) {
-			try (DirectoryStream<Path> entries = Files.newDirectoryStream(processes, "[0-9]*")) {
-				for (Path entry : entries) {
-					String stat;
-					try {
-						stat = Files.readString(entry.resolve("stat"), StandardCharsets.ISO_8859_1);
-					} catch (IOException ended) {
-						continue;
-					}
-					// "pid (name) state parent group ...", where the name may hold spaces and brackets.
-					String[] fields = stat.substring(stat.lastIndexOf(')') + 1).strip().split(" ", 4);
-					if (runs(fields[2], fields[0], groupId)) return true;
-				}
-			} catch (DirectoryIteratorException failure) {
-				throw failure.getCause();
-			}
+	private static boolean reusedSessionPid(ProcessIdentity session, Path claim) {
+		ProcessHandle.Info info = ProcessHandle.of(session.pid()).map(ProcessHandle::info).orElse(null);
+		if (info == null || info.startInstant().map(start -> start.toEpochMilli() == session.startedAtEpochMs()).orElse(true)) {
 			return false;
 		}
-		Process table = new ProcessBuilder("/bin/ps", "-axo", "pgid=,stat=").redirectError(ProcessBuilder.Redirect.DISCARD).start();
-		try (BufferedReader lines = table.inputReader(StandardCharsets.UTF_8)) {
-			int read = 0;
-			for (String line = lines.readLine(); line != null; line = lines.readLine()) {
-				String[] fields = line.strip().split("\\s+");
-				if (fields.length < 2) continue;
-				read += 1;
-				if (runs(fields[0], fields[1], groupId)) return true;
-			}
-			if (read == 0) throw new IOException("Could not read which processes run");
-			return false;
-		}
-	}
-
-	/** A zombie has ended and only waits to be cleared away. */
-	private static boolean runs(String group, String state, long groupId) {
-		return group.equals(Long.toString(groupId)) && !state.startsWith("Z") && !state.startsWith("X");
+		String[] args = info.arguments().orElse(null);
+		return args != null && args.length >= 3 && !args[1].isEmpty()
+				&& java.util.Arrays.stream(args).noneMatch(argument -> argumentMatchesMain(argument, claim));
 	}
 
 	static void clear(Path runtimeRoot, Process process, String generationId, String launchId) throws IOException {
@@ -498,17 +453,22 @@ final class CoordinatorProcessOwnership {
 		}
 	}
 
-	private static boolean ownerAlive(Ownership ownership) {
+	private static boolean ownerAlive(Ownership ownership) throws IOException {
 		if (ownership.ownerStartedAtEpochMs() <= 0L) {
 			// A legacy record has no owner start identity: only this process may keep it alive, never a reused PID.
 			return ownership.ownerPid() == ProcessHandle.current().pid();
 		}
-		return ProcessHandle.of(ownership.ownerPid())
-				.map(handle -> handle.isAlive() && sameStart(handle, ownership.ownerStartedAtEpochMs()))
-				.orElse(false);
+		Optional<ProcessHandle> owner = ProcessHandle.of(ownership.ownerPid()).filter(ProcessHandle::isAlive);
+		if (owner.isPresent()) {
+			// An unreadable start time cannot establish that another live server's PID was reused.
+			return owner.get().info().startInstant()
+					.map(start -> start.toEpochMilli() == ownership.ownerStartedAtEpochMs()).orElse(true);
+		}
+		return ownership.posixSessionIdentity().isPresent() && PosixCoordinatorSession.supported()
+				&& ownership.ownerPid() <= Integer.MAX_VALUE && PosixCoordinatorSession.exists(ownership.ownerPid());
 	}
 
-	private static boolean ownerAlive(Ownership ownership, SupervisorIdentity currentSupervisor) {
+	private static boolean ownerAlive(Ownership ownership, SupervisorIdentity currentSupervisor) throws IOException {
 		java.util.Objects.requireNonNull(currentSupervisor, "current supervisor identity must not be null");
 		// A coordinator owned by another live server JVM (two servers sharing a package root) is not an orphan,
 		// whatever its supervisor. Only within this JVM does a different supervisor mean a retired generation.

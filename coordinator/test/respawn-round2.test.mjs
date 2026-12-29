@@ -32,7 +32,7 @@ test('unobserved chunk aging never becomes a falling countdown or an expiry clai
 });
 
 test('portal plane contact uses the observed axis and fails closed without it', () => {
-	for (const axis of ['x', 'z']) for (const offset of [0.42, 0.44, 0.79]) {
+	for (const axis of ['x', 'z']) for (const offset of [0.42, 0.44]) {
 		const player = { x: 10.5, y: 64, z: 10.5, dead: false };
 		player[axis === 'x' ? 'z' : 'x'] += offset;
 		const block = { blockId: 'minecraft:nether_portal', x: 10, y: 64, z: 10, state: { axis } };

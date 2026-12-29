@@ -81,6 +81,8 @@ const surveying = has('--survey');
 const setupRate = () => process.env.RANDOM_PLACES_SETUP === 'fast' ? s.fastRate() : s.normalRate();
 // The side this server plays (compare-places.mjs), packed with its code: its name and its fixed rule for the orders it is given.
 const side = process.env.RANDOM_PLACES_SIDE ? await json(process.env.RANDOM_PLACES_SIDE) : {};
+// The recorded order as this side's own code would write it now; it lies beside that code (places-side.mjs packCode).
+const { asWritten } = side.asWritten ? await import(new URL('../../as-written.mjs', import.meta.url)) : {};
 const drawn = await json(placesFile), world = drawn.worlds.find(row => row.world === flag('--world'));
 if (!world) { console.error(`no world ${flag('--world')}`); process.exit(2); }
 const out = path.resolve(outArg);
@@ -409,7 +411,8 @@ async function play(place, row) {
 	const hidden = await orderAfterOrder({ planned, before: deathsBefore, deaths, give: async nth => {
 		const asked = nth === 1 ? { from, order, start } : await following(place, nth, last);
 		if (nth > 1) await followReflexes();
-		const given = sideOrder(side.orders, asked.from.type, asked.order), ended = await ask(asked.from.type, given);
+		const ruled = sideOrder(side.orders, asked.from.type, asked.order);
+		const given = asWritten ? await asWritten({ game: asked.from.game, id: asked.from.id, type: asked.from.type, order: ruled, o: await s.observe() }) : ruled, ended = await ask(asked.from.type, given);
 		if (ended.outcome === 'unknown') throw new Error(`no rule for ${ended.state} ${ended.code}`);
 		const died = await deaths() !== deathsBefore, done = ended.outcome === 'done' && !died;
 		const end = (await position())?.map(v => round(v)) ?? null, outside = cameOut({ code: ended.code, died, end }, before.world?.dimension);

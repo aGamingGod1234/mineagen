@@ -76,8 +76,8 @@ public final class AgentControlSubmissionVerification {
 		assertTrue(AgentControlScreen.noAiReason(List.of(missing, missing), true).contains("claude.com/claude-code"),
 				"two tools that are not installed are no tool");
 		assertTrue(AgentControlScreen.noAiReason(List.of(checking, signedOut), true).startsWith("Looking for"), "a running check is no answer yet");
-		assertTrue(AgentControlScreen.noAiReason(List.of(signedOut, missing), true).contains("Runs on this PC"), "the host is led to the sign-in");
-		assertTrue(!AgentControlScreen.noAiReason(List.of(signedOut, missing), false).contains("Runs on this PC"),
+		assertTrue(AgentControlScreen.noAiReason(List.of(signedOut, missing), true).contains("Sign-in & keys"), "the host is led to the sign-in");
+		assertTrue(!AgentControlScreen.noAiReason(List.of(signedOut, missing), false).contains("Sign-in & keys"),
 				"a guest cannot sign in there");
 		assertTrue(AgentControlScreen.firstStepKey(List.of(ready), true, true).endsWith("empty.detail"), "with an AI ready the first step is New agent");
 		assertTrue(AgentControlScreen.firstStepKey(List.of(checking), false, true).endsWith("empty.detail"), "nothing is claimed while it checks");

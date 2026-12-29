@@ -359,11 +359,14 @@ final class AgentVoice {
 		}
 		String words = String.join(" · ", parts);
 		return NO_ANSWER + (words.isEmpty() ? "" : " It says: " + words + (words.matches(".*[.!?]") ? "" : "."))
+				+ (LIMIT.matcher(message).find() ? " I'll carry on by myself when it's back." : "")
 				+ (SIGN_IN.matcher(message).find() ? " You may have to sign it in again on the computer running this world." : "")
 				+ (data < 0 && !words.isEmpty() ? "" : " There's more in logs/latest.log on the computer running this world.");
 	}
 
 	private static final Pattern BLANKED = Pattern.compile("[\\[\\]<>]");
+	/** A plan's limit that comes back by itself, unlike credit someone has to buy. */
+	private static final Pattern LIMIT = Pattern.compile("(?i)\\b(?:hit|reached) your\\b.{0,30}\\blimit\\b|\\blimit reached\\b");
 	private static final Pattern SIGN_IN = Pattern.compile("(?i)\\blog(?:ged)? ?in\\b|\\bsign(?:ed)? ?in\\b|api key|oauth|authenticat|\\b401\\b");
 	private static final Pattern CODE = Pattern.compile("[A-Za-z0-9]+_[A-Za-z0-9_]+|[{}<>\\[\\]]");
 

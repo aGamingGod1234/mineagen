@@ -101,6 +101,20 @@ public final class ThreatPerception {
 	public static final float OWED_LOW_HEALTH = 10.0F;
 	/** A water hold keeps its pour while an angry enderman is this close, whatever it targets. */
 	public static final double WATER_HOLD_MOB_CLOSE = 6.0D;
+	/** Health a fight inside an order starts with at least. */
+	public static final float ORDER_FIGHT_HEALTH = 12.0F;
+	/** A fight inside an order is broken off at this health, sooner than the model's own fights: the work is worth less than the body. */
+	public static final float ORDER_FLEE_HEALTH = 9.0F;
+	/** Ground the body must be able to put between itself and a creeper it lets come. */
+	public static final double ORDER_CREEPER_ROOM = 7.0D;
+	/** While a pickaxe is made, a hostile hunting the body, or any this near, comes first. */
+	public static final double ORDER_CRAFT_CLOSE = 5.0D;
+	/** Bows reach 15 blocks and tridents 20. */
+	public static final double ORDER_SHOT_RANGE = 20.0D;
+	/** Mobs counted as in the same fight are within this many blocks. */
+	public static final double ORDER_PACK_RANGE = 12.0D;
+	/** As far as a walk itself looks for mobs after the body. */
+	public static final double ORDER_STRANGER_RANGE = 48.0D;
 
 	public record Entry(String uuid, String type, double distance, double bearing, boolean targeting,
 			boolean swelling, boolean lineOfSight, List<String> signals, double risk, Map<String, Double> riskFactors,
@@ -154,6 +168,8 @@ public final class ThreatPerception {
 	// Threat signals ("uuid.signal") the coordinator has received as attention facts; absent until the first delivery.
 	private final Map<AgentId, Set<String>> announced = new HashMap<>();
 	private final Map<AgentId, Tracked> latest = new HashMap<>();
+	/** Every mob the last scan looked at, seen or not. */
+	private final Map<AgentId, List<LivingEntity>> nearby = new HashMap<>();
 
 	public synchronized Snapshot sample(AgentId agentId, ServerPlayer agent) {
 		Objects.requireNonNull(agentId, "agentId must not be null");
@@ -165,8 +181,17 @@ public final class ThreatPerception {
 		return snapshot;
 	}
 
+	/** A hostile mob within {@link #RELEASE_RANGE} that can see the agent, also one that is not after it yet; as of the last {@link #sample}. */
+	public synchronized boolean hostileInSight(AgentId agentId, ServerPlayer agent) {
+		for (LivingEntity entity : nearby.getOrDefault(agentId, List.of())) {
+			if (entity.isAlive() && (!(entity instanceof Mob mob) || mob.getSensing().hasLineOfSight(agent))) return true;
+		}
+		return false;
+	}
+
 	public synchronized void retain(Set<AgentId> agents) {
 		latches.keySet().retainAll(agents);
+		nearby.keySet().retainAll(agents);
 		latest.keySet().retainAll(agents);
 		announced.keySet().retainAll(agents);
 	}
@@ -272,6 +297,8 @@ public final class ThreatPerception {
 								anyAttackers && RiskAssessment.attackedRecently(agent, entity))
 								// A latched neutral that briefly drops its target stays present so its signals debounce.
 								|| held != null && held.tracks(entity.getUUID().toString())));
+		if (candidates.isEmpty()) nearby.remove(agentId);
+		else nearby.put(agentId, candidates);
 		if (candidates.isEmpty() && held == null) return Snapshot.EMPTY;
 		Set<String> raw = new HashSet<>();
 		Set<String> present = new HashSet<>();
@@ -365,11 +392,13 @@ public final class ThreatPerception {
 
 	/**
 	 * "clear" when the eye has a line to the threat's middle, box top or eye past every collision shape (what stops an
-	 * arrow); otherwise the id of the first block on the line to its middle.
+	 * arrow); otherwise the id of the first block on the line to its middle, or null when that line runs into ground still being made.
 	 */
 	static String shotLine(ServerPlayer agent, Entity entity) {
 		Vec3 eye = agent.getEyePosition();
 		return shotLine(entity.getBoundingBox(), entity.getEyePosition(), aim -> {
+			// Ground still being made hides the line: neither clear nor blocked by a known block.
+			if (!ObservationVisibility.hasLoadedSightPath(agent.level(), eye, aim)) return null;
 			BlockHitResult hit = agent.level().clip(new ClipContext(eye, aim, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, agent));
 			return hit.getType() == HitResult.Type.BLOCK
 					? BuiltInRegistries.BLOCK.getKey(agent.level().getBlockState(hit.getBlockPos()).getBlock()).toString() : "clear";

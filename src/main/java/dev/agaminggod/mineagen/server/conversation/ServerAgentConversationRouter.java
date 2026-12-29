@@ -7,6 +7,7 @@ import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.server.AgentManager;
+import dev.agaminggod.mineagen.server.CommandVoice;
 import dev.agaminggod.mineagen.server.GoalControl;
 import dev.agaminggod.mineagen.agent.goal.GoalSpec;
 import dev.agaminggod.mineagen.server.goal.DraftIntent;
@@ -363,7 +364,7 @@ public final class ServerAgentConversationRouter {
 		if (operator && ConversationWakePolicy.isPlayerGoalChannel(event.kind(), event.audience())
 				&& ConversationWakePolicy.isCompletionConfirmation(event.text())
 				&& dev.agaminggod.mineagen.server.AgentServerRuntime.confirmCurrentGoalFromSpeech(manager.server(), target.agentId())) {
-			notifyRequester(requestingPlayerId(event), "Confirmed. Minecraft will finish this goal after checking its requirements.");
+			notifyRequester(requestingPlayerId(event), CommandVoice.confirmed(who(target)));
 			return GoalRoute.CONSUMED;
 		}
 		// Only the operator gives goals; anyone else's message stays conversation the model may answer.
@@ -390,7 +391,7 @@ public final class ServerAgentConversationRouter {
 							target, event, sourceLevel, Optional.empty(), intent);
 					manager.stageGoalDraft(draft);
 					goalSpecRequestSink.publish(draft);
-					notifyRequester(draft, "I understood the goal and will start it after validation.");
+					notifyRequester(draft, CommandVoice.reading("start", who(target)));
 				},
 				message -> notifyRequester(requestingPlayerId(event), message)
 		);
@@ -476,6 +477,10 @@ public final class ServerAgentConversationRouter {
 			);
 		}
 		return Map.copyOf(titles);
+	}
+
+	private CommandVoice.Who who(AgentRecord target) {
+		return CommandVoice.Who.of(manager.displayName(target), target);
 	}
 
 	private void notifyRequester(PendingGoalDraft draft, String message) {

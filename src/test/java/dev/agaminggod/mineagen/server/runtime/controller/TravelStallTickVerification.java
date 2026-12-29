@@ -5,6 +5,7 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityEquipment;
 import net.minecraft.world.entity.player.Inventory;
@@ -73,7 +74,108 @@ public final class TravelStallTickVerification {
 							+ ", stall turn at " + get(trip, "stallBuildAt"));
 		}
 		verifyCutBamboo();
+		verifyWaitsForGround();
+		verifyWaitedTimeIsGivenBack();
 		return assertions;
+	}
+
+	/**
+	 * Just after an arrival the ground ahead has a ticket but is still being made: a read there would stop the server, so
+	 * the stub throws on one. The trip stands and waits without spending a look or a leg, plans once the ground is ready,
+	 * and past its limit plans with what it sees.
+	 */
+	private static void verifyWaitsForGround() throws Exception {
+		try {
+			StallLevel.chunks = (StallChunks) unsafe.allocateInstance(StallChunks.class);
+			StallLevel.unfinishedFrom = 2;
+			StallPlayer player = player();
+			ServerTravelController trip = trip(false);
+			set(trip, "ticks", 0);
+			for (int i = 1; i <= 12; i++) {
+				ServerController.TickResult waiting = trip.tick(player, 50L * i);
+				check(waiting.state() == ServerController.State.RUNNING && get(trip, "phase") == phase("PLAN") && (int) get(trip, "groundWait") == i
+						&& (int) get(trip, "looks") == 0 && (int) get(trip, "failedLegs") == 0 && get(trip, "checkpointSearch") == null,
+						"tick " + i + ": the trip waits for the ground ahead and spends nothing: " + waiting + ", waited " + get(trip, "groundWait"));
+			}
+			check((boolean) get(trip, "spotsPending"), "it knows why it waits");
+
+			check((long) get(trip, "waitedMs") == 600L && (long) get(trip, "bestAt") == 600L, "twelve waiting ticks count neither for the order's limit nor as time without getting closer: "
+					+ get(trip, "waitedMs") + ", " + get(trip, "bestAt"));
+			check(((TravelStallWatch) get(trip, "stallWatch")).stillTicks(12) == 0L, "nor as standing still");
+
+			set(trip, "groundWait", ServerTravelController.GROUND_WAIT_TICKS);
+			check(planned(trip, player), "past the limit it plans with the ground it sees");
+			long stillBefore = ((TravelStallWatch) get(trip, "stallWatch")).stillTicks(0);
+			set(trip, "checkpointSearch", null);
+			planned(trip, player);
+			check(((TravelStallWatch) get(trip, "stallWatch")).stillTicks(0) == stillBefore && (long) get(trip, "waitedMs") == 600L, "and from then on time counts again, though the ground is still unfinished");
+			check((int) get(trip, "groundWait") == ServerTravelController.GROUND_WAIT_TICKS, "and does not start waiting again while that ground is unfinished");
+
+			StallLevel.unfinishedFrom = Integer.MAX_VALUE;
+			trip = trip(false);
+			set(trip, "ticks", 0);
+			set(trip, "groundWait", 5);
+			check(planned(trip, player) && (int) get(trip, "groundWait") == 0, "with the ground ready it plans at once, and may wait again after the next arrival");
+
+			StallLevel.unfinishedFrom = 0;
+			check(ServerTravelController.sees(player, "minecraft:stone") == null && trip.sightedSpots(player).isEmpty(), "on unfinished ground nothing is seen, and nothing waits");
+			StallLevel.unfinishedFrom = 2;
+			BlockPos seen = ServerTravelController.sees(player, "minecraft:stone");
+			check(seen != null && seen.getX() < 32, "what lies before the unfinished ground is seen: " + seen);
+		} finally {
+			StallLevel.chunks = null;
+			StallLevel.unfinishedFrom = Integer.MAX_VALUE;
+		}
+	}
+
+	/**
+	 * A trip with a limit of 60 s stops at it, or, having waited for ground, that much later: a server that stood still for the
+	 * ground cost the order no game time. The rest of the order after a fight keeps what was waited; no order gets over 10 s.
+	 */
+	private static void verifyWaitedTimeIsGivenBack() throws Exception {
+		check(endsAt(0L) == 60_000L, "a trip that never waited stops at its limit: " + endsAt(0L));
+		check(endsAt(3_000L) == 63_000L, "one that waited 3 s has them back: " + endsAt(3_000L));
+
+		ServerTravelController waited = limited();
+		set(waited, "waitedMs", 3_000L);
+		ServerTravelController rest = limited();
+		rest.goesOnFrom(waited);
+		check((long) get(rest, "waitedMs") == 3_000L, "the rest of the order keeps it");
+
+		StallPlayer player = player();
+		java.lang.reflect.Method waits = ServerTravelController.class.getDeclaredMethod("waits", ServerPlayer.class, long.class);
+		waits.setAccessible(true);
+		for (int i = 0; i < 3 * ServerTravelController.GROUND_WAIT_TICKS; i++) waits.invoke(rest, player, 50L * i);
+		check((long) get(rest, "waitedMs") == ServerTravelController.MAX_WAITED_MS, "waiting again and again adds no more than the most: " + get(rest, "waitedMs"));
+		for (long limit : new long[] {5_000L, 60_000L, 100_000L, 120_000L, 600_000L}) {
+			check(limit + TravelOvertime.extraMs(limit) + ServerTravelController.MAX_WAITED_MS < TravelOvertime.coordinatorWaitMs(limit),
+					"with everything added an order of " + limit + " ms still ends before the coordinator gives it up");
+		}
+	}
+
+	private static ServerTravelController limited() throws Exception {
+		return new ServerTravelController(40.5D, Double.NaN, 0.5D, 3.0D, 60_000L, false, null, null, (body, at) -> true, 0L);
+	}
+
+	/** The first whole second at which a trip that gets nowhere is out of time. */
+	private static long endsAt(long waitedMs) throws Exception {
+		ServerTravelController trip = limited();
+		set(trip, "waitedMs", waitedMs);
+		java.lang.reflect.Method timeIsUp = ServerTravelController.class.getDeclaredMethod("timeIsUp", ServerPlayer.class, long.class);
+		timeIsUp.setAccessible(true);
+		StallPlayer player = player();
+		for (long now = 0L; now < 200_000L; now += 1_000L) if ((boolean) timeIsUp.invoke(trip, player, now)) return now;
+		return -1L;
+	}
+
+	/** Whether this tick went past the waiting into the plan itself, which the stub level may not carry to its end. */
+	private static boolean planned(ServerTravelController trip, StallPlayer player) throws ReflectiveOperationException {
+		try {
+			trip.tick(player, 1_000L);
+		} catch (RuntimeException onTheStub) {
+			return true;
+		}
+		return get(trip, "phase") != phase("PLAN") || get(trip, "checkpointSearch") != null;
 	}
 
 	/**
@@ -154,6 +256,9 @@ public final class TravelStallTickVerification {
 		player.inventory = new Inventory(player, equipment);
 		player.food = new FoodData();
 		put(player, Entity.class, "level", player.fixtureLevel);
+		put(player, net.minecraft.world.entity.LivingEntity.class, "equipment", equipment);
+		put(player, net.minecraft.world.entity.LivingEntity.class, "activeEffects", new java.util.HashMap<>());
+		put(player, Entity.class, "blockPosition", BlockPos.containing(HERE));
 		put(player, Entity.class, "position", HERE);
 		put(player, Entity.class, "bb", new AABB(HERE.x - 0.3D, HERE.y, HERE.z - 0.3D, HERE.x + 0.3D, HERE.y + 1.8D, HERE.z + 0.3D));
 		Field grounded = Entity.class.getDeclaredField("onGround");
@@ -197,6 +302,7 @@ public final class TravelStallTickVerification {
 		@Override public FoodData getFoodData() { return food; }
 		@Override public float getHealth() { return 20.0F; }
 		@Override public boolean isAlive() { return true; }
+		@Override public boolean isDescending() { return false; }
 		@Override public boolean isFallFlying() { return false; }
 		@Override public boolean isInWater() { return false; }
 		@Override public double blockInteractionRange() { return 4.5D; }
@@ -213,7 +319,22 @@ public final class TravelStallTickVerification {
 		/** Bamboo stalks from the ground up to 3 high at 1,64,0 and 2,64,0, east of the feet on the way to the target. */
 		static boolean bambooEast;
 
+		/** The game's chunks, when the ground is being made; from this chunk x on it is unfinished. */
+		static StallChunks chunks;
+		static final net.minecraft.core.RegistryAccess registries = new net.minecraft.core.RegistryAccess.ImmutableRegistryAccess(List.of(
+				new net.minecraft.core.MappedRegistry<>(net.minecraft.core.registries.Registries.ENCHANTMENT, com.mojang.serialization.Lifecycle.stable()).freeze()));
+		static int unfinishedFrom = Integer.MAX_VALUE;
+		@Override public net.minecraft.server.level.ServerChunkCache getChunkSource() { return chunks; }
+		@Override public boolean hasChunk(int x, int z) { return true; }
+		@Override public long getGameTime() { return 0L; }
+		@Override public net.minecraft.core.RegistryAccess registryAccess() { return registries; }
+		@Override public int getMaxY() { return 319; }
+		@Override public net.minecraft.world.level.block.entity.BlockEntity getBlockEntity(BlockPos position) { return null; }
+		@Override public List<Entity> getEntities(Entity except, AABB bounds, java.util.function.Predicate<? super Entity> predicate) { return List.of(); }
+		@Override public boolean hasChunkAt(BlockPos position) { return true; }
+
 		@Override public BlockState getBlockState(BlockPos position) {
+			if (position.getX() >> 4 >= unfinishedFrom) throw new AssertionError("the trip waited for unfinished ground at " + position);
 			if (bambooEast && position.getZ() == 0 && (position.getX() == 1 || position.getX() == 2) && position.getY() >= 64 && position.getY() <= 66)
 				return Blocks.BAMBOO.defaultBlockState();
 			return position.getY() < 64 ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
@@ -224,5 +345,22 @@ public final class TravelStallTickVerification {
 		public <T extends Entity> List<T> getEntitiesOfClass(Class<T> type, AABB bounds, java.util.function.Predicate<? super T> predicate) {
 			return List.of();
 		}
+	}
+
+	private static final class StallChunks extends dev.agaminggod.mineagen.compat.TestChunkCacheBase {
+		private StallChunks() { super(); }
+		@Override public net.minecraft.world.level.chunk.LevelChunk getChunkNow(int x, int z) {
+			if (x >= StallLevel.unfinishedFrom) return null;
+			try {
+				return (StallChunk) unsafe.allocateInstance(StallChunk.class);
+			} catch (InstantiationException failure) {
+				throw new AssertionError(failure);
+			}
+		}
+	}
+
+	private static final class StallChunk extends net.minecraft.world.level.chunk.LevelChunk {
+		private StallChunk() { super(null, null); }
+		@Override public BlockState getBlockState(BlockPos position) { return position.getY() < 64 ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState(); }
 	}
 }

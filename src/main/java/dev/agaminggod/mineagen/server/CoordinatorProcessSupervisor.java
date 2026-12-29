@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import dev.agaminggod.mineagen.agent.AgentConstants;
 import dev.agaminggod.mineagen.server.voice.SpeechReceiver;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonObject;
@@ -39,6 +40,8 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	private static final String FISH_API_KEY_FILE = "runtime/fish-api-key.txt";
 	private static final long DEPENDENCY_RECHECK_MS = 5_000L;
 	private static final long DEPENDENCY_MONITOR_INTERVAL_MS = 1_000L;
+	/** One for the files our own install wrote, one for an edit that lands meanwhile; the next check takes anything later. */
+	private static final int MAX_RESOLVES_AFTER_OWN_INSTALL = 2;
 	private static final long AUTHENTICATION_TIMEOUT_MS = 15_000L;
 	/** On boat the first bridge connection waits for a machine to start and the coordinator to be installed on it. */
 	private static final long BOAT_AUTHENTICATION_TIMEOUT_MS = 300_000L;
@@ -70,6 +73,10 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	private final CoordinatorProcessOwnership.SupervisorIdentity supervisorIdentity =
 			CoordinatorProcessOwnership.SupervisorIdentity.create();
 	private final long createdAtEpochMs;
+	/** Read from the settings file by the maintenance worker, never by the game's own thread. */
+	private volatile int agentLimit = AgentConstants.DEFAULT_AGENT_LIMIT;
+	private boolean settingsRefused;
+	private String settingsMistakeTold;
 	private final CoordinatorLaunchPolicy.RestartBudget restartBudget = new CoordinatorLaunchPolicy.RestartBudget();
 	private final ConcurrentLinkedQueue<MaintenanceResult> maintenanceResults = new ConcurrentLinkedQueue<>();
 	private final AtomicLong dependencyWakeGeneration = new AtomicLong();
@@ -333,7 +340,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 
 	private sealed interface MaintenanceResult permits DependencyMaintenanceResult,
 			DependencyFingerprintChanged, LaunchMaintenanceResult, TerminationMaintenanceResult,
-			PromotionMaintenanceResult, RollbackMaintenanceResult {
+			PromotionMaintenanceResult, RollbackMaintenanceResult, SettingsMistakeRead {
 	}
 
 	private record DependencyMaintenanceResult(
@@ -349,6 +356,10 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	}
 
 	private record DependencyFingerprintChanged(long generation) implements MaintenanceResult {
+	}
+
+	/** Why the coordinator refused the settings file; null when its log does not say. */
+	private record SettingsMistakeRead(String reason) implements MaintenanceResult {
 	}
 
 	private record LaunchMaintenanceResult(
@@ -581,6 +592,15 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 		return failureCode;
 	}
 
+	synchronized String failureMessage() {
+		return failureMessage;
+	}
+
+	/** The most agents the owner's settings file allows. */
+	int agentLimit() {
+		return agentLimit;
+	}
+
 	synchronized long bridgeRevision() {
 		return bridgeRevision;
 	}
@@ -700,10 +720,15 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			}
 			exitNoticedChild = null;
 			exitNoticedEpochMs = 0L;
+			boolean refusedSettings = exited.exitCode().orElse(0) == SETTINGS_INVALID_EXIT_CODE;
 			boolean startupCrash = candidateStartupCrash(exited.exitCode(), coordinatorReconciled);
 			queueTermination(detachChild());
-			// A candidate that crashes on its own is defective even before ready; signal/OOM kills and late deaths stay retryable.
-			recordFailure(now, "COORDINATOR_EXITED", "Coordinator process exited unexpectedly", "process", startupCrash);
+			if (refusedSettings) {
+				recordSettingsMistake(now);
+			} else {
+				// A candidate that crashes on its own is defective even before ready; signal/OOM kills and late deaths stay retryable.
+				recordFailure(now, "COORDINATOR_EXITED", "Coordinator process exited unexpectedly", "process", startupCrash);
+			}
 		}
 
 		if (child != null) {
@@ -891,6 +916,16 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			boolean fingerprintChanged
 	) {
 		nextDependencyCheckEpochMs = now + DEPENDENCY_RECHECK_MS;
+		if (child != null && runtime != null && SETTINGS_INVALID.equals(resolution.failureCode())) {
+			// Often a file caught half saved. The running AI has the settings from before; a correct file restarts it as any change does.
+			if (!Objects.equals(settingsMistakeTold, resolution.failureMessage())) {
+				LOGGER.warn("Mineagen's settings file has a mistake: {}. The agents go on with the settings from before; correct {} and save it.",
+						resolution.failureMessage(), runtime.config());
+			}
+			settingsMistakeTold = resolution.failureMessage();
+			return false;
+		}
+		settingsMistakeTold = null;
 		PreparedRuntime previous = runtime;
 		runtime = resolution.runtime();
 		boolean launchMaterialChanged = previous != null && runtime != null && (
@@ -940,8 +975,9 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			return false;
 		}
 
-		if (restartBudget.exhausted() && child == null && (fingerprintChanged || launchMaterialChanged)) {
-			// The operator changed the runtime or config behind a crash loop: try it now, with a fresh budget.
+		if ((restartBudget.exhausted() || settingsRefused) && child == null && (fingerprintChanged || launchMaterialChanged)) {
+			// The operator changed the runtime or config behind a crash loop or a refused settings file: try it now, with a fresh budget.
+			settingsRefused = false;
 			restartBudget.resetAfterStability();
 			clearDiagnostic();
 			state = CoordinatorRecoveryState.STARTING;
@@ -975,6 +1011,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 		boolean cleanupComplete = orphanCleanupComplete;
 		maintenancePending = true;
 		String previousFingerprint = dependencyFingerprint;
+		boolean wasReady = configured();
 		long scheduledCheck = nextDependencyCheckEpochMs;
 		long submittedWakeGeneration = dependencyWakeGeneration.get();
 		submitMaintenance(() -> {
@@ -982,7 +1019,8 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			boolean reapRequired = !cleanupComplete
 					|| cleanupRoots.stream().anyMatch(root -> !rootsAlreadyReaped.contains(root));
 			String currentFingerprint = safeFingerprint();
-			dependencyChangeMonitor.observeSubmittedFingerprint(safeMonitorFingerprint(currentFingerprint));
+			String watchedFiles = safeMonitorFingerprint(currentFingerprint);
+			dependencyChangeMonitor.observeSubmittedFingerprint(watchedFiles);
 			boolean changed = !Objects.equals(previousFingerprint, currentFingerprint);
 			long checkedAt = now();
 			if (!force && !reapRequired && !changed && checkedAt < scheduledCheck) {
@@ -1022,6 +1060,20 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 				}
 			}
 			DependencyResolution resolution = resolveDependencies(currentFingerprint);
+			// Installing changes the watched files. Taken for somebody's edit, that would stop the coordinator just started and
+			// start it again. So resolve once more against the files as they are now: an edit made during the install is read too.
+			// The cheap watch is taken before the full fingerprint, so an edit after either still wakes the next check.
+			boolean mayHaveInstalled = changed || !wasReady;
+			for (int again = 0; mayHaveInstalled && again < MAX_RESOLVES_AFTER_OWN_INSTALL && resolution.ready() && !stopped; again++) {
+				String watchedNow = safeMonitorFingerprint();
+				if (watchedNow.equals(watchedFiles)) break;
+				watchedFiles = watchedNow;
+				dependencyChangeMonitor.acceptOwnedFingerprint(watchedNow);
+				String settled = safeFingerprint();
+				changed |= !settled.equals(currentFingerprint);
+				currentFingerprint = settled;
+				resolution = resolveDependencies(settled);
+			}
 			// Asked again: getting the settings ready can have installed the AI side in a new place.
 			publishMaintenanceResult(new DependencyMaintenanceResult(
 				currentFingerprint, resolution, changed, initial, reaped,
@@ -1147,6 +1199,10 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 				nextDependencyCheckEpochMs = 0L;
 				continue;
 			}
+			if (result instanceof SettingsMistakeRead mistake) {
+				if (settingsRefused && child == null) showSettingsMistake(mistake.reason());
+				continue;
+			}
 			maintenancePending = false;
 			if (result instanceof DependencyMaintenanceResult dependency) {
 				dependencyFingerprint = dependency.fingerprint();
@@ -1252,7 +1308,9 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	private DependencyResolution resolveDependencies(String fingerprint) {
 		try {
 			DependencyResolution resolution = dependencyResolver.resolve(fingerprint);
-			return Objects.requireNonNull(resolution, "dependency resolution must not be null");
+			Objects.requireNonNull(resolution, "dependency resolution must not be null");
+			if (resolution.runtime() != null) agentLimit = DefaultDependencyResolver.agentLimit(resolution.runtime().config());
+			return resolution;
 		} catch (RuntimeException exception) {
 			return DependencyResolution.blocked(
 					"COORDINATOR_STARTUP_INVALID",
@@ -1329,7 +1387,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 				prepared.coordinatorRoot(),
 				environment,
 				logs.resolve("mineagen-coordinator.log"),
-				logs.resolve("mineagen-coordinator-error.log"),
+				gameDirectory.resolve(COORDINATOR_ERROR_LOG),
 				prepared.root(),
 				prepared.main(),
 				prepared.generationId(),
@@ -1381,6 +1439,57 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 		failingBoundary = boundary;
 	}
 
+	/**
+	 * The coordinator read the owner's settings file and refused it. That is no crash: the version is not blamed, the restart budget
+	 * is kept, and only a changed file (or the slow probe) starts it again.
+	 */
+	private void recordSettingsMistake(long now) {
+		candidateAttemptQualified = false;
+		settingsRefused = true;
+		state = CoordinatorRecoveryState.BACKOFF;
+		nextRetryEpochMs = now + CoordinatorLaunchPolicy.EXHAUSTED_RETRY_MS;
+		processStartedEpochMs = 0L;
+		authenticationDeadlineEpochMs = 0L;
+		reconnectDeadlineEpochMs = 0L;
+		statusRecoveryDeadlineEpochMs = 0L;
+		authenticatedSinceEpochMs = 0L;
+		coordinatorReconciled = false;
+		stabilityCredited = false;
+		try {
+			maintenanceWorker.execute(() -> publishMaintenanceResult(
+					new SettingsMistakeRead(settingsMistakeIn(gameDirectory.resolve(COORDINATOR_ERROR_LOG)))));
+		} catch (RuntimeException unavailable) {
+			showSettingsMistake(null);
+		}
+	}
+
+	private void showSettingsMistake(String reason) {
+		setDiagnostic(SETTINGS_INVALID, reason == null ? "the reason is in " + COORDINATOR_ERROR_LOG : reason, "settings_file");
+	}
+
+	/** The reason in the coordinator's last refusal, which it writes just before it ends; null when the log does not have one. */
+	static String settingsMistakeIn(Path errorLog) {
+		try (var log = java.nio.channels.FileChannel.open(errorLog, java.nio.file.StandardOpenOption.READ)) {
+			long start = Math.max(0L, log.size() - SETTINGS_LOG_TAIL_BYTES);
+			var tail = java.nio.ByteBuffer.allocate((int) (log.size() - start));
+			while (tail.hasRemaining() && log.read(tail, start + tail.position()) >= 0) { }
+			String text = new String(tail.array(), 0, tail.position(), StandardCharsets.UTF_8);
+			int at = text.lastIndexOf(SETTINGS_LOG_PREFIX);
+			if (at < 0) return null;
+			String reason = text.substring(at + SETTINGS_LOG_PREFIX.length()).lines().findFirst().orElse("")
+					.replaceFirst(" phase=startup$", "").strip();
+			return reason.isEmpty() ? null : reason;
+		} catch (IOException | RuntimeException unreadable) {
+			return null;
+		}
+	}
+
+	static final int SETTINGS_INVALID_EXIT_CODE = 78;
+	static final String SETTINGS_INVALID = "COORDINATOR_SETTINGS_INVALID";
+	static final String COORDINATOR_ERROR_LOG = "logs/mineagen-coordinator-error.log";
+	private static final String SETTINGS_LOG_PREFIX = "[dynamic-coordinator] " + SETTINGS_INVALID + ": ";
+	private static final int SETTINGS_LOG_TAIL_BYTES = 16_384;
+
 	static final String RESTART_EXHAUSTED = "COORDINATOR_RESTART_EXHAUSTED";
 
 	static final long EXIT_CODE_WAIT_MS = 6_000L;
@@ -1407,7 +1516,10 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 		failureCode = code;
 		failureMessage = message;
 		failingBoundary = boundary;
-		if (changed && code != null) {
+		if (changed && SETTINGS_INVALID.equals(code)) {
+			LOGGER.error("Mineagen's settings file has a mistake, so no agent can think: {}. Correct {} and save it; Mineagen reads it again by itself.",
+					message, runtime == null ? "mineagen-runtime/runtime/dynamic-agents.json" : runtime.config());
+		} else if (changed && code != null) {
 			LOGGER.warn("Mineagen coordinator recovering [{}] at {}: {}", code, boundary,
 					message == null ? "retry scheduled" : message);
 		}
@@ -1643,7 +1755,15 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 				&& Files.isRegularFile(candidate.resolve("runtime/dynamic-agents.json"));
 	}
 
+	/** The settings file cannot be used as the owner wrote it; the message is the reason in their words. */
+	static final class SettingsMistake extends IOException {
+		SettingsMistake(String reason) {
+			super(reason);
+		}
+	}
+
 	private static String dependencyFailureCode(IOException failure) {
+		if (failure instanceof SettingsMistake) return SETTINGS_INVALID;
 		String message = Objects.toString(failure.getMessage(), "").toLowerCase(java.util.Locale.ROOT);
 		if (message.contains("secret")) return "BRIDGE_SECRET_INVALID";
 		if (message.contains("config")) return "COORDINATOR_CONFIG_INVALID";
@@ -2205,6 +2325,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			values.add(fileStamp(root.resolve("runtime/bridge-secret.txt")));
 			values.add(fileStamp(root.resolve("runtime/voice-secret.txt")));
 			values.add(fileStamp(bundledNode(root)));
+			for (Path place : NodeRuntimeLocator.placesInUse(root)) values.add(fileStamp(place) + SystemOwnedFile.standing(place));
 			String explicit = System.getProperty(NodeRuntimeLocator.PROPERTY);
 			if (explicit != null && !explicit.isBlank()) {
 				try {
@@ -2242,6 +2363,10 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			appendFingerprintValue(token, fileStamp(monitoredRoot.resolve("runtime/bridge-secret.txt")));
 			appendFingerprintValue(token, fileStamp(monitoredRoot.resolve("runtime/voice-secret.txt")));
 			appendFingerprintValue(token, fileStamp(bundledNode(monitoredRoot)));
+			// Who may change it counts too: rights can change without the file changing, and a restart after a crash asks nothing else.
+			for (Path place : NodeRuntimeLocator.placesInUse(monitoredRoot)) {
+				appendFingerprintValue(token, fileStamp(place) + SystemOwnedFile.standing(place));
+			}
 			if (!explicitNode.isBlank()) {
 				try {
 					appendFingerprintValue(token, fileStamp(Path.of(explicitNode)));
@@ -2456,13 +2581,34 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			}
 		}
 
-		private static void validateConfig(Path config) throws IOException {
+		static void validateConfig(Path config) throws IOException {
 			try {
 				if (!JsonParser.parseString(Files.readString(config, StandardCharsets.UTF_8)).isJsonObject()) {
-					throw new IOException("Coordinator config must be a JSON object");
+					throw new SettingsMistake("the file must hold one { ... } object");
 				}
 			} catch (com.google.gson.JsonParseException invalid) {
-				throw new IOException("Coordinator config is invalid JSON", invalid);
+				// Only the place: the parser's own words can quote the file, and the file can hold a secret.
+				var place = JSON_PLACE.matcher(Objects.toString(invalid.getMessage(), ""));
+				throw new SettingsMistake("the file is not valid JSON"
+						+ (place.find() ? " at line " + place.group(1) + " column " + place.group(2) : ""));
+			}
+			try {
+				bridgePort(config);
+			} catch (IllegalArgumentException invalid) {
+				throw new SettingsMistake("bridge.port must be a whole number from 1024 to 65535");
+			}
+		}
+
+		private static final java.util.regex.Pattern JSON_PLACE = java.util.regex.Pattern.compile("at line (\\d+) column (\\d+)");
+
+		/** {@code limits.agentCap}, or the game's own limit when the file has none that can be used. */
+		static int agentLimit(Path config) {
+			try {
+				int limit = JsonParser.parseString(Files.readString(config, StandardCharsets.UTF_8)).getAsJsonObject()
+						.getAsJsonObject("limits").get("agentCap").getAsBigDecimal().intValueExact();
+				return limit < 1 ? AgentConstants.DEFAULT_AGENT_LIMIT : Math.min(limit, AgentConstants.DEFAULT_AGENT_LIMIT);
+			} catch (IOException | RuntimeException unusable) {
+				return AgentConstants.DEFAULT_AGENT_LIMIT;
 			}
 		}
 

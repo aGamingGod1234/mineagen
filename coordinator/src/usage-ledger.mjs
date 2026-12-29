@@ -218,6 +218,14 @@ export class UsageLedger {
 		return now + (code === 'RATE_LIMITED' ? BLOCKED_PROBE_MS.rateLimited : BLOCKED_PROBE_MS.signedOut);
 	}
 
+	/** When the last of the used-up windows resets, or null when none is known to be used up. */
+	usedUpUntil(provider, now = this.#now()) {
+		const resets = [...(this.#accounts.get(provider)?.windows.values() ?? [])]
+			.filter((window) => window.usedPercent >= 100 && Number.isFinite(window.resetsAt) && window.resetsAt > now)
+			.map((window) => window.resetsAt);
+		return resets.length === 0 ? null : Math.max(...resets);
+	}
+
 	/**
 	 * The provider now runs on another sign-in (account failover): the old account's windows, credits, rate-limit times and
 	 * expired login describe that account, not this one, so they are dropped until the new account reports its own.
