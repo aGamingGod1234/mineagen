@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { applyQualitySetup, activateQualitySetup } from '../../coordinator/src/benchmark/quality-scenarios.mjs';
 import { boot, unshownTickRate } from './watch-replay.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
-import { damageCounter, recordDamageEvidence, deathCounter, recordDeathEvidence } from './lib/damage-counter.mjs';
+import { damageCounter, recordDamageEvidence, deathCounter, recordDeathEvidence, requiredDeathCount } from './lib/damage-counter.mjs';
 
 // This room lights the frame by hand from the result text, so cast_obsidian must leave it unlit.
 process.env.MINEAGEN_BUILD_CAST_INSTEAD ??= 'off';
@@ -223,7 +223,7 @@ try {
 		result.nether = /the_nether/.test(result.dimension);
 		result.seconds = Math.round((now() - t0) / 1000);
 		result.inWindow = result.nether && result.seconds <= WINDOW / 1000 + 30;
-		result.deaths = count(await s.command(`scoreboard players get ${AGENT} probeDeaths`)) || Number(/has (\d+)/.exec(String(await s.command(`scoreboard players get ${AGENT} probeDeaths`)))?.[1] ?? 0);
+		result.deaths = await requiredDeathCount(text => s.command(text), AGENT, { objective: 'probeDeaths', unsetIsZero: true });
 		result.ok = result.nether && result.inWindow;
 	} else {
 		// The model names a pool it has seen: turn toward it first, as a player would before choosing the spot.

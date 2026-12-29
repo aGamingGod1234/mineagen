@@ -17,7 +17,7 @@ public final class CommandVoice {
 
 	/** The agent a command was about: the name above its head, the one /mineagen accepts, and what it is doing. */
 	public record Who(String name, String typed, AgentLifecycleState state) {
-		static Who of(String displayName, AgentRecord record) {
+		public static Who of(String displayName, AgentRecord record) {
 			return new Who(displayName, record.profile().userName().orElse(record.agentId().shortValue()), record.state());
 		}
 	}
@@ -34,8 +34,10 @@ public final class CommandVoice {
 			case "AMBIGUOUS_AGENT" -> "More than one agent matches " + named(message) + ". Press Tab to pick the one you mean.";
 			case "AUTOMATION_UNAVAILABLE", "COORDINATOR_DISCONNECTED" -> asleep(message);
 			case "MODEL_CATALOG_UNAVAILABLE" -> "Mineagen is still checking which AIs you can use. Try again in a few seconds.";
-			case "UNSUPPORTED_MODEL_PROFILE" -> "You can't use that AI and thinking level here. Press Tab to see the AIs, or pick one in the control center.";
-			case "AGENT_LIMIT_REACHED" -> "Your world is full of agents already" + limit(message, " (%s is the most)") + ". Remove one to make room.";
+			case "UNSUPPORTED_MODEL_PROFILE" -> message.contains("(provider profiles: 0)")
+					? "That AI isn't ready on the computer running this world. Press G to open the control center and sign in."
+					: "You can't use that AI and thinking level here. Press Tab to see the AIs, or pick one in the control center.";
+			case "AGENT_LIMIT_REACHED" -> "Your world is full of agents already" + limit(message, " (%s is the most)") + ". Type /mineagen remove and a name to make room.";
 			case "AGENT_NAME_ALLOCATION_EXHAUSTED" -> "Mineagen couldn't find a free name for that agent. Give it a name of your own.";
 			case "INVALID_TRANSITION" -> cannotNow(message, who, name, typed);
 			case "NO_CURRENT_GOAL", "TERMINAL_GOAL" -> name + " doesn't have a task right now.";
@@ -107,6 +109,43 @@ public final class CommandVoice {
 
 	static String creating(Who who) { return who.name() + " is on the way. You can give it a task as soon as it joins."; }
 
+	/** Chat only: the control center has its own box and buttons for this. {@code offline} is why no agent can think, or empty. */
+	static String createdInChat(Who who, String offline) {
+		if (!offline.isEmpty() && !offline.equals(AgentControlSnapshot.STATUS_CONNECTING)) {
+			return who.name() + " is on the way, but it will only stand there. " + asleep(offline);
+		}
+		return who.name() + " is on the way. When it joins, type /mineagen start " + who.typed() + " and a task, or talk to it with /msg "
+				+ who.typed() + ".";
+	}
+
+	/** Nobody chose the AI, so they hear which one it is when it isn't the usual one. */
+	static String otherBrain(String provider) {
+		return "Codex isn't ready here, so this agent uses " + (provider.equals("claude") ? "Claude" : provider) + ".";
+	}
+
+	/** Typed alone, /mineagen says how to begin. Without cheats the other commands don't even exist for that player. */
+	static String howToBegin(boolean mayControl, boolean dedicated, boolean anyAgents) {
+		if (!mayControl) {
+			return dedicated ? "Only this server's operators can create agents and give them tasks. You can talk to an agent with /msg and its name."
+					: "Cheats are off for you in this world, so you can't create agents or give them tasks. Press G to see what to do.";
+		}
+		return anyAgents ? "Type /mineagen start, an agent's name and a task. /mineagen list shows who's here. G opens the control center."
+				: "Type /mineagen summon to bring an agent into your world, then /mineagen start, its name and a task. G opens the control center.";
+	}
+
+	/** The AI has read the task and Minecraft can check it. */
+	public static String taken(String name, boolean queued, String task) {
+		return name + (queued ? " will do this next: " : " has started: ") + task;
+	}
+
+	/** Minecraft announces the death, but nobody says that an agent without a task stays dead. */
+	static String waitsDead(Who who) { return who.name() + " stays dead until you bring it back. Type /mineagen respawn " + who.typed() + "."; }
+
+	/** Chat only: the control center has a button for this. */
+	static String howToGoOn(Who who) {
+		return who.state() == AgentLifecycleState.PAUSED ? " Type /mineagen resume " + who.typed() + " to let it go on." : "";
+	}
+
 	static String transition(String operation, Who who, boolean changed, int waiting) {
 		String name = who.name();
 		if (who.state() == AgentLifecycleState.DEAD && (operation.equals("stop") || operation.equals("steer"))) {
@@ -124,12 +163,12 @@ public final class CommandVoice {
 	}
 
 	/** The coordinator still has to read the task, so this promises a try and not a start. */
-	static String reading(String operation, Who who) {
+	public static String reading(String operation, Who who) {
 		return who.name() + " is reading your task first, then it'll " + (operation.equals("queue") ? "go on its list." : "get going.");
 	}
 
 	/** The player's OK is only part of some tasks, and the server still checks the rest. */
-	static String confirmed(Who who) { return "You've agreed that " + who.name() + " is done. Its task only ends if nothing else is missing."; }
+	public static String confirmed(Who who) { return "You've agreed that " + who.name() + " is done. Its task only ends if nothing else is missing."; }
 
 	static String removed(Who who) { return who.name() + " has left your world."; }
 
@@ -148,7 +187,7 @@ public final class CommandVoice {
 			case ACTING -> " is working.";
 			case PAUSED -> " is paused.";
 			case COMPLETED -> " is done.";
-			case ERROR -> " needs you.";
+			case ERROR -> " couldn't go on. Type /mineagen start " + who.typed() + " and a task to get it going again.";
 			case DEAD -> " is dead.";
 			case DISCONNECTED -> " is away: its AI can't be reached.";
 		};

@@ -411,6 +411,10 @@ def coreVerificationClassFile = layout.buildDirectory.file(
 	"classes/java/test/${coreVerificationMainClass.replace('.', '/')}.class"
 )
 
+// Without a limit each check may grow to a quarter of the computer's memory, and several run at once beside the Gradle daemon.
+// By name, because the game's own run tasks are JavaExec tasks too. The verifyClientAwt tasks set a smaller limit themselves.
+tasks.withType(JavaExec).named { it ==~ /(verify(?!ClientAwt)|export).*|checkSwitchFiles/ }.configureEach { maxHeapSize = '512m' }
+
 // A switch file that is missing or cannot be read stops the build here, so no such jar is made.
 def checkSwitchFiles = tasks.register('checkSwitchFiles', JavaExec) {
 	dependsOn tasks.named('compileJava'), joinSwitchFiles

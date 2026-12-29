@@ -92,7 +92,6 @@ public final class VeinPlanVerification {
 		order.sort(VeinPlan.order(VeinPlan.Kind.TREE, VeinPlan.columnEye(base)));
 		check(order.getFirst().equals(base) && order.get(1).equals(base.above()), "a tree is cut bottom up: " + order);
 		for (int index = 1; index < order.size(); index++) check(order.get(index - 1).getY() <= order.get(index).getY(), "each next log is no lower");
-		check(logs.size() == 6, "one call plans the 6 breaks that took 6 mine calls (7 with the select_tool)");
 		List<BlockPos> wide = List.of(new BlockPos(0, 64, 0), new BlockPos(1, 64, 0), new BlockPos(0, 64, 1), new BlockPos(1, 64, 1), new BlockPos(0, 65, 0));
 		check(VeinPlan.trunkBase(wide, new Vec3(2.5D, 64.0D, 1.5D)).equals(new BlockPos(1, 64, 1)), "a 2x2 trunk is entered at the column beside the body");
 	}

@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.server.runtime.reflex.EscapeMoves;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -808,7 +809,7 @@ public final class ServerEscapeController implements ServerController {
 	}
 
 	private static boolean standable(Level level, BlockPos feet) {
-		if (!level.isLoaded(feet)) return false;
+		if (!ReadyChunks.ready(level, feet)) return false;
 		BlockPos floor = feet.below();
 		BlockState below = level.getBlockState(floor);
 		if (!below.getFluidState().isEmpty() || !below.isFaceSturdy(level, floor, Direction.UP) || below.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)) return false;
@@ -827,7 +828,8 @@ public final class ServerEscapeController implements ServerController {
 	}
 
 	private static boolean solid(Level level, BlockPos cell) {
-		return !level.getBlockState(cell).getCollisionShape(level, cell).isEmpty();
+		// Ground still being made counts as open: no wall is claimed there, and the game does not stop to make it.
+		return ReadyChunks.ready(level, cell) && !level.getBlockState(cell).getCollisionShape(level, cell).isEmpty();
 	}
 
 	/** A dry cell whose side touches the body's own water (at its feet or a block below). */
@@ -854,7 +856,7 @@ public final class ServerEscapeController implements ServerController {
 				if (Math.abs(next.getX() - at.getX()) > SHORE_RADIUS + 1 || Math.abs(next.getZ() - at.getZ()) > SHORE_RADIUS + 1
 						|| next.getY() < at.getY() - SHORE_BELOW - 1 || next.getY() > at.getY() + SHORE_ABOVE + 1) continue;
 				// A waterlogged slab, stair or fence holds water but blocks the body.
-				if (!pool.contains(next) && level.isLoaded(next) && level.getFluidState(next).is(net.minecraft.tags.FluidTags.WATER)
+				if (!pool.contains(next) && ReadyChunks.ready(level, next) && level.getFluidState(next).is(net.minecraft.tags.FluidTags.WATER)
 						&& level.getBlockState(next).getCollisionShape(level, next).isEmpty()) {
 					pool.add(next);
 					queue.add(next);

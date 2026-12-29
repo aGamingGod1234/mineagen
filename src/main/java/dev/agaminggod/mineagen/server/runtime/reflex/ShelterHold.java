@@ -1,7 +1,9 @@
 package dev.agaminggod.mineagen.server.runtime.reflex;
 
 import dev.agaminggod.mineagen.protocol.ActionType;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
+import dev.agaminggod.mineagen.world.LoadedKinds;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -56,8 +58,29 @@ final class ShelterHold {
 	}
 
 	static boolean shooterSees(ServerPlayer player) {
-		return !shooters(player).isEmpty();
+		return hunted(player) && !shooters(player).isEmpty();
 	}
+
+	/** Whether any ranged mob in the level is after the body: one pass over the level a tick, instead of a search round every body. */
+	private static boolean hunted(ServerPlayer player) {
+		long tick = player.level().getGameTime();
+		Hunted known = HUNTED.get(player.level());
+		if (known == null || known.tick() != tick) {
+			// Ids, so no departed body is kept; shooters checks the target itself.
+			var bodies = new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
+			Iterable<net.minecraft.world.entity.Entity> mobs = LoadedKinds.all(player.level(), Mob.class);
+			for (net.minecraft.world.entity.Entity entity : mobs == null ? player.level().getAllEntities() : mobs) {
+				if (entity instanceof Mob mob && mob.getTarget() instanceof ServerPlayer target && ThreatPerception.isRanged(mob)) bodies.add(target.getId());
+			}
+			HUNTED.put(player.level(), known = new Hunted(tick, bodies));
+		}
+		return known.bodies().contains(player.getId());
+	}
+
+	private record Hunted(long tick, it.unimi.dsi.fastutil.ints.IntSet bodies) { }
+
+	private static final java.util.Map<net.minecraft.server.level.ServerLevel, Hunted> HUNTED =
+			WorldMemory.perWorld(new java.util.IdentityHashMap<>());
 
 	/** The ranged hostiles within {@link #SHOOTER_RANGE} after the body with it in sight, nearest first. */
 	static List<Mob> shooters(ServerPlayer player) {

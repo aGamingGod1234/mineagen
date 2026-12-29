@@ -23,6 +23,11 @@ public final class TestCompat {
 	private TestCompat() {
 	}
 
+	/** Checks of code that only some targets have. */
+	public static int verifyTarget() {
+		return 0;
+	}
+
 	public static CommandSourceStack commandSource(CommandSource source, Vec3 position, Vec2 rotation, ServerLevel level, PermissionSet permissions, Component name) {
 		return new CommandSourceStack(source, position, rotation, level, permissions, name.getString(), name, null, null);
 	}

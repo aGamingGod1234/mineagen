@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.perception;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.server.WorldMemory;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import dev.agaminggod.mineagen.world.WorldMutationRevisionAccess;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -289,7 +290,7 @@ public final class HearingPerception {
 		for (int index = 0; index < samples; index++) {
 			sample.set(BlockPos.containing(player.getX() + listener.random.nextInt(span) - extent,
 					player.getEyeY() + listener.random.nextInt(span) - extent, player.getZ() + listener.random.nextInt(span) - extent));
-			if (!level.hasChunkAt(sample)) continue;
+			if (!ReadyChunks.ready(level, sample)) continue;
 			int sky = level.getBrightness(LightLayer.SKY, sample);
 			int block = sky > 0 ? 0 : level.getBrightness(LightLayer.BLOCK, sample);
 			if (listener.moodStep(sky, block, mood.tickDelay(), ticksPerSample)) {
