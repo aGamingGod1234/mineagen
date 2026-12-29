@@ -14,6 +14,10 @@ public interface ServerController {
 	default void resumed(ServerPlayer player) {
 	}
 
+	/** Begun again with what is left of the same order ({@link CarryOnController}): takes over what {@code before} learnt on it. */
+	default void goesOnFrom(ServerController before) {
+	}
+
 	enum State {
 		RUNNING,
 		SUCCEEDED,

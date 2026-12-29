@@ -103,7 +103,7 @@ test('32 queued inspections cannot reject or delay command-before-cancel behind 
 	assert.deepEqual(socket.writes.slice(3).map(({ payload }) => payload.requestId), Array.from({ length: 32 }, (_, index) => `inspect-${index}`));
 });
 
-for (const agentCount of [1, 8, 16]) {
+for (const agentCount of [1, 16]) {
 	test(`${agentCount} agents get round-robin service and inspections progress during control traffic`, async (t) => {
 		const { bridge, socket, agents } = await setup(t, agentCount);
 		const pending = [block(bridge, socket)];

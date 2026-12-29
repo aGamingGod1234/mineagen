@@ -49,14 +49,15 @@ export async function scriptsOf(files) {
 	}
 	return [...seen];
 }
-/** One side's code, as the machine unpacks it: the commit's own, with this checkout's copy of the test and the side's settings laid over it. */
-export async function packCode(commit, to, { switches, ...side }) {
+/** One side's code, as the machine unpacks it: the commit's own, with this checkout's copy of the test and the side's settings laid over it. `asWritten` is a file that comes along as as-written.mjs. */
+export async function packCode(commit, to, { switches, asWritten, ...side }) {
 	const work = await mkdtemp(path.join(os.tmpdir(), 'compare-places-'));
 	try {
 		const has = BUNDLE_PATHS.filter(name => { try { git('cat-file', '-e', `${commit}:${name}`); return true; } catch { return false; } });
 		execFileSync('tar', ['x', '-C', work], { input: execFileSync('git', ['-C', root, 'archive', commit, ...has], { maxBuffer: 1 << 29 }) });
 		for (const file of await scriptsOf(TOOL)) { await mkdir(path.dirname(path.join(work, file)), { recursive: true }); await cp(path.join(root, file), path.join(work, file)); }
-		await writeFile(path.join(work, 'side.json'), JSON.stringify({ ...side, env: await switchEnv(work, side.name, switches) }));
+		if (asWritten) await cp(asWritten, path.join(work, 'as-written.mjs'));
+		await writeFile(path.join(work, 'side.json'), JSON.stringify({ ...side, ...(asWritten ? { asWritten: true } : {}), env: await switchEnv(work, side.name, switches) }));
 		execFileSync('tar', ['czf', to, '-C', work, '.']);
 	} finally { await rm(work, { recursive: true, force: true }); }
 }

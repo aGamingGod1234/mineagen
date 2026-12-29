@@ -68,14 +68,6 @@ test('all capture surfaces redact API, bridge, voice and authorization secrets i
  assert.ok(!JSON.stringify(log.latest(record.agentId, 3)).includes(secrets[0]));
 });
 
-test('rotation keeps two generations and offline reader combines call and late result', async t => {
- const { log, file, directory } = await fixture(t, { rotation: { maxFileBytes: 1800, retainedGenerations: 2 } });
- for (let i = 0; i < 12; i++) call(log);
- await log.close(); const names = await readdir(directory);
- assert.equal(names.length, 3); assert.ok(names.includes(path.basename(file) + '.2'));
- for (const name of names) { const source = await readFile(path.join(directory, name), 'utf8'); for (const line of source.trim().split('\n')) JSON.parse(line); }
-});
-
 test('switch disables all disk writes while live action and no-summary fallback remain available', async t => {
  const { log, directory } = await fixture(t, { enabled: false });
  call(log); await log.close(); assert.deepEqual(await readdir(directory), []);

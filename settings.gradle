@@ -13,6 +13,9 @@ pluginManagement {
 	}
 }
 
+// CI and releases compile everything from source; only a developer's computer reuses compiled classes.
+buildCache { local { enabled = System.getenv('CI') == null } }
+
 rootProject.name = 'mineagen'
 include 'voice-addon'
 

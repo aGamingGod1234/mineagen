@@ -2,18 +2,19 @@ package dev.agaminggod.mineagen.server.perception;
 
 import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
+import static dev.agaminggod.mineagen.verification.Verify.deleteTree;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDeathSnapshot;
 import dev.agaminggod.mineagen.compat.TestDedicatedServerBase;
+import dev.agaminggod.mineagen.compat.TestServerLevelBase;
+import dev.agaminggod.mineagen.compat.TestServerPlayerBase;
 import dev.agaminggod.mineagen.server.perception.WalkedRoute.Point;
 import java.io.IOException;
-import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -25,11 +26,14 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 
@@ -55,7 +59,7 @@ public final class RememberedPlacesVerification {
 	public static int verify() {
 		try {
 			Path root = Files.createTempDirectory("mineagen-remembered-places");
-			Map<UUID, RouteMemory> before = new HashMap<>(players());
+			Map<UUID, RouteMemory> before = new HashMap<>(RouteMemory.PLAYERS);
 			Set<UUID> files = new HashSet<>(known());
 			Object folder = field("saved").get(null);
 			try {
@@ -65,17 +69,16 @@ public final class RememberedPlacesVerification {
 				for (String kind : new String[] { "death", "portal", "walk", "sight", "another world", "saved", "opened", "broken off", "disk full", "damaged" }) {
 					assertTrue(seen.getOrDefault(kind, 0) >= 5, "enough games with " + kind + ": " + seen);
 				}
-				return checks + caps(root.resolve("full"));
+				return checks + nearDeath(root.resolve("death")) + caps(root.resolve("full"));
 			} finally {
-				call("finishWrites");
-				players().clear();
-				players().putAll(before);
+				RouteMemory.finishWrites();
+				RouteMemory.PLAYERS.clear();
+				RouteMemory.PLAYERS.putAll(before);
 				known().clear();
 				known().addAll(files);
 				field("saved").set(null, folder);
-				try (var made = Files.walk(root)) {
-					for (Path file : made.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
-				}
+				server = null;
+				deleteTree(root);
 			}
 		} catch (ReflectiveOperationException | IOException exception) {
 			throw new AssertionError("the remembered places could not be played", exception);
@@ -158,7 +161,7 @@ public final class RememberedPlacesVerification {
 				else look(bot);
 				for (UUID each : event % 8 == 7 ? bots : List.of(bot)) checks += compare(each);
 			}
-			call("finishWrites");
+			RouteMemory.finishWrites();
 			return checks;
 		}
 
@@ -235,8 +238,8 @@ public final class RememberedPlacesVerification {
 
 		private void save() throws ReflectiveOperationException {
 			came("saved");
-			call("saveAll", server);
-			if (random.nextBoolean()) call("awaitWrites");
+			if (random.nextBoolean()) RouteMemory.worldSaved(server, true, false);
+			else RouteMemory.saveAll(RouteMemory.folder(server));
 			keep();
 		}
 
@@ -247,8 +250,8 @@ public final class RememberedPlacesVerification {
 
 		private void close() throws ReflectiveOperationException {
 			came("opened");
-			call("saveAll", server);
-			call("finishWrites");
+			RouteMemory.saveAll(RouteMemory.folder(server));
+			RouteMemory.finishWrites();
 			keep();
 			open(world, bots);
 		}
@@ -256,7 +259,7 @@ public final class RememberedPlacesVerification {
 		/** The computer goes off: only what was saved is left. */
 		private void breakOff() throws ReflectiveOperationException {
 			came("broken off");
-			call("finishWrites");
+			RouteMemory.finishWrites();
 			now = new HashMap<>();
 			saved.forEach((bot, known) -> now.put(bot, known.copy()));
 			open(world, bots);
@@ -265,14 +268,13 @@ public final class RememberedPlacesVerification {
 		/** Files cannot be written while something is in the way; the first save after that writes all of it. */
 		private void full() throws ReflectiveOperationException, IOException {
 			came("disk full");
-			call("finishWrites");
+			RouteMemory.finishWrites();
 			Path folder = RouteMemory.folder(server), aside = world.resolve("aside");
 			boolean was = Files.exists(folder);
 			if (was) Files.move(folder, aside);
 			else Files.createDirectories(folder.getParent());
 			Files.writeString(folder, "in the way");
-			call("saveAll", server);
-			call("awaitWrites");
+			RouteMemory.worldSaved(server, true, false);
 			Files.delete(folder);
 			if (was) Files.move(aside, folder);
 			if (random.nextBoolean()) breakOff();
@@ -299,8 +301,8 @@ public final class RememberedPlacesVerification {
 			open(world.resolve("other" + event), bots);
 			assertEquals("0 walked, died null", RouteMemory.of(body(bot, spot(NETHER))).facts(body(bot, spot(NETHER))).get("walkedCells").getAsInt() + " walked, died "
 					+ place(RouteMemory.of(body(bot, spot(NETHER))).write(), "death"), at("another world starts with nothing remembered"));
-			call("saveAll", server);
-			call("finishWrites");
+			RouteMemory.saveAll(RouteMemory.folder(server));
+			RouteMemory.finishWrites();
 			open(world, bots);
 		}
 
@@ -328,10 +330,6 @@ public final class RememberedPlacesVerification {
 			assertEquals(known.things, things, at("the things it saw"));
 
 			// What the AI is told, standing in the Nether.
-			if (known.death != null && known.death.dimension().equals(NETHER) && Math.abs(known.death.x() - here.x()) <= 12 && Math.abs(known.death.z() - here.z()) <= 12) {
-				// Close to where it died the real ground is looked at as well: out of reach here.
-				return 8;
-			}
 			JsonObject told = memory.facts(body);
 			assertEquals(known.walked.size(), told.get("walkedCells").getAsInt(), at("how many places it is told it walked"));
 			assertEquals(known.death, told.has("death") ? told(told.getAsJsonObject("death")) : null, at("where it is told it died"));
@@ -350,6 +348,39 @@ public final class RememberedPlacesVerification {
 			assertEquals(nearest, said, at("the nearest of each kind"));
 			return 14;
 		}
+	}
+
+	/** A respawned bot can approach the place from behind a wall. The drop may still be there. */
+	private static int nearDeath(Path world) throws ReflectiveOperationException, IOException {
+		Files.createDirectories(world);
+		UUID bot = new UUID(7L, 8L);
+		Point death = new Point(NETHER, 0, 70, 0);
+		open(world, List.of(bot));
+		RouteMemory.rememberPortal(bot, NETHER, 5, 70, 0);
+		RouteMemory.died(bot, new AgentDeathSnapshot("fell", NETHER, 0.5D, 70.0D, 0.5D,
+				Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), 1_000L));
+		checkDeathReport(bot, death);
+		RouteMemory.worldSaved(server, true, false);
+		open(world, List.of(bot));
+		checkDeathReport(bot, death);
+		return 16;
+	}
+
+	private static void checkDeathReport(UUID bot, Point death) throws ReflectiveOperationException {
+		ServerPlayer player = body(bot, new Point(NETHER, -3, 70, 0));
+		JsonObject facts = RouteMemory.of(player).facts(player);
+		JsonObject site = facts.getAsJsonObject("death");
+		assertTrue(site != null, "a death is reported on approaching the site");
+		assertEquals(death, told(site), "the bot is told where it died");
+		assertTrue(!facts.has("portal"), "the portal from the previous life is gone");
+		JsonObject hidden = site.getAsJsonObject("outOfSight");
+		assertTrue(hidden != null, "the bot is told about hidden ground near its death");
+		assertEquals(1, hidden.get("floorCells").getAsInt(), "one place a dropped item could land");
+		assertEquals(1, hidden.get("outOfSight").getAsInt(), "the wall hides that place");
+		JsonObject cell = hidden.getAsJsonArray("nearest").get(0).getAsJsonObject();
+		assertEquals(new BlockPos(death.x(), death.y(), death.z()),
+				new BlockPos(cell.get("x").getAsInt(), cell.get("y").getAsInt(), cell.get("z").getAsInt()), "where to look for drops");
+		assertEquals("minecraft:stone", cell.get("cover").getAsString(), "what blocks the view");
 	}
 
 	/** Only the newest of very many things are kept, as many as the file holds. */
@@ -373,8 +404,8 @@ public final class RememberedPlacesVerification {
 				RouteMemory.of(body).seen(body, one);
 			}
 		}
-		call("saveAll", server);
-		call("finishWrites");
+		RouteMemory.saveAll(RouteMemory.folder(server));
+		RouteMemory.finishWrites();
 		open(world, List.of(bot, bot));
 		List<Integer> kept = new ArrayList<>();
 		for (var value : RouteMemory.of(body).write().getAsJsonArray("resources")) kept.add(value.getAsJsonObject().get("x").getAsInt());
@@ -398,14 +429,14 @@ public final class RememberedPlacesVerification {
 	private static void open(Path world, List<UUID> everybody) throws ReflectiveOperationException {
 		server = (World) unsafe().allocateInstance(World.class);
 		server.folder = world;
-		players().clear();
+		RouteMemory.PLAYERS.clear();
 		known().clear();
 		((Map<?, ?>) field("ARRIVING").get(null)).clear();
 		UUID person = everybody.getLast();
 		RouteMemory.readBots(server, everybody.stream().filter(id -> !id.equals(person) || everybody.getFirst().equals(id)).toList());
 		RouteMemory.memory(person);
-		call("awaitWrites");
-		assertTrue(RouteMemory.memory(person) == players().get(person), "a person's file is there once it is read");
+		RouteMemory.finishWrites();
+		assertTrue(RouteMemory.memory(person) == RouteMemory.PLAYERS.get(person), "a person's file is there once it is read");
 	}
 
 	private static final class World extends TestDedicatedServerBase {
@@ -420,10 +451,31 @@ public final class RememberedPlacesVerification {
 		}
 	}
 
+	/** A single stone floor block at the death site, hidden from the west by a wall. */
+	private static final class Ground extends TestServerLevelBase {
+		private Ground() { super(null, null, null, null, null, null, false, 0L, null, false); }
+
+		@Override public boolean hasChunkAt(BlockPos at) { return true; }
+		@Override public boolean hasChunk(int x, int z) { return true; }
+		@Override public FluidState getFluidState(BlockPos at) { return getBlockState(at).getFluidState(); }
+
+		@Override public BlockState getBlockState(BlockPos at) {
+			boolean stone = at.getX() == -1 || at.getX() == 0 && at.getY() == 69 && at.getZ() == 0;
+			return (stone ? Blocks.STONE : Blocks.AIR).defaultBlockState();
+		}
+	}
+
+	private static final class Body extends TestServerPlayerBase {
+		private Body() { super(null, null, null, null); }
+
+		@Override public boolean isDescending() { return false; }
+		@Override public ItemStack getMainHandItem() { return ItemStack.EMPTY; }
+	}
+
 	private static ServerPlayer body(UUID bot, Point at) throws ReflectiveOperationException {
-		ServerLevel level = (ServerLevel) unsafe().allocateInstance(ServerLevel.class);
+		ServerLevel level = (ServerLevel) unsafe().allocateInstance(Ground.class);
 		put(level, Level.class, "dimension", at.dimension().equals(NETHER) ? Level.NETHER : Level.OVERWORLD);
-		ServerPlayer body = (ServerPlayer) unsafe().allocateInstance(ServerPlayer.class);
+		ServerPlayer body = (ServerPlayer) unsafe().allocateInstance(Body.class);
 		body.setId(1);
 		put(body, Entity.class, "uuid", bot);
 		put(body, Entity.class, "level", level);
@@ -438,25 +490,10 @@ public final class RememberedPlacesVerification {
 		return field;
 	}
 
-	@SuppressWarnings("unchecked")
-	private static Map<UUID, RouteMemory> players() throws ReflectiveOperationException {
-		return (Map<UUID, RouteMemory>) field("PLAYERS").get(null);
-	}
-
 	/** Everybody with a file. */
 	@SuppressWarnings("unchecked")
 	private static Set<UUID> known() throws ReflectiveOperationException {
 		return (Set<UUID>) field("SAVED").get(null);
-	}
-
-	private static void call(String name, MinecraftServer... with) throws ReflectiveOperationException {
-		var method = with.length == 0 ? RouteMemory.class.getDeclaredMethod(name) : RouteMemory.class.getDeclaredMethod(name, MinecraftServer.class);
-		method.setAccessible(true);
-		try {
-			method.invoke(null, (Object[]) with);
-		} catch (InvocationTargetException exception) {
-			throw new AssertionError(name + " failed", exception.getCause());
-		}
 	}
 
 	private static void put(Object target, Class<?> owner, String name, Object value) throws ReflectiveOperationException {

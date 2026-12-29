@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.server.AgentCommands;
 import dev.agaminggod.mineagen.server.AgentManager;
 import dev.agaminggod.mineagen.server.AgentServerRuntime;
 import dev.agaminggod.mineagen.server.conversation.MinecraftWhisperDelivery;
@@ -53,7 +54,8 @@ public abstract class MsgCommandMixin {
 					MinecraftWhisperDelivery.nativeText(message, filtered)
 			);
 		} catch (AgentDomainException exception) {
-			source.sendFailure(Component.literal("Agent DM failed: " + exception.getMessage()));
+			source.sendFailure(Component.literal(AgentCommands.whisperRefusal(
+					source, manager.registry().require(agentId.orElseThrow()), exception)));
 		}
 	}
 }

@@ -174,8 +174,14 @@ public final class AgentControlVerification {
 			AgentControlSnapshotPayload.CODEC.encode(buffer, AgentControlSnapshotPayload.fromSnapshot(saturated));
 			assertEquals(saturated, AgentControlSnapshotPayload.CODEC.decode(buffer).snapshot(),
 					"maximum aggregate round trips through the actual packet string codec");
+			String later = AgentControlSnapshotCodec.encode(new AgentControlSnapshot(AgentControlSnapshot.SCHEMA_VERSION, true, true, "ready",
+					1L, List.of(), List.of())).replace("\"schemaVersion\":" + AgentControlSnapshot.SCHEMA_VERSION, "\"schemaVersion\":99");
+			assertTrue(later.contains("99"), "the snapshot is one of a later Mineagen");
+			net.minecraft.network.codec.ByteBufCodecs.stringUtf8(AgentControlSnapshotCodec.MAX_ENCODED_BYTES).encode(buffer, later);
+			assertEquals(null, AgentControlSnapshotPayload.CODEC.decode(buffer).snapshot(),
+					"a server with a later Mineagen does not throw the player out");
 		} finally { buffer.release(); }
-		return 4;
+		return 6;
 	}
 
 	private static int verifyProviderPresets() {
