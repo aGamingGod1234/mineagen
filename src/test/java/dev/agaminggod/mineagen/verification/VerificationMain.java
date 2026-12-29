@@ -262,6 +262,7 @@ public final class VerificationMain {
 			pendingChecks.add(parallelChecks.submit(CoordinatorProcessOwnershipVerification::verify));
 
 		passedAssertions += AgentChatSanitizerVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.NightSleepersVerification.verify();
 		verifyProtocolConstants();
 		verifyActionWireNames();
 		verifyValidActionUnion();
@@ -283,6 +284,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(TravelVerification.class, TravelVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.perception.WalkedRouteVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.RouteMemoryBodyVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.perception.RememberedPlacesVerification.verify();
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.perception.RoutesOfBotsOnlyVerification.class, dev.agaminggod.mineagen.server.perception.RoutesOfBotsOnlyVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.RetraceArrivalVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.LavaFlowMovementVerification.verify();
@@ -304,6 +306,7 @@ public final class VerificationMain {
 		dev.agaminggod.mineagen.server.voice.VoiceProfileVerification.main(new String[0]);
 		passedAssertions += runSuite(GoalInventoryCapacityVerification.class, GoalInventoryCapacityVerification::verify);
 		passedAssertions += runSuite(AgentConversationRouterVerification.class, AgentConversationRouterVerification::verify);
+		passedAssertions += dev.agaminggod.mineagen.server.conversation.TalkingVerification.verify();
 		passedAssertions += runSuite(ModelTaskAdoptionVerification.class, ModelTaskAdoptionVerification::verify);
 		passedAssertions += runSuite(WakeLimitVerification.class, WakeLimitVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ModelTaskRequestHandlerVerification.verify();
@@ -345,6 +348,8 @@ public final class VerificationMain {
 		passedAssertions += runSuite(AgentSpawnPlacementVerification.class, AgentSpawnPlacementVerification::verify);
 		passedAssertions += ChunkedSavedPayloadVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.RemovedWorldDataVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.SavedBotsVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.BotBodyVerification.verify();
 		passedAssertions += OfflineAgentProfileLookupVerification.verify();
 		passedAssertions += OfflineAgentPlayersVerification.verify();
 		passedAssertions += PendingSpawnCancellationLedgerVerification.verify();
@@ -360,6 +365,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.control.PlanItemIconsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.control.LiveTaskUsageVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.control.UsageCardsRenderVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.client.control.LiveWindowReadVerification.verify();
 		passedAssertions += AgentClientPresentationVerification.verify();
 		passedAssertions += AgentControlSelectionStateVerification.verify();
 		passedAssertions += AgentRosterViewStateVerification.verify();
@@ -532,6 +538,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ActionAcknowledgementRetryVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.BridgeAcknowledgementTickVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.BridgeJournalGroupVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.bridge.JournalLifeVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ServerTaskPhaseVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.TerminalReplayFairnessVerification.verify();
 		passedAssertions += TerminalResultLedgerVerification.verify();

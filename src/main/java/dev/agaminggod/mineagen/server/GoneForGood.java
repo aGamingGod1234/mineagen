@@ -38,7 +38,7 @@ final class GoneForGood {
 	}
 
 	static void register() {
-		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+		AgentServerRuntime.onServerStopping(server -> {
 			leftovers = null;
 			// A server that failed to start has no world.
 			if (server.overworld() == null) return;

@@ -43,7 +43,7 @@ public final class AgentNoticeVerification {
 		verifyStrictSchema();
 		verifyChatPresentation();
 		verifyNoticeIsAcceptedForIdleAndUnknownAgents();
-		return 36;
+		return 40;
 	}
 
 	private static void verifyStrictSchema() {
@@ -70,6 +70,15 @@ public final class AgentNoticeVerification {
 		missingCode.addProperty("severity", "error");
 		missingCode.addProperty("message", "m");
 		assertThrows(() -> MultiplexedServerBridge.decodeAgentNotice(missingCode), "notices require a reason code");
+		JsonObject task = noticePayload("warning", "TASK_NOT_READ", "Please rephrase.");
+		assertThrows(() -> MultiplexedServerBridge.decodeAgentNotice(task), "a refusal must name its request");
+		task.addProperty("requestId", "0-0-0-0-1");
+		assertThrows(() -> MultiplexedServerBridge.decodeAgentNotice(task), "a shortened UUID cannot match another request");
+		task.addProperty("requestId", java.util.UUID.randomUUID().toString());
+		task.addProperty("severity", "error");
+		assertThrows(() -> MultiplexedServerBridge.decodeAgentNotice(task), "task refusals are warnings");
+		task.addProperty("code", "PROVIDER_CLI_MISSING");
+		assertThrows(() -> MultiplexedServerBridge.decodeAgentNotice(task), "ordinary notices cannot cancel tasks");
 	}
 
 	private static void verifyChatPresentation() {

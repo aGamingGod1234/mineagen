@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.*;
+import dev.agaminggod.mineagen.server.AgentServerRuntime;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import java.io.IOException;
@@ -142,7 +143,8 @@ public final class RouteMemory {
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.AFTER_SAVE.register(RouteMemory::worldSaved);
 		// The start of a tick: the tick that saved the world is long enough, and a paused server does not come here.
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_SERVER_TICK.register(ticking -> { if (!WAITING.isEmpty()) saveNext(folder(ticking)); });
-		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(stopping -> { saveAll(folder(stopping)); finishWrites(); PLAYERS.clear(); });
+		AgentServerRuntime.onServerStopping(stopping -> AgentServerRuntime.runStopSteps(
+				() -> saveAll(folder(stopping)), RouteMemory::finishWrites, PLAYERS::clear));
 	}
 
 	/**

@@ -363,6 +363,12 @@ public final class AgentRegistry {
 		return applyAtomically(transition, barrier, "start");
 	}
 
+	/** Refuses a task the agent could not start or line up now, as start and queue would. */
+	public synchronized void requireRoomForTask(AgentId id, boolean queued) {
+		if (queued) AgentLifecycleReducer.requireQueueRoom(require(id), queueLimit);
+		else AgentLifecycleReducer.requireStartable(require(id));
+	}
+
 	public synchronized AgentTransition queue(AgentId id, String prompt, long nowEpochMs) {
 		return apply(AgentLifecycleReducer.queue(require(id), prompt, queueLimit, nowEpochMs));
 	}

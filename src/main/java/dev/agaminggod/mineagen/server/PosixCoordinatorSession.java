@@ -1,5 +1,8 @@
 package dev.agaminggod.mineagen.server;
 
+import com.sun.jna.Library;
+import com.sun.jna.Native;
+import com.sun.jna.Platform;
 import java.io.IOException;
 import java.io.Reader;
 import java.nio.file.Files;
@@ -23,6 +26,35 @@ final class PosixCoordinatorSession {
 
 	static boolean supported() {
 		return !System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+	}
+
+	@FunctionalInterface
+	interface ProcessProbe {
+		boolean exists(long pidOrGroup) throws IOException;
+	}
+
+	private interface LibC extends Library {
+		LibC INSTANCE = Native.load(Platform.C_LIBRARY_NAME, LibC.class);
+		int kill(int pid, int signal);
+	}
+
+	/**
+	 * Signal zero checks existence without sending a signal. A negative PID checks the whole group, including
+	 * reparented children. Only ESRCH proves absence, even if Java or a partial process listing shows no match.
+	 */
+	static boolean exists(long pidOrGroup) throws IOException {
+		if (!supported() || pidOrGroup < -Integer.MAX_VALUE || pidOrGroup > Integer.MAX_VALUE
+				|| (pidOrGroup >= -1 && pidOrGroup <= 0)) {
+			throw new IOException("Invalid POSIX coordinator process or group");
+		}
+		try {
+			if (LibC.INSTANCE.kill((int) pidOrGroup, 0) == 0) return true;
+			int error = Native.getLastError();
+			if (error == 3) return false; // ESRCH on Linux and macOS
+			throw new IOException("Could not check POSIX coordinator process or group (errno " + error + ")");
+		} catch (LinkageError | RuntimeException failure) {
+			throw new IOException("POSIX coordinator process check unavailable", failure);
+		}
 	}
 
 	static Started start(

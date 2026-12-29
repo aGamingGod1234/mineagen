@@ -21,7 +21,8 @@ const rcon = new HeadlessRconClient({ port: rconPort, password: rconPassword });
 const command = async text => (await rcon.command(text)).text;
 const connection = { port: bridgePort, secret: bridgeSecret };
 const bridge = new MultiplexedServerBridge(connection, {});
-const registry = new AgentRegistry();
+// The coordinator's clock trails the server's saved registration. Exercise planning and physical actions under skew.
+const registry = new AgentRegistry({ now: () => Date.now() - 8 * 3_600_000 });
 const model = defaultModel('codex');
 const goal = 'Collect the log and iron safely';
 const name = 'Probe';
@@ -263,6 +264,24 @@ async function checkRespawn(agentId) {
 	assert.equal(await scoreboardCounter(command, name, 'deaths'), 1);
 }
 
+// A player may bring the bot back without its model. Check both the committed life and the actual body.
+async function checkManualRespawnOffline() {
+	await coordinator.stop();
+	await until(async () => /\| Disconnected\./.test(await command('mineagen status Probe')), 'the coordinator disconnect');
+	await passTicks(65, 'the new body to lose spawn protection');
+	const uuid = await command('data get entity Probe UUID');
+	assert.match(uuid, /\[I;/);
+	await command('kill Probe');
+	await until(async () => /\| Dead /.test(await command('mineagen status Probe')), 'a second death while offline');
+	assert.equal(await scoreboardCounter(command, name, 'deaths'), 2);
+	assert.match(await command('mineagen respawn Probe'), /Respawning Probe/);
+	await until(async () => /\| (Disconnected|Paused|Ready)\./.test(await command('mineagen status Probe')), 'a committed manual respawn');
+	assert.equal(await command('data get entity Probe UUID'), uuid);
+	assert.match(await command('execute positioned 7.5 80 0.5 if entity @a[name=Probe,distance=..1,gamemode=survival]'), /passed/i);
+	assert.equal(replyNumber(await command('data get entity Probe Health')), 20);
+	assert.equal(await scoreboardCounter(command, name, 'deaths'), 2);
+}
+
 try {
 	await rcon.connect();
 	// The console accepts logins while the server is still starting. The mod opens its bridge port at the end of that
@@ -315,6 +334,7 @@ try {
 	assert.equal(replyNumber(await command('data get entity Probe Health')), 18);
 	assert.equal(await scoreboardCounter(command, name, 'damage'), 20);
 	await checkRespawn(agentId);
+	await checkManualRespawnOffline();
 } finally {
 	planner.finishAll();
 	try { await coordinator.stop(); } finally { await rcon.close(); }

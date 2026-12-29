@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { AgentPlanner } from './agent-planner.mjs';
 import { AgentRegistry, AgentRegistryError, DynamicAgentState } from './agent-registry.mjs';
+import { lostOrderNotice } from './protocol-readable.mjs';
 import { ActiveGoalSupervisor } from './active-goal-supervisor.mjs';
 import { MAX_LEASE_TIMEOUT_MS, ORDER_ALIVE_MS, actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
 import { AgentWorkspaceManager } from './agent-workspace.mjs';
@@ -46,6 +47,7 @@ import { classifyRecoveryFailure } from './recovery-policy.mjs';
 import { ReportingTransitionDeduper } from './reporting-transition-deduper.mjs';
 import { NativeToolRuntime } from './native-tool-runtime.mjs';
 import { classifyNativeGoalError } from './native-goal-error-policy.mjs';
+import { TERMINAL_GOAL_SPEC_REJECTIONS, recordRejectedProposal, taskRefusal, unreadTask } from './unread-task.mjs';
 import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpecContext, localGoalSpecFeedback } from './goal-spec-translator.mjs';
 import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
@@ -103,7 +105,6 @@ const REPEATED_EMPTY_OBSERVATION_RETRY_MS = 15_000;
 const GOAL_SPEC_RETRY_BASE_MS = 1_000;
 const GOAL_SPEC_RETRY_MAX_MS = 30_000;
 const GOAL_SPEC_PROPOSAL_RETRY_MS = 5_000;
-const TERMINAL_GOAL_SPEC_REJECTIONS = new Set(['UNKNOWN_GOAL_DRAFT', 'GOAL_DRAFT_AGENT_MISMATCH', 'STALE_GOAL_DRAFT']);
 const QUIET_LIFECYCLE_ERRORS = new Set(['PLAN_CANCELLED', 'STALE_PLAN', 'STALE_GOAL_REVISION', 'GOAL_REVISION_COLLISION']);
 const MAX_CONVERSATION_WAKE_TRANSACTIONS = 4_096;
 const PARKED_NATIVE_STATES = [DynamicAgentState.IDLE, DynamicAgentState.COMPLETED, DynamicAgentState.PAUSED, DynamicAgentState.ERROR];
@@ -194,6 +195,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#supervisedObservationRequests = new Map();
 	#conversationWakeTransactions = new Map();
 	#goalSpecRequests = new Map();
+	#refusedGoalSpecs = new Map();
 	#goalStartsBeforePlan;
 	#clockFollowsGame;
 	#messageIntake = null; // Null: each message is saved in the agent's queue, one by one (switch messages.savedTogether off).
@@ -789,12 +791,14 @@ export class DynamicCoordinator extends EventEmitter {
 			const key = this.#goalSpecRequestKey(message.agentId, message.payload.requestId);
 			const { playerState, ...intent } = message.payload;
 			const fingerprint = JSON.stringify(intent);
-			const existing = this.#goalSpecRequests.get(key);
+			const existing = this.#refusedGoalSpecs.get(key) ?? this.#goalSpecRequests.get(key);
 			if (existing !== undefined) {
 				if (existing.fingerprint !== fingerprint) {
 					this.#emitRuntimeError(new ProtocolV2Error('TRANSACTION_COLLISION', `Goal translation request '${message.payload.requestId}' changed during replay`));
 					return;
 				}
+				// The connection can drop before Minecraft receives the refusal. Repeat only the notice.
+				if (existing.notice) return this.#sendForEpoch(connectionEpoch, 'agent_notice', message.agentId, existing.notice);
 				if (existing.proposal !== null) {
 					void this.#sendForEpoch(connectionEpoch, 'goal_spec_proposal', message.agentId, existing.proposal).catch((error) => this.#emitRuntimeError(error));
 				}
@@ -827,14 +831,7 @@ export class DynamicCoordinator extends EventEmitter {
 				this.#clearGoalSpecTimeout(existing.retryHandle);
 				existing.retryHandle = null;
 			}
-			existing.rejectionAttempts += 1;
-			existing.serverRejected = true;
-			existing.correctiveFeedback = {
-				attempt: existing.rejectionAttempts,
-				reasonCode: message.payload.reasonCode,
-				rejectedProposal: existing.proposal,
-			};
-			existing.proposal = null;
+			recordRejectedProposal(existing, message.payload.reasonCode);
 			// A goal refused while its plan is still being written: that translation's end no longer speaks for the entry.
 			this.#cancelTranslation(existing);
 			if (existing.rejectionAttempts <= MAX_GOAL_SPEC_CORRECTION_ATTEMPTS) {
@@ -842,11 +839,7 @@ export class DynamicCoordinator extends EventEmitter {
 				this.#scheduleGoalSpecRequest(key, existing, delay);
 				return;
 			}
-			this.#forgetGoalSpecRequest(key, existing);
-			void this.#reportAgentError(message.agentId, codedRuntimeError(
-				'GOAL_SPEC_TRANSLATION_REJECTED',
-				`Minecraft rejected ${MAX_GOAL_SPEC_CORRECTION_ATTEMPTS + 1} goal translation proposals; the pending draft requires operator correction or cancellation`,
-			), connectionEpoch);
+			return this.#refuseGoalSpecRequest(key, existing, unreadTask(`Minecraft rejected ${MAX_GOAL_SPEC_CORRECTION_ATTEMPTS + 1} goal translation proposals`));
 		});
 		this.#listen('task_view_request', async (message, connectionEpoch) => {
 			// Right after a restart the saved plan may still be on its way from disk.
@@ -869,11 +862,13 @@ export class DynamicCoordinator extends EventEmitter {
 				};
 				if (!acceptedStillCurrent()) return;
 				this.#publishVerbose(record.agentId, record.goalRevision, 'lifecycle', `Goal lifecycle operation '${message.payload.operation}' accepted.`, connectionEpoch);
+				if (message.payload.orderLost && message.payload.operation !== 'dequeue') {
+					await this.#sendForEpoch(connectionEpoch, 'agent_notice', record.agentId, lostOrderNotice(message.payload.operation === 'queue'));
+				}
 				if (message.payload.operation === 'dead') {
 					void this.#installDeadStatePlan(record, message.payload.death, connectionEpoch).catch((error) => this.#reportAgentError(record.agentId, error, connectionEpoch));
 				}
-				const resumesGoal = ['start', 'replace', 'resume', 'steer'].includes(message.payload.operation)
-					|| message.payload.operation === 'respawn' && record.state === DynamicAgentState.STARTING;
+				const resumesGoal = record.state === DynamicAgentState.STARTING && ['start', 'replace', 'resume', 'steer', 'respawn'].includes(message.payload.operation);
 				const activatesQueuedGoal = message.payload.operation === 'complete' && record.state === DynamicAgentState.STARTING;
 				if (resumesGoal || activatesQueuedGoal) {
 					this.#goalSupervisor.activate(this.#supervisionKey(record));
@@ -899,7 +894,7 @@ export class DynamicCoordinator extends EventEmitter {
 				onAdmitted: () => {
 					const previous = this.#registry.get(message.agentId);
 					record = this.#registry.applyGoalControl(message.agentId, message.payload);
-					if (['start','replace','steer'].includes(message.payload.operation)) this.#taskViews.begin(record, { fresh: ['start','replace'].includes(message.payload.operation) });
+					if (!message.payload.orderLost && ['start','replace','steer'].includes(message.payload.operation)) this.#taskViews.begin(record, { fresh: ['start','replace'].includes(message.payload.operation) });
 					if (message.payload.operation === 'dead') this.#traceDeath(record, message.payload.death);
 					// The death screen's respawn target is where the next body appears: the plan's spawn:bed fact.
 					if (message.payload.operation === 'dead') void this.#taskViews.observe(record, { ready: false, player: { dead: true }, ...(message.payload.death ? { death: message.payload.death } : {}) }).catch(() => {});
@@ -930,53 +925,57 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#listen('conversationDropped', (message) => this.#messageIntake?.missed(message, message.error), { lifecycle: true });
 		this.#listen('conversation_wake', (message, connectionEpoch) => {
 			return this.#enqueueAgent(message.agentId, async () => {
-				this.#publishVerbose(message.agentId, message.payload.event.goalRevision, 'conversation', `Conversation wake '${message.payload.event.kind}' received.`, connectionEpoch);
-				const fingerprint = JSON.stringify({ agentId: message.agentId, event: message.payload.event, control: message.payload.control });
-				const existing = this.#conversationWakeTransactions.get(message.payload.transactionId);
-				if (existing !== undefined) {
-					if (existing.fingerprint !== fingerprint) {
-						throw new ProtocolV2Error('TRANSACTION_COLLISION', `Conversation wake '${message.payload.transactionId}' changed during replay`);
-					}
-					const record = this.#registry.applyConversationWake(message.agentId, message.payload.control);
-					this.#goalSupervisor.activate(this.#supervisionKey(record));
-					await this.#sendForEpoch(connectionEpoch, 'conversation_wake_ack', message.agentId, {
-						transactionId: message.payload.transactionId,
-						goalRevision: record.goalRevision,
-					});
-					await this.#sendForEpoch(connectionEpoch, 'agent_ready', record.agentId, { goalRevision: record.goalRevision });
-					return;
+				const { agentId, payload: { event, control, transactionId } } = message;
+				const readableChat = event.text !== null && !control.orderLost;
+				this.#publishVerbose(agentId, event.goalRevision, 'conversation', `Conversation wake '${event.kind}' received.`, connectionEpoch);
+				const fingerprint = JSON.stringify({ agentId, event, control });
+				const existing = this.#conversationWakeTransactions.get(transactionId);
+				if (existing !== undefined && existing.fingerprint !== fingerprint) {
+					throw new ProtocolV2Error('TRANSACTION_COLLISION', `Conversation wake '${transactionId}' changed during replay`);
 				}
-				const previous = this.#registry.get(message.agentId);
-				if (previous !== null) {
-					await this.#pendingConversationInbox(message.agentId).checkWake(this.#serverInstanceId, message.payload.event,
-						{ transactionId: message.payload.transactionId, fingerprint });
+				const previous = this.#registry.get(agentId);
+				if (previous !== null && existing === undefined && readableChat) {
+					await this.#pendingConversationInbox(agentId).checkWake(this.#serverInstanceId, event, { transactionId, fingerprint });
 					if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
 				}
 				let record;
 				try {
-					record = this.#registry.applyConversationWake(message.agentId, message.payload.control);
+					record = this.#registry.applyConversationWake(agentId, control);
 				} catch (error) {
 					if (error instanceof AgentRegistryError && ['STALE_GOAL_REVISION', 'GOAL_REVISION_COLLISION', 'INVALID_AGENT_STATE'].includes(error.code)) return;
 					throw error;
 				}
-				if (previous !== null && record.goalRevision > previous.goalRevision) {
-					this.#retireGoalSupervision(previous, message.payload.control.operation);
-					this.#invalidateAcceptedLifecycle(message.agentId);
-					await this.#nativeRuntime.dispose(previous.agentId, 'conversation_wake');
-					if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
+				const advanced = previous !== null && record.goalRevision > previous.goalRevision;
+				if (advanced) {
+					this.#retireGoalSupervision(previous, control.operation);
+					this.#invalidateAcceptedLifecycle(agentId);
 				}
-				await this.#admitConversation(message.agentId, message.payload.event, connectionEpoch,
-					{ transactionId: message.payload.transactionId, fingerprint });
-				this.#goalSupervisor.activate(this.#supervisionKey(record));
-				this.#rememberPendingAttention(record.agentId, record.goalRevision, { priority: 'urgent', trigger: 'conversation_wake' });
-				this.#scheduleNativeConversation(record, message.payload.event, 'conversation_wake');
-				this.#rememberConversationWake(message.payload.transactionId, message.agentId, fingerprint);
-				await this.#sendForEpoch(connectionEpoch, 'conversation_wake_ack', record.agentId, {
-					transactionId: message.payload.transactionId,
-					goalRevision: record.goalRevision,
-				});
-				await this.#sendForEpoch(connectionEpoch, 'agent_ready', record.agentId, { goalRevision: record.goalRevision });
-				this.emit('conversationEvent', { ...message, payload: message.payload.event });
+				const generation = this.#lifecycleGeneration(agentId);
+				const current = () => this.#isConnectionEpochCurrent(connectionEpoch)
+					&& this.#isLifecycleGenerationCurrent(agentId, generation) && this.#registry.get(agentId)?.goalRevision === record.goalRevision;
+				if (advanced) {
+					await this.#nativeRuntime.dispose(agentId, 'conversation_wake');
+					if (!current()) return;
+				}
+				// Only acknowledge an applied order or a confirmed replay. A lost order must never wake the
+				// planner on half a request, and a lost chat line must never be written to the inbox.
+				if (existing === undefined && readableChat) await this.#admitConversation(agentId, event, connectionEpoch, { transactionId, fingerprint });
+				if (!current()) return;
+				if (!control.orderLost) {
+					this.#goalSupervisor.activate(this.#supervisionKey(record));
+					if (existing === undefined) {
+						this.#rememberPendingAttention(agentId, record.goalRevision, { priority: 'urgent', trigger: 'conversation_wake' });
+						if (readableChat) this.#scheduleNativeConversation(record, event, 'conversation_wake');
+					}
+				} else if (advanced) {
+					await this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, lostOrderNotice());
+					if (!current()) return;
+				}
+				if (existing === undefined) this.#rememberConversationWake(transactionId, agentId, fingerprint);
+				await this.#sendForEpoch(connectionEpoch, 'conversation_wake_ack', agentId, { transactionId, goalRevision: record.goalRevision });
+				if (!control.orderLost && current()) await this.#sendForEpoch(connectionEpoch, 'agent_ready', agentId, { goalRevision: record.goalRevision });
+				if (existing !== undefined) return;
+				if (readableChat) this.emit('conversationEvent', { ...message, payload: event });
 				this.emit('goalControl', record);
 			}, { waitForReconciliation: false, connectionEpoch, transactional: true, holdsMessages: true });
 		});
@@ -3261,6 +3260,18 @@ export class DynamicCoordinator extends EventEmitter {
 		return this.#sendForEpoch(connectionEpoch, type, agentId, payload);
 	}
 
+	async #refuseGoalSpecRequest(key, entry, error) {
+		const { agentId, requestId, connectionEpoch, fingerprint } = entry;
+		const { working, notice } = taskRefusal(this.#registry.get(agentId), requestId);
+		this.#refusedGoalSpecs.set(key, { fingerprint, notice });
+		if (this.#refusedGoalSpecs.size > this.#goalSpecRequestCap) this.#refusedGoalSpecs.delete(this.#refusedGoalSpecs.keys().next().value);
+		this.#forgetGoalSpecRequest(key, entry);
+		const sent = this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, notice).catch((problem) => this.#emitRuntimeError(problem));
+		if (working) this.#emitRuntimeError(error);
+		else await this.#reportAgentError(agentId, error, connectionEpoch);
+		await sent;
+	}
+
 	async #reportAgentError(agentId, error, connectionEpoch = this.#connectionEpoch) {
 		if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
 		try {
@@ -3549,6 +3560,7 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	#invalidateServerInstance(connectionEpoch) {
+		this.#refusedGoalSpecs.clear();
 		this.#cancelGoalSpecRequests();
 		this.#taskRequests.cancel(undefined, 'BRIDGE_DISCONNECTED', 'Minecraft restarted before answering.');
 		this.#healthRegistry.reset();
@@ -3647,8 +3659,7 @@ export class DynamicCoordinator extends EventEmitter {
 			// The translator runs on the same sign-in as the bot: a blocked account switches sign-ins here too.
 			this.#providerTrouble.blocked(entry, error);
 			if (error?.code === 'STRICT_SPEND_AUXILIARY_DISABLED') {
-				this.#forgetGoalSpecRequest(key, entry);
-				await this.#reportAgentError(entry.agentId, error, entry.connectionEpoch);
+				await this.#refuseGoalSpecRequest(key, entry, error);
 				return;
 			}
 			const localFeedback = localGoalSpecFeedback(error, entry.rejectionAttempts + 1);
@@ -3657,9 +3668,7 @@ export class DynamicCoordinator extends EventEmitter {
 				entry.correctiveFeedback = localFeedback;
 				entry.proposal = null;
 				if (entry.rejectionAttempts > MAX_GOAL_SPEC_CORRECTION_ATTEMPTS && (entry.serverRejected || fallbackCompiledDragonGoal(entry.request) === null)) {
-					this.#forgetGoalSpecRequest(key, entry);
-					await this.#reportAgentError(entry.agentId, codedRuntimeError('GOAL_SPEC_TRANSLATION_REJECTED',
-						`Goal translation failed validation after ${entry.rejectionAttempts} proposals (${localFeedback.reasonCode}); the pending draft requires operator correction or cancellation`), entry.connectionEpoch);
+					await this.#refuseGoalSpecRequest(key, entry, unreadTask(`Goal translation failed validation after ${entry.rejectionAttempts} proposals (${localFeedback.reasonCode})`));
 					return;
 				}
 				if (entry.rejectionAttempts <= MAX_GOAL_SPEC_CORRECTION_ATTEMPTS) {

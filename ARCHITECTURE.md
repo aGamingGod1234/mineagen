@@ -211,7 +211,7 @@ flowchart TD
 The bridge is one TCP connection on `127.0.0.1`, port 25570 by default, carrying one JSON message per line (protocol version 2). Both ends prove they hold a shared secret with an HMAC challenge before anything else. Each agent's traffic is multiplexed over the same connection.
 
 - Java side: `server/bridge/MultiplexedServerBridge.java`. It also keeps `server/bridge/DurableActionJournal.java`, a checksummed file in the world's data folder. Accepted actions are written to it every tick, and an agent whose acceptance is not on disk yet is held until it is.
-- Node side: `coordinator/src/protocol-v2.mjs` passes on the names of five files: `protocol-checks.mjs` (bounds and shapes), `protocol-observation.mjs` (what the bot sees), `protocol-payloads.mjs` (every other message's content), `protocol-envelope.mjs` (the frame around a message) and `protocol-bridge.mjs` (the connection). It refuses any host that is not loopback. `COORDINATOR_TO_SERVER_TYPES` and `SERVER_TO_COORDINATOR_TYPES` list every message type.
+- Node side: `coordinator/src/protocol-v2.mjs` passes on the names of the protocol's files: `protocol-checks.mjs` (bounds and shapes), `protocol-observation.mjs` (what the bot sees), `protocol-payloads.mjs` (every other message's content), `protocol-readable.mjs` (what is kept of a bot's record or order that cannot be read whole), `protocol-envelope.mjs` (the frame around a message) and `protocol-bridge.mjs` (the connection). It refuses any host that is not loopback. `COORDINATOR_TO_SERVER_TYPES` and `SERVER_TO_COORDINATOR_TYPES` list every message type.
 
 | Direction | Main messages |
 |---|---|

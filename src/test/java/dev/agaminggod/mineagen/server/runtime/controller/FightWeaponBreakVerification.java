@@ -17,12 +17,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.entity.Entity;
 import dev.agaminggod.mineagen.compat.McEntityTypes;
 import net.minecraft.world.entity.LivingEntity;
@@ -81,6 +84,7 @@ public final class FightWeaponBreakVerification {
 				fixture.run();
 				fixture.verifyNoPursuit();
 				fixture.verifySneaking();
+				fixture.verifyDamageAttribution();
 			}
 			check(seenPlayers.containsKey(fixture.player), "the fight's backstep reached the shared terrain memory");
 		} finally {
@@ -261,6 +265,21 @@ public final class FightWeaponBreakVerification {
 			check(leasedSlots.subList(leasesAtBreak, leasedSlots.size()).stream().noneMatch(slot -> slot == SWORD_SLOT),
 					"the broken sword's slot is never leased again: " + leasedSlots);
 			check(player.attacks.stream().allMatch(entity -> entity == zombie), "every swing stays on the named target");
+		}
+
+		void verifyDamageAttribution() {
+			DamageSource hit = new DamageSource(Holder.direct(new DamageType("mob", 0.1F)), zombie);
+			check(CarryOnController.recentHitter(hit, zombie, 0) == zombie, "a fresh hit identifies the attacker");
+			for (String cause : List.of("fall", "on_fire")) {
+				DamageSource later = new DamageSource(Holder.direct(new DamageType(cause, 0.1F)));
+				check(CarryOnController.recentHitter(later, zombie, 1) == null, cause + " after a hit leaves the decision to the model");
+			}
+			check(CarryOnController.recentHitter(null, zombie, 1) == null, "missing damage cannot identify an attacker");
+			check(CarryOnController.recentHitter(hit, player, 1) == null, "the last attacker must match the damage");
+			check(CarryOnController.recentHitter(hit, zombie, 20) == null, "a hit a second ago has expired");
+			check(CarryOnController.recentHitter(hit, zombie, 19) == zombie, "a hit just inside the interval still counts");
+			DamageSource indirect = new DamageSource(Holder.direct(new DamageType("arrow", 0.1F)), null, zombie);
+			check(CarryOnController.recentHitter(indirect, zombie, 1) == zombie, "a projectile is attributed to the shooter");
 		}
 
 		void verifyNoPursuit() throws Exception {

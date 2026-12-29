@@ -278,6 +278,25 @@ test('runtime state changes reject illegal lifecycle transitions', () => {
 	assert.equal(planning.updatedAtEpochMs, 99);
 });
 
+test('goal changes and a repeated wake keep the last valid time without accepting bad records or stale revisions', () => {
+	let clock = 200;
+	const registry = new AgentRegistry({ now: () => clock });
+	const bot = registry.register(record('agent-a', { createdAtEpochMs: 100, updatedAtEpochMs: 150 }));
+	const control = { operation: 'start', goalRevision: 1, goal: 'Find food.' };
+	assert.equal(registry.applyGoalControl(bot.agentId, control).updatedAtEpochMs, 200);
+	clock = 80;
+	const queued = registry.applyGoalControl(bot.agentId, { operation: 'queue', goalRevision: 1, goal: 'Get wood.', updatedAtEpochMs: 50 });
+	assert.equal(queued.updatedAtEpochMs, 200);
+	registry.setState(bot.agentId, DynamicAgentState.DISCONNECTED);
+	const awake = registry.applyConversationWake(bot.agentId, { ...control, updatedAtEpochMs: 60 });
+	assert.equal(awake.state, DynamicAgentState.STARTING);
+	assert.equal(awake.updatedAtEpochMs, 200);
+	assert.throws(() => registry.applyGoalControl(bot.agentId, control), { code: 'STALE_GOAL_REVISION' });
+	assert.throws(() => registry.applyGoalControl(bot.agentId, { ...control, operation: 'steer', goalRevision: 2, updatedAtEpochMs: -1 }));
+	assert.throws(() => registry.register({ ...awake, updatedAtEpochMs: 99 }), /timestamps are invalid/);
+	assert.deepEqual(registry.get(bot.agentId), awake);
+});
+
 test('record normalization excludes transient coordinator handles', () => {
 	const normalized = normalizeAgentRecord({ ...record('agent-a'), socket: {}, threadId: 'thread-secret', activeTurnId: 'turn-secret' });
 	assert.equal(Object.hasOwn(normalized, 'socket'), false);
