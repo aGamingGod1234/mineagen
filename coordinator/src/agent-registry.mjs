@@ -112,7 +112,7 @@ export class AgentRegistry {
 		const id = requireIdentifier(agentId, 'agentId');
 		const current = this.#agents.get(id);
 		if (current === undefined) throw new AgentRegistryError('UNKNOWN_AGENT', `Unknown agent '${id}'`);
-		const updated = validateMutation(reduceGoalControl(current, value, { queueCap: this.#queueCap }));
+		const updated = validateMutation(reduceGoalControl(current, value, { queueCap: this.#queueCap, now: this.#now }));
 		this.#agents.set(id, updated);
 		return clone(updated);
 	}
@@ -132,7 +132,7 @@ export class AgentRegistry {
 			throw new AgentRegistryError('STALE_GOAL_REVISION', 'Conversation wake skipped the current goal revision');
 		}
 		if (revision > current.goalRevision) {
-			const updated = validateMutation(reduceGoalControl(current, value, { queueCap: this.#queueCap }));
+			const updated = validateMutation(reduceGoalControl(current, value, { queueCap: this.#queueCap, now: this.#now }));
 			this.#agents.set(id, updated);
 			return clone(updated);
 		}
@@ -151,7 +151,7 @@ export class AgentRegistry {
 			const updated = validateMutation({
 				...current,
 				state: DynamicAgentState.STARTING,
-				updatedAtEpochMs: nonnegativeInteger(value.updatedAtEpochMs ?? this.#now(), 'updatedAtEpochMs'),
+				updatedAtEpochMs: updateTime(current, value.updatedAtEpochMs ?? this.#now()),
 				lastError: null,
 			});
 			this.#agents.set(id, updated);
@@ -171,7 +171,7 @@ export class AgentRegistry {
 			...current,
 			state,
 			lastError: normalizeError(error),
-			updatedAtEpochMs: this.#now(),
+			updatedAtEpochMs: updateTime(current, this.#now()),
 		});
 		this.#agents.set(id, updated);
 		return clone(updated);
@@ -253,7 +253,12 @@ function requireProvider(value) {
 	return normalizeProviderId(requireIdentifier(value, 'provider'));
 }
 
-export function reduceGoalControl(recordValue, controlValue, { queueCap = DEFAULT_GOAL_QUEUE_CAP } = {}) {
+// Registration and controls use the server clock. A local transition can follow them on an earlier clock.
+function updateTime(record, timestamp) {
+	return Math.max(record.updatedAtEpochMs, positiveInteger(timestamp, 'updatedAtEpochMs'));
+}
+
+export function reduceGoalControl(recordValue, controlValue, { queueCap = DEFAULT_GOAL_QUEUE_CAP, now = Date.now } = {}) {
 	const record = normalizeAgentRecord(recordValue, { queueCap });
 	if (!isPlainObject(controlValue)) throw new TypeError('goal control must be an object');
 	const operation = controlValue.operation;
@@ -266,7 +271,7 @@ export function reduceGoalControl(recordValue, controlValue, { queueCap = DEFAUL
 		return {
 			...record,
 			queue: [...record.queue, normalizeQueuedGoal(controlValue, record.queue.length)],
-			updatedAtEpochMs: nonnegativeInteger(controlValue.updatedAtEpochMs ?? Date.now(), 'updatedAtEpochMs'),
+			updatedAtEpochMs: updateTime(record, controlValue.updatedAtEpochMs ?? now()),
 		};
 	}
 	if (operation === 'dequeue') {
@@ -282,7 +287,7 @@ export function reduceGoalControl(recordValue, controlValue, { queueCap = DEFAUL
 		return {
 			...record,
 			queue: record.queue.slice(1),
-			updatedAtEpochMs: nonnegativeInteger(controlValue.updatedAtEpochMs ?? Date.now(), 'updatedAtEpochMs'),
+			updatedAtEpochMs: updateTime(record, controlValue.updatedAtEpochMs ?? now()),
 		};
 	}
 	if ((operation === 'stop' && record.state === DynamicAgentState.PAUSED && revision === record.goalRevision)
@@ -296,8 +301,8 @@ export function reduceGoalControl(recordValue, controlValue, { queueCap = DEFAUL
 			? `Goal revision ${revision} does not match current revision ${record.goalRevision}`
 			: `Goal revision ${revision} is not newer than ${record.goalRevision}`);
 	}
-	const now = nonnegativeInteger(controlValue.updatedAtEpochMs ?? Date.now(), 'updatedAtEpochMs');
-	const next = { ...record, goalRevision: revision, updatedAtEpochMs: now, lastError: null };
+	const updatedAtEpochMs = updateTime(record, controlValue.updatedAtEpochMs ?? now());
+	const next = { ...record, goalRevision: revision, updatedAtEpochMs, lastError: null };
 	// Minecraft still knows the lost order. Its stop and resume must never revive the order it replaced.
 	if (record.currentGoal === null && record.lastError?.code === ORDER_LOST.code) {
 		if (['stop', 'resume', 'disconnect'].includes(operation)) return { ...next, lastError: record.lastError };
