@@ -8,7 +8,7 @@
 //        before the relay fix is refused without it. A Codex judge with no relay is refused too, unless this is given)
 //        [--judge auto|off] [--judge-max-usd 5] [--judge-provider claude|codex] [--judge-model <id>] [--judge-effort <level>]
 //        [--judge-waits n] [--judge-wait-minutes 20] [--budget-usd <x>] [--provider claude|codex] [--model <id>] [--effort low]
-//        [--ids a,b] [--sample-offset n] [--random-view-id] [--keep-worktrees] [--probe]
+//        [--ids a,b] [--sample-offset n] [--random-view-id] [--keep-worktrees] [--probe] [--spot-check N (default 0)]
 //
 // Each build renders and runs every case with its OWN production code: a commit is checked out into a temporary
 // worktree and this checkout's harness (coordinator/src/decision-eval, scripts/decision-eval/run.mjs) is copied in, so
@@ -209,7 +209,6 @@ const sha256File = async (file) => createHash('sha256').update(await readFile(fi
 async function compare({ stage, screen = null, confirm = null, manifest = null }) {
 	const stageDir = path.join(out, stage);
 	await Promise.all(['report.json', 'report.md', 'graded-samples.jsonl'].map((name) => rm(path.join(stageDir, name), { force: true })));
-	await rm(path.join(stageDir, 'spot-check'), { recursive: true, force: true });
 	const stageRunId = `${runId}:${stage}`;
 	const inputs = { candidate: [screen.candidate.file], baseline: [screen.baseline.file],
 		...(confirm === null ? {} : { 'confirm-candidate': [confirm.candidate.file], 'confirm-baseline': [confirm.baseline.file] }), ...(manifest === null ? {} : { 'confirm-manifest': [manifest] }) };
@@ -221,8 +220,7 @@ async function compare({ stage, screen = null, confirm = null, manifest = null }
 		'--out', path.join(out, stage), '--judge', args.judge, ...(args['direct-sign-in'] ? ['--direct-sign-in'] : []),
 		...(args['allow-same-family-judge'] ? ['--allow-same-family-judge'] : []),
 		...['judge-provider', 'judge-model', 'judge-effort', 'judge-concurrency'].flatMap((option) => args[option] ? [`--${option}`, args[option]] : []), '--judge-cache', path.join(cacheDir, 'judge-cache.jsonl'), '--judge-max-usd', args['judge-max-usd'],
-		// Held-out wake text and answers never leave the evaluator's machine through spot checks.
-		'--spot-check', args['spot-check'] ?? (heldout ? '0' : '12')];
+		...(args['spot-check'] === undefined ? [] : ['--spot-check', args['spot-check']])];
 	let markdown = '';
 	let stderrBuffer = '';
 	let code;

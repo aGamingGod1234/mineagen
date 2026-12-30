@@ -4,7 +4,7 @@
 //   node scripts/decision-eval/compare.mjs --cases <file|dir> --candidate <run.json> [--baseline <run.json>]
 //        [--confirm-candidate <run.json> --confirm-baseline <run.json>] [--out <dir>] [--judge auto|off]
 //        [--judge-provider claude|codex] [--judge-model <id>] [--judge-effort <level>] [--judge-cache <file>]
-//        [--judge-max-usd 5] [--spot-check 12] [--no-validate] [--confirm-manifest <file>] [--confirm-samples 3]
+//        [--judge-max-usd 5] [--spot-check N] [--no-validate] [--confirm-manifest <file>] [--confirm-samples 3]
 //        [--screen-manifest <file>] [--direct-sign-in]
 //
 // Exit codes: 0 PASS, 1 FAIL, 3 INCONCLUSIVE (re-ask the listed cases with --confirm-*), 2 usage or input error.
@@ -40,7 +40,7 @@ export async function inputDigests(options) {
 }
 
 export function parseArgs(argv) {
-	const options = { judge: 'auto', 'spot-check': '12', 'judge-max-usd': '5' };
+	const options = { judge: 'auto', 'spot-check': '0', 'judge-max-usd': '5' };
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (!arg.startsWith('--')) throw new Error(`unexpected argument ${arg}`);
@@ -106,7 +106,7 @@ async function loadRenderer() {
 export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
 	const options = parseArgs(argv);
 	if (options.help || !options.cases || !options.candidate) {
-		stderr.write('usage: compare.mjs --cases <file|dir> --candidate <run.json> [--baseline <run.json>] [--out <dir>] [--judge auto|off]\n');
+		stderr.write('usage: compare.mjs --cases <file|dir> --candidate <run.json> [--baseline <run.json>] [--out <dir>] [--judge auto|off] [--spot-check N (default 0)]\n');
 		return 2;
 	}
 	const started = Date.now();

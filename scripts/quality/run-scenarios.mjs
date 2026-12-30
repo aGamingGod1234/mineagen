@@ -25,7 +25,7 @@ import { defaultModel } from '../../coordinator/src/default-models.mjs';
 import { startAnthropicGateway, PREPARATION_ALLOWANCE_USD } from '../../coordinator/src/benchmark/spend-gate.mjs';
 import { LadderEvaluator, checkAdvancements, evaluateSamples, parseSuccessCheck, stagedDeaths } from './ladder-evaluator.mjs';
 import { spawnOwnedProcess, terminateChildProcess } from '../../coordinator/src/child-process-lifecycle.mjs';
-import { RECORDING_SHUTDOWN_MS, copyTemplateTree, replayRecorderInstalled } from '../run-headless-provider-matrix.mjs';
+import { RECORDING_SHUTDOWN_MS, stageServerCopy, replayRecorderInstalled } from '../run-headless-provider-matrix.mjs';
 import { collectWatchFiles } from './watch-files.mjs';
 import { leanInputEnabled } from '../../coordinator/src/lean-input.mjs';
 
@@ -628,7 +628,7 @@ export async function runScenarios(options, { spawnLauncher = spawnOwnedProcess,
 	const token = `q-${Date.now().toString(36).slice(-6)}-${randomUUID().slice(0, 4)}`;
 	const work = path.join(ROOT, 'runtime/quality', token), template = path.join(work, 'server-template');
 	await mkdir(options.out, { recursive: true }); await mkdir(work, { recursive: true });
-	await copyTemplateTree(options.template, template, { filter: entry => !['world', 'logs'].includes(path.basename(entry)) && !/^mineagen-.*\.jar$/i.test(path.basename(entry)) });
+	const removeStagingInstall = await stageServerCopy(options.template, template, { filter: entry => !['world', 'logs'].includes(path.basename(entry)) && !/^mineagen-.*\.jar$/i.test(path.basename(entry)) });
 	const recordingTemplate = await replayRecorderInstalled(path.join(template, 'mods'));
 	const definitions = new Map();
 	const scenarios = [];
@@ -698,11 +698,15 @@ export async function runScenarios(options, { spawnLauncher = spawnOwnedProcess,
 		result = await new Promise((resolve, reject) => {
 			const stdout = createWriteStream(path.join(work, 'launcher.stdout.log')), stderr = createWriteStream(path.join(work, 'launcher.stderr.log'));
 			const child = launcher = spawnLauncher(process.execPath, [path.join(ROOT, 'scripts/run-headless-provider-matrix.mjs'),
-				'-ProjectRoot', ROOT, '-CoordinatorRoot', options.coordinatorRoot ?? ROOT, '-MatrixPath', matrixFile, '-ServerTemplate', template, '-ModJar', jar, '-KeepArtifacts', '-RequireAll'],
+				'-ProjectRoot', ROOT, '-CoordinatorRoot', options.coordinatorRoot ?? ROOT, '-MatrixPath', matrixFile, '-ServerTemplate', template, '-ModJar', jar, '-RequireAll'],
 				{ cwd: ROOT, windowsHide: true, env: { ...withoutLean(process.env), ...withoutLean(options.env), ARENA_LEAN_INPUT: leanInput.value, ARENA_QUALITY_OBSERVER: '1', ...(options.jvmArgs?.length ? { ARENA_HEADLESS_SERVER_JVM_ARGS: JSON.stringify(options.jvmArgs) } : {}), ...(gateway ? { ANTHROPIC_BASE_URL: gateway.url } : {}), ARENA_STRICT_SPEND_GATE: strict ? '1' : '0', ARENA_HEADLESS_JAVA: options.java, ARENA_HEADLESS_STARTUP_TIMEOUT_SECONDS: '300', ...(options.portBase ? { ARENA_HEADLESS_BRIDGE_PORT: String(options.portBase), ARENA_HEADLESS_RCON_PORT: String(options.portBase + 1), ARENA_HEADLESS_MINECRAFT_PORT: String(options.portBase + 2) } : {}) }, stdio: ['ignore', 'pipe', 'pipe'] });
 			child.stdout.on('data', c => { stdout.write(c); process.stdout.write(c); }); child.stderr.on('data', c => { stderr.write(c); process.stderr.write(c); });
 			child.once('error', reject); child.once('close', async (code, signal) => { await Promise.all([new Promise(r => stdout.end(r)), new Promise(r => stderr.end(r))]); resolve({ code, signal }); });
 		});
+		// The launcher has closed and no further scenario can read this private staging copy.
+		if ((options.env?.ARENA_HEADLESS_KEEP_INSTALL ?? process.env.ARENA_HEADLESS_KEEP_INSTALL) !== '1') {
+			await removeStagingInstall().catch(error => console.warn(`Template copy cleanup incomplete: ${error.message}`));
+		}
 	} finally { process.off('SIGTERM', onTerm); process.off('SIGINT', onInt); finished = true; clearInterval(timer); clearInterval(watchdog); await Promise.all([...observers.values()].map(observer => observer.progressStop())); while (scanning) await sleep(50); await scan(); if (gateway && !options.gateway) await gateway.close(); }
 	const runs = [];
 	for (const [id, definition] of definitions) {
@@ -748,7 +752,7 @@ export function pairedSchedule(scenarios, repetitions) {
 	return Array.from({ length: repetitions }, (_, i) => scenarios.flatMap(scenario => (i % 2 ? ['B', 'A'] : ['A', 'B']).map((arm, position) => ({ scenario, repetition: i + 1, arm, armOrderPosition: position + 1 })))).flat();
 }
 
-export const INSTRUMENTATION_FILES = ['scripts/quality/run-scenarios.mjs', 'scripts/quality/scenarios.json', 'scripts/run-headless-provider-matrix.mjs', 'coordinator/src/headless-rcon.mjs', 'coordinator/src/provider-turn-recorder.mjs', 'coordinator/src/headless-matrix.mjs', 'coordinator/src/benchmark/report-artifacts.mjs', 'coordinator/src/benchmark/jsonl-stream.mjs', 'coordinator/src/benchmark/long-run-artifacts.mjs', 'coordinator/src/benchmark/long-run.mjs', 'scripts/quality/run-long.mjs', 'coordinator/src/benchmark/quality-scenarios.mjs', 'coordinator/src/benchmark/quality-metrics.mjs', 'coordinator/src/benchmark/quality-metrics-v2.mjs', 'coordinator/src/benchmark/quality-progress.mjs', 'coordinator/src/benchmark/live-speed-benchmark.mjs', 'coordinator/src/call-cost.mjs', 'coordinator/src/benchmark/spend-ledger.mjs', 'coordinator/src/benchmark/spend-gate.mjs', 'scripts/quality/reflex-rooms.json', 'scripts/quality/watch-files.mjs', 'scripts/quality/lib/reflex-round.mjs'];
+export const INSTRUMENTATION_FILES = ['scripts/quality/run-scenarios.mjs', 'scripts/quality/scenarios.json', 'scripts/run-headless-provider-matrix.mjs', 'scripts/quality/lib/server-install.mjs', 'coordinator/src/headless-rcon.mjs', 'coordinator/src/provider-turn-recorder.mjs', 'coordinator/src/headless-matrix.mjs', 'coordinator/src/benchmark/report-artifacts.mjs', 'coordinator/src/benchmark/jsonl-stream.mjs', 'coordinator/src/benchmark/long-run-artifacts.mjs', 'coordinator/src/benchmark/long-run.mjs', 'scripts/quality/run-long.mjs', 'coordinator/src/benchmark/quality-scenarios.mjs', 'coordinator/src/benchmark/quality-metrics.mjs', 'coordinator/src/benchmark/quality-metrics-v2.mjs', 'coordinator/src/benchmark/quality-progress.mjs', 'coordinator/src/benchmark/live-speed-benchmark.mjs', 'coordinator/src/call-cost.mjs', 'coordinator/src/benchmark/spend-ledger.mjs', 'coordinator/src/benchmark/spend-gate.mjs', 'scripts/quality/reflex-rooms.json', 'scripts/quality/watch-files.mjs', 'scripts/quality/lib/reflex-round.mjs'];
 export async function instrumentationFingerprint(root = ROOT) {
 	const hash = createHash('sha256');
 	for (const file of INSTRUMENTATION_FILES) hash.update(file + '\0').update(await readFile(path.join(root, file)));

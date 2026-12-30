@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, writeFile, rm } from 'node:fs/promises';
 import { modelHealth, readModelHealth, gameFolderHealth, healthText } from '../../scripts/quality/lib/model-health.mjs';
 import { scoreGame, summarize, healthSplits } from '../../scripts/quality/lib/checkpoint-batch-core.mjs';
 import { scoreStageRun } from '../../scripts/quality/stage-score.mjs';
@@ -113,6 +113,14 @@ test('a copied game folder is judged from its report and the journals in game.tg
 		const h = await gameFolderHealth(dir);
 		assert.equal(h.verdict, 'invalid');
 		assert.equal(h.answers.count, 10);
+		await assert.rejects(readdir(path.join(dir, 'raw')), { code: 'ENOENT' });
+		await mkdir(path.join(dir, 'raw'));
+		const turn = 'quality-provider-usage.jsonl';
+		await writeFile(path.join(dir, 'raw', turn), JSON.stringify({ agentId: 'a', observedAtMs: T0 + MIN }));
+		const mixed = await gameFolderHealth(dir);
+		assert.equal(mixed.answers.count, 10);
+		assert.equal(mixed.turns.count, 1);
+		assert.deepEqual(await readdir(path.join(dir, 'raw')), [turn]);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 

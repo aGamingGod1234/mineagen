@@ -10,7 +10,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\prepare-headless-s
 
 The command pins Minecraft 26.3, Fabric Loader 0.20.1, Fabric Installer 1.1.2, and Fabric API 0.165.0+26.3; verifies downloaded hashes; builds Mineagen; and installs the required Fabric Carpet JAR already tracked under `libs/`.
 
-The headless matrix copies this clean runnable template for every scenario, creates a bounded temporary platform in that scenario's new world, and removes the generated server and private evidence after the run unless `-KeepArtifacts` is requested.
+The Linux headless launcher copies this clean template for every scenario. After all owned processes stop, it removes the server and launcher JARs and the JARs in `libraries/`, `versions/` and `.fabric/` from the disposable copy. The quality runner does the same for its temporary template after the launcher closes. Worlds, mods, settings, logs, recordings and reports stay in place. The original template stays runnable.
+
+Practice rooms normally link to one prepared server. If a room requires a full copy, its replay launcher also removes installation JARs after confirmed shutdown. It leaves pre-existing directories alone.
+
+Set `ARENA_HEADLESS_KEEP_INSTALL=1` before launching to retain runnable copies for debugging. Calling the matrix launcher directly with `-KeepArtifacts` also retains its full installation.
 
 The Reliability workflow also copies this template to a temporary directory,
 replaces `mods` with the exact five JARs extracted from the Windows release ZIP,
