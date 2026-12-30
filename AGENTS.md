@@ -105,6 +105,12 @@ The waiter checks the last line after the wrapper ends. Only the exact job ID an
 
 For readiness, use `--match '^Server ready$'` alone or add `--pid "$pid" --signal` to detect an early crash. With a PID and no `--signal`, a match must be on the last line after exit. An optional `--fail REGEX` takes priority anywhere in the log. Patterns only confirm log text and cannot prove a successful exit.
 
+## Keeping run evidence
+
+- Use the shared server template for practice rooms. For a private runner that needs a copy, remove the installation files once shutdown is confirmed. Keep the tested mod, settings, world evidence, scores, logs and recordings. Use `ARENA_HEADLESS_KEEP_INSTALL=1` only when the installation itself is needed.
+- Read archived journals directly or extract them to temporary storage for the analysis. Keep the archive and the findings. Remove temporary extracts and transport copies after verifying the originals and the transfer.
+- Generate human review sheets only when someone will read them (`--spot-check N`). Keep the graded results.
+
 ## Debugging gameplay
 
 After the final edit, await checks and read their exit status before committing or marking a PR ready. Stop command sequences on the first failed check.

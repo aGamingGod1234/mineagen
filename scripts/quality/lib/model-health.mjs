@@ -118,11 +118,11 @@ export const healthText = h => !h ? 'model health unknown' : h.verdict === 'vali
 const JOURNALS = ['quality-usage.jsonl', 'quality-provider-usage.jsonl'];
 /**
  * Health of a copied game folder (checkpoint-batch OUT/games/ID): report/long-run.json names the play agent, the window
- * and the profile; the two journals come from raw/ when unpacked, else from game.tgz (raw/ is left unpacked beside it).
+ * and the profile; the two journals come from raw/ when unpacked, else from a temporary extraction of game.tgz.
  * Null when the folder has no report or no journals: unknown, never valid.
  */
 export async function gameFolderHealth(dir, { provider = null, effort = null, rule = HEALTH_RULE } = {}) {
-	const { readFile, readdir } = await import('node:fs/promises');
+	const { copyFile, mkdtemp, readFile, readdir, rm } = await import('node:fs/promises');
 	const { existsSync } = await import('node:fs');
 	const { execFileSync } = await import('node:child_process');
 	const report = JSON.parse(await readFile(path.join(dir, 'report', 'long-run.json'), 'utf8').catch(() => 'null'));
@@ -130,14 +130,37 @@ export async function gameFolderHealth(dir, { provider = null, effort = null, ru
 	const startedAt = score?.window?.startedAt ?? report?.timeline?.startedAt ?? null;
 	if (!finite(startedAt)) return null;
 	const raw = path.join(dir, 'raw');
-	if (!JOURNALS.every(name => resolveJsonlPath(path.join(raw, name))) && existsSync(path.join(dir, 'game.tgz'))) {
-		// tar runs inside the game folder with relative names: GNU tar reads a Windows drive letter ("D:") as a remote host.
-		const members = execFileSync('tar', ['-tzf', 'game.tgz'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28 }).split(/\r?\n/)
-			.filter(m => JOURNALS.some(name => { const file = m.replace(/^\.\//, '').replace(/\.gz$/, ''); return file === `raw/${name}` || file.startsWith(`raw/${name}.`) && /^\d+$/.test(file.slice(`raw/${name}.`.length)); }));
-		if (members.length) execFileSync('tar', ['-xzf', 'game.tgz', ...members], { cwd: dir, stdio: 'ignore' });
+	const journal = name => JOURNALS.some(base => {
+		const suffix = name.slice(base.length);
+		return name.startsWith(base) && /^(?:\.\d+)?(?:\.gz)?$/.test(suffix);
+	});
+	const local = (await readdir(raw).catch(error => {
+		if (error.code === 'ENOENT') return [];
+		throw error;
+	})).filter(journal);
+	let temp, input = raw;
+	try {
+		if (!JOURNALS.every(name => resolveJsonlPath(path.join(raw, name))) && existsSync(path.join(dir, 'game.tgz'))) {
+			// Use a relative archive name so GNU tar does not interpret a drive letter as a remote host.
+			const members = execFileSync('tar', ['-tzf', 'game.tgz'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28 })
+				.split(/\r?\n/).filter(m => /^(?:\.\/)?raw\//.test(m) && journal(m.replace(/^(?:\.\/)?raw\//, '')));
+			if (members.length) {
+				const { tmpdir } = await import('node:os');
+				temp = await mkdtemp(path.join(tmpdir(), 'model-health-'));
+				execFileSync('tar', ['-xzf', 'game.tgz', '-C', temp, ...members], { cwd: dir, stdio: 'ignore' });
+				input = path.join(temp, 'raw');
+				// Preserve any loose rotations that were absent from the archive.
+				for (const name of local) {
+					const target = path.join(input, name);
+					if (!resolveJsonlPath(target)) await copyFile(path.join(raw, name), target);
+				}
+			}
+		}
+		if (!temp && !local.length) return null;
+		const profile = score?.identity?.profile ?? report?.profile ?? {};
+		return await readModelHealth(input, { agentId: score?.identity?.agentId ?? null, startedAt, endedAt: score?.window?.observedThrough ?? report?.timeline?.endedAt ?? (finite(report?.timeline?.playedMs) ? startedAt + report.timeline.playedMs : null),
+			provider: provider ?? profile.provider ?? 'codex', effort: effort ?? profile.reasoningEffort ?? null, rule });
+	} finally {
+		if (temp) await rm(temp, { recursive: true, force: true });
 	}
-	if (!existsSync(raw) || !(await readdir(raw)).some(n => JOURNALS.some(j => n.replace(/\.gz$/, '').startsWith(j)))) return null;
-	const profile = score?.identity?.profile ?? report?.profile ?? {};
-	return readModelHealth(raw, { agentId: score?.identity?.agentId ?? null, startedAt, endedAt: score?.window?.observedThrough ?? report?.timeline?.endedAt ?? (finite(report?.timeline?.playedMs) ? startedAt + report.timeline.playedMs : null),
-		provider: provider ?? profile.provider ?? 'codex', effort: effort ?? profile.reasoningEffort ?? null, rule });
 }

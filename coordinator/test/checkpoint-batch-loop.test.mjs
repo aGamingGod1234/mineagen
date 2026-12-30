@@ -18,6 +18,9 @@ test('checkpoint batch copies every game home, writes each env switch on its own
 		assert.ok(state.games.every(g => g.score.known && g.score.targets.fortress === 2 && g.score.deaths === 1));
 		for (const g of state.games) {
 			const listing = execFileSync('tar', ['-tzf', path.join(root, 'out/games', g.id, 'game.tgz')], { encoding: 'utf8' });
+			assert.match(listing, /raw\/quality-usage\.jsonl/);
+			const raw = path.join(root, 'out/games', g.id, 'raw');
+			assert.deepEqual(existsSync(raw) ? readdirSync(raw) : [], []);
 			assert.match(listing, /raw\/coordinator\.jsonl/); assert.doesNotMatch(listing, /auth\.json|\.codex-home|level\.dat/);
 		}
 		assert.match(readFileSync(path.join(root, 'bx_aaaaaaaa/ck/arms/other/env'), 'utf8'), /^A_SWITCH=on\nB_SWITCH=2\nARENA_BUILD_COMMIT=[0-9a-f]{40}\n$/, 'each switch on its own line, then the arm\'s commit');

@@ -316,6 +316,26 @@ z.close()`, path.join(template, 'server.jar')]);
 	}
 });
 
+test('a copied room only owns cleanup for a new installation', async t => {
+	const root = await mkdtemp(path.join(tmpdir(), 'copied-room-'));
+	const previous = process.env.ARENA_FIXTURE_COPY_TEMPLATE;
+	t.after(async () => {
+		if (previous === undefined) delete process.env.ARENA_FIXTURE_COPY_TEMPLATE;
+		else process.env.ARENA_FIXTURE_COPY_TEMPLATE = previous;
+		await rm(root, { recursive: true, force: true });
+	});
+	process.env.ARENA_FIXTURE_COPY_TEMPLATE = '1';
+	const template = path.join(root, 'template'), server = path.join(root, 'server'), jar = path.join(root, 'candidate.jar');
+	await mkdir(path.join(template, 'mods'), { recursive: true });
+	await writeFile(path.join(template, 'server.jar'), 'server');
+	await writeFile(jar, 'candidate');
+	await mkdir(server);
+	await writeFile(path.join(server, 'local.jar'), 'unrelated');
+	assert.equal(await stageServer(template, server, jar), undefined);
+	assert.equal(await readFile(path.join(server, 'local.jar'), 'utf8'), 'unrelated');
+	assert.equal(await readFile(path.join(server, 'server.jar'), 'utf8'), 'server');
+});
+
 test('freeze failure confirms shutdown before retrying the same case', async () => {
 	const root = await mkdtemp(path.join(tmpdir(), 'freeze-'));
 	const { boot, log, replayPort } = fakeServers();

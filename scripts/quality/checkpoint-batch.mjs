@@ -646,6 +646,7 @@ if [ -n "$raw" ] && [ -d "$raw" ]; then rm -rf raw; mkdir raw
 	// Every step on this computer (the folder, the copy, its check and unpacking) that fails, for example on a full disk,
 	// is marked local: the machine is not dropped, and the next pass copies the game again from the machine.
 	const local = error => Object.assign(error, { local: true });
+	let journals = [];
 	try {
 	await rm(dest, { recursive: true, force: true }); await mkdir(dest, { recursive: true });
 	const tgzPath = path.join(dest, 'game.tgz');
@@ -659,13 +660,18 @@ if [ -n "$raw" ] && [ -d "$raw" ]; then rm -rf raw; mkdir raw
 	const wanted = ['./done', './run.log', './ledger.json', './report/'].filter(m => members.has(m));
 	if (wanted.length < 4) await log(`${game.id}: copy is missing some of done, run.log, ledger.json, report`);
 	// The two small model journals the health rule reads (lib/model-health.mjs) unpack in the same pass.
-	const journals = [...members].filter(m => /^\.\/raw\/quality-(provider-)?usage\.jsonl(\.\d+)?(\.gz)?$/.test(m));
+	journals = [...members].filter(m => /^\.\/raw\/quality-(provider-)?usage\.jsonl(\.\d+)?(\.gz)?$/.test(m));
 	try { if (wanted.length) await execFileAsync('tar', ['-xzf', tgzPath, '-C', dest, ...wanted.map(m => m.replace(/\/$/, '')), ...journals]); }
 	catch (error) { throw local(new Error(`could not unpack the copy of ${game.id}: ${error.message.split('\n')[0]}`)); }
 	await removeAuthJson(dest);
 	} catch (error) { throw error.local ? error : local(error); }
 	game.done = (await readFile(path.join(dest, 'done'), 'utf8').catch(() => 'missing')).trim();
-	game.score = await scoreFrom(out, game, plan);
+	try { game.score = await scoreFrom(out, game, plan); }
+	finally {
+		// The freshly downloaded archive retains the exact inputs for future scoring.
+		for (const name of journals) await rm(path.join(dest, name), { force: true })
+			.catch(error => log(`could not remove temporary journal for ${game.id}: ${error.message}`));
+	}
 	game.state = 'done'; game.endedAt = new Date().toISOString();
 	await log(`finished ${game.id}: ${game.done}; ${JSON.stringify(game.score.targets)} deaths ${game.score.deaths ?? 'unknown'}; ${game.score.stalledStart ? 'stalled start' : healthText(game.score.health)}`);
 	// The batch's own stop record wins when an older arm's report did not keep the reason.

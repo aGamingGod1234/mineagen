@@ -25,6 +25,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { createServerDirectory } from './lib/server-install.mjs';
 
 /** Files a case may change stay copies; everything else is a link into the prepared server. */
 const COPIED = new Set(['server.properties', 'eula.txt']);
@@ -82,7 +83,13 @@ export async function preparedServer(template) {
 export async function stageServer(template, server, jar) {
 	let ready = null;
 	if (process.env.ARENA_FIXTURE_COPY_TEMPLATE !== '1') ready = await preparedServer(template).catch(error => { console.log(`[fixture] template copied (${error.message})`); return null; });
+	let removeInstall;
 	if (!ready) {
+		// Explicitly isolated rooms and hosts without symlink support get real copies.
+		// Only trim an installation we created, never a pre-existing directory.
+		await mkdir(path.dirname(server), { recursive: true });
+		try { removeInstall = await createServerDirectory(server); }
+		catch (error) { if (error.code !== 'EEXIST') throw error; }
 		await cp(template, server, { recursive: true });
 		for (const name of await readdir(path.join(server, 'mods'))) if (name.startsWith('mineagen-')) await rm(path.join(server, 'mods', name));
 	} else {
@@ -95,6 +102,7 @@ export async function stageServer(template, server, jar) {
 		}
 	}
 	await cp(jar, path.join(server, 'mods/mineagen-0.2.0.jar'));
+	return removeInstall;
 }
 
 /** server.properties without the per-run ports and secret; the world cache keys on exactly this text. */

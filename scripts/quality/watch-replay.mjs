@@ -152,6 +152,9 @@ export async function stopReplayServer(s, { gracefulMs = 15000, killMs = 5000, d
 		if (!await replayExit(s.child, killMs)) throw new Error('Replay server exit unconfirmed; preserve its world');
 	}
 	await s.log.close();
+	if (s.removeInstall && process.env.ARENA_HEADLESS_KEEP_INSTALL !== '1') {
+		await s.removeInstall().catch(error => console.warn(`Server install cleanup incomplete: ${error.message}`));
+	}
 	// The danger rows outlive the world: fixtures delete dir/server once the server is down.
 	if (s.watchFrom) await keepDangerFiles(s.watchFrom, s.watchTo).catch(() => {});
 }
@@ -406,12 +409,13 @@ export async function boot(dir, { jar, template, port, world, seed, goalTicks = 
 	tickRate = bootTickRate(tickRate);
 	const server = path.join(dir, 'server');
 	const extraJvm = (process.env.REPLAY_JAVA_OPTS ?? '').split(' ').filter(Boolean);
+	let removeInstall;
 	const host = noHost ? null : await acquireFixtureHost({ template, jar, jvmArgs: extraJvm }).catch(() => null);
 	if (host) {
 		await mkdir(server, { recursive: true });
 		await writeFile(path.join(server, 'eula.txt'), 'eula=true\n');
 	} else {
-		await stageServer(template, server, jar);
+		removeInstall = await stageServer(template, server, jar);
 	}
 	let cacheEntry = null;
 	if (!world && worldCache && worldCacheEnabled()) {
@@ -454,7 +458,7 @@ export async function boot(dir, { jar, template, port, world, seed, goalTicks = 
 		const log = await open(path.join(dir, 'server.log'), 'a');
 		const java = path.join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
 		const child = spawn(java, [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${path.join(dir, 'secret.txt')}`, ...watchArgs(), '-Xms512M', '-Xmx2G', ...extraJvm, '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', log.fd, log.fd], windowsHide: true });
-		s = { child, log, record: null, observation: null, ordinal: 0, revision: 0, watchFrom: path.join(server, 'arena-watch'), watchTo: path.join(dir, 'arena-watch') };
+		s = { child, log, removeInstall, record: null, observation: null, ordinal: 0, revision: 0, watchFrom: path.join(server, 'arena-watch'), watchTo: path.join(dir, 'arena-watch') };
 		s.stop = opts => s.stopping ??= stopReplayServer(s, opts);
 		liveServer = child;
 	}

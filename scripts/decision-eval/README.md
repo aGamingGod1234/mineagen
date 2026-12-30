@@ -291,8 +291,10 @@ It tests whether the wording pushes the model to carry on with its running step:
   for another reason; a PASS screen does not re-ask them.
 - **Families table** (worst first): candidate and baseline mean case rates, delta in points, p(worse) and its
   Holm-adjusted value, and how many cases sit below their threshold.
-- **Regressions** lists `regression-suspect` and `below-threshold-new` cases; read their samples in
-  `graded-samples.jsonl` and the wake the model saw in `spot-check/spot-check.md`.
+- **Regressions** lists `regression-suspect` and `below-threshold-new` cases. Read their samples in
+  `graded-samples.jsonl`. For a human review, add `--spot-check 12` to `eval.mjs` or `compare.mjs --out <dir>`.
+  Each comparison then writes up to 12 examples with reconstructed model inputs in `spot-check/spot-check.md`
+  and a review sheet in `spot-check/spot-check.jsonl`. The default (`--spot-check 0`) leaves that folder alone.
 - **Cost and time** gives per-arm spend, wall time, latency and concurrency; `eval.md` adds samples taken from the
   cache and the prompt-cache read share.
 - Simulated error rates of the rule (false alarms, detection power by drop size) are in the grade agent's notes and
@@ -440,7 +442,7 @@ npm run eval:decisions -- --baseline main --split heldout \
   --out ../../arena-quality-research/evaluator-only/decision-eval/runs/<name>
 ```
 
-Held-out runs write no spot checks, and `eval.md` leaves out per-case content; keep their output directory outside
+Held-out runs omit spot checks by default, and `eval.md` leaves out per-case content. Keep their output directory outside
 the repo. To add held-out cases: write them to the held-out file only, use distinct variants (and ideally families
 or runs that train does not use), then update `heldout.sha256` with the file's SHA-256 (`sha256sum heldout.json`).
 

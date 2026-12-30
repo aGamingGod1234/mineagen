@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { chmod, copyFile, cp, link, mkdir, readFile, readdir, readlink, symlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
+import { createServerDirectory } from './quality/lib/server-install.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { codexRoutePlan } from '../coordinator/src/decision-eval/codex-route.mjs';
@@ -133,6 +134,12 @@ export async function copyTemplateTree(source, target, { filter = () => true } =
 	}));
 }
 
+export async function stageServerCopy(source, target, options) {
+	const removeInstall = await createServerDirectory(target);
+	await copyTemplateTree(source, target, options);
+	return removeInstall;
+}
+
 export async function runMatrix(options) {
 	if (process.platform === 'win32') throw new Error('Scored games run on Linux only; practice rooms can run on Windows');
 	refuseRetiredSwitches({ jvmArgs: serverJvmArgs() });
@@ -176,13 +183,16 @@ export async function runMatrix(options) {
 				}
 				throw new Error(`${label}: timed out after ${timeout} ms`);
 			};
-			let server, coordinator, failure = null, cleanupFailure = null, runnerReport = null, recording = false, recorder = null, recordingReport = null;
+			let server, coordinator, removeInstall, failure = null, cleanupFailure = null, runnerReport = null, recording = false, recorder = null, recordingReport = null;
 			try {
 				const routeRefusal = codexRouteRefusal(scenario.provider);
 				if (routeRefusal) throw new Error(routeRefusal);
-				await copyTemplateTree(template, serverDirectory, { filter: entry => !/^mineagen-.*\.jar$/i.test(path.basename(entry)) });
+				const candidate = path.join('mods', path.basename(jar));
+				removeInstall = await stageServerCopy(template, serverDirectory, {
+					filter: entry => !/^mineagen-.*\.jar$/i.test(path.basename(entry)) && path.relative(template, entry) !== candidate,
+				});
 				await mkdir(path.join(serverDirectory, 'mods'), { recursive: true });
-				await copyFile(jar, path.join(serverDirectory, 'mods', path.basename(jar)));
+				await copyFile(jar, path.join(serverDirectory, candidate));
 				recording = await replayRecorderInstalled(path.join(serverDirectory, 'mods'));
 				const ports = {};
 				for (const [key, name] of [['bridge', 'BRIDGE'], ['rcon', 'RCON'], ['minecraft', 'MINECRAFT']]) ports[key] = await freePort(Number(process.env[`ARENA_HEADLESS_${name}_PORT`] ?? 0), Object.values(ports));
@@ -288,6 +298,12 @@ export async function runMatrix(options) {
 					if (replayStarted && !replays.saved) console.error(`${scenario.id}: the replay was not confirmed saved before the server stopped`);
 				}
 				for (const stream of streams) if (!stream.writableFinished) await new Promise(resolve => stream.end(resolve));
+				// Sending a signal doesn't establish that the server and its descendants stopped.
+				if (removeInstall && !options.KeepArtifacts && process.env.ARENA_HEADLESS_KEEP_INSTALL !== '1'
+					&& children.every(child => exited(child) && !groupAlive(child))) {
+					try { await removeInstall(); }
+					catch (error) { console.warn(`${scenario.id}: server install cleanup incomplete: ${error.message}`); }
+				}
 			}
 			const report = { ...(runnerReport ?? {}), status: failure || cleanupFailure ? 'FAILED' : runnerReport?.status ?? 'FAILED', diagnostics: failure ?? runnerReport?.diagnostics ?? null, cleanup: { status: cleanupFailure ? 'FAILED' : 'CLEAN', error: cleanupFailure }, ...(recordingReport ? { recording: recordingReport } : {}) };
 			await writeArtifactReport(path.join(directory, 'report.json'), report); reports.push(report);

@@ -1,7 +1,7 @@
 import { privateInputUrl, privateModule } from '../scripts/private-inputs.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -50,7 +50,7 @@ async function runEval(scenario, extra = [], envExtra = {}) {
 }
 
 test('an error-only screen answers the incomplete cases again and decides on a new complete screen', { timeout: 240_000 }, async () => {
-	const { code, summary, log, root } = await runEval('errors');
+	const { code, summary, log, out, root } = await runEval('errors', ['--spot-check', '2']);
 	try {
 		assert.equal(code, 0, log.slice(-3000));
 		assert.equal(summary.screenVerdict, 'INCONCLUSIVE');
@@ -61,6 +61,7 @@ test('an error-only screen answers the incomplete cases again and decides on a n
 		assert.equal(summary.newScreen.verdict, 'PASS');
 		assert.equal(summary.verdict, 'PASS');
 		assert.equal(summary.coverage.errors, 0, 'the new screen is complete');
+		assert.match(await readFile(path.join(out, 'screen-2', 'spot-check', 'spot-check.md'), 'utf8'), /2 graded answers/);
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -73,6 +74,11 @@ test('a flagged drop is confirmed on fresh samples listed in a manifest', { time
 		assert.ok(manifest.required.every((entry) => entry.sample >= 3), 'confirmation samples are fresh indexes');
 		assert.equal(summary.confirmation.verdict, 'PASS');
 		assert.ok(summary.confirmation.units.every((unit) => unit.complete));
+		for (const stage of ['screen', 'final']) {
+			const files = await readdir(path.join(out, stage));
+			assert.ok(files.includes('graded-samples.jsonl'));
+			assert.ok(!files.includes('spot-check'));
+		}
 		assert.equal(summary.verdict, 'PASS');
 		assert.equal(code, 0);
 	} finally { await rm(root, { recursive: true, force: true }); }

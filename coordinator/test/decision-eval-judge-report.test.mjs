@@ -1,6 +1,6 @@
 import { privateInputUrl, privateTest } from '../scripts/private-inputs.mjs';
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -140,6 +140,7 @@ test('compare CLI: paired PASS, family drop FAIL, report files and exit codes', 
 		assert.equal(pass, 0);
 		assert.equal(fail, 1);
 		assert.equal(usage, 2);
+		assert.deepEqual((await readdir(path.join(dir, 'out-pass'))).sort(), ['graded-samples.jsonl', 'report.json', 'report.md']);
 		const report = JSON.parse(await readFile(path.join(dir, 'out-fail', 'report.json'), 'utf8'));
 		assert.equal(report.verdict, 'FAIL');
 		assert.equal(report.families[0].name, 'fam1');
@@ -149,6 +150,9 @@ test('compare CLI: paired PASS, family drop FAIL, report files and exit codes', 
 		assert.match(markdown, /\| fam1 \| 6 \(6\) \| 0% \| 100% \| -100\.0 \|/);
 		const spot = await readFile(path.join(dir, 'out-fail', 'spot-check', 'spot-check.md'), 'utf8');
 		assert.match(spot, /Context the model saw/);
+		assert.match(spot, /4 graded answers/);
+		const sheet = await readFile(path.join(dir, 'out-fail', 'spot-check', 'spot-check.jsonl'), 'utf8');
+		assert.equal(sheet.trim().split('\n').length, 4);
 		const graded = (await readFile(path.join(dir, 'out-fail', 'graded-samples.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
 		assert.equal(graded.length, 108);
 		assert.ok(graded.every(row => ['good', 'bad', 'neutral', 'judge_good', 'judge_bad', 'error'].includes(row.grade.verdict)));

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { boot, replayPort, abortReplayBoot, stopReplayServer } from '../../scripts/quality/watch-replay.mjs';
@@ -11,6 +11,7 @@ test('boot hands off its real child before waiting for readiness and cleans up c
 	if (process.platform === 'win32') return t.skip('POSIX executable stand-in for Java');
 	const root = await mkdtemp(path.join(tmpdir(), 'replay-spawn-'));
 	const previousJava = process.env.JAVA_HOME, previousCopy = process.env.ARENA_FIXTURE_COPY_TEMPLATE;
+	const previousKeep = process.env.ARENA_HEADLESS_KEEP_INSTALL;
 	let child;
 	try {
 		await mkdir(path.join(root, 'bin'));
@@ -20,6 +21,8 @@ test('boot hands off its real child before waiting for readiness and cleans up c
 		await mkdir(path.join(root, 'case'));
 		process.env.JAVA_HOME = root;
 		process.env.ARENA_FIXTURE_COPY_TEMPLATE = '1';
+		process.env.ARENA_HEADLESS_KEEP_INSTALL = '0';
+		await writeFile(path.join(root, 'template/server.jar'), 'shared');
 		await assert.rejects(boot(path.join(root, 'case'), {
 			template: path.join(root, 'template'), jar: path.join(root, 'arena.jar'), port: 28000, seed: '1',
 			onSpawn: server => {
@@ -31,9 +34,13 @@ test('boot hands off its real child before waiting for readiness and cleans up c
 		}), /owner rejects startup/);
 		assert.ok(child);
 		assert.ok(child.exitCode !== null || child.signalCode !== null);
+		await assert.rejects(readFile(path.join(root, 'case/server/server.jar')), { code: 'ENOENT' });
+		assert.equal(await readFile(path.join(root, 'template/server.jar'), 'utf8'), 'shared');
+		assert.equal(await readFile(path.join(root, 'case/server/mods/mineagen-0.2.0.jar'), 'utf8'), 'unused by stand-in');
 	} finally {
 		if (child?.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
 		if (previousJava === undefined) delete process.env.JAVA_HOME; else process.env.JAVA_HOME = previousJava;
+		if (previousKeep === undefined) delete process.env.ARENA_HEADLESS_KEEP_INSTALL; else process.env.ARENA_HEADLESS_KEEP_INSTALL = previousKeep;
 		if (previousCopy === undefined) delete process.env.ARENA_FIXTURE_COPY_TEMPLATE; else process.env.ARENA_FIXTURE_COPY_TEMPLATE = previousCopy;
 		await rm(root, { recursive: true, force: true });
 	}
@@ -79,11 +86,12 @@ test('replay shutdown waits for a real child that ignores TERM before closing th
 test('unconfirmed replay shutdown rejects before world cleanup can run', async () => {
 	const child = new EventEmitter();
 	Object.assign(child, { pid: 4242, exitCode: null, signalCode: null, kill: () => true });
-	let logClosed = false, worldDeleted = false;
+	let logClosed = false, worldDeleted = false, trimmed = false;
 	await assert.rejects(async () => {
-		await stopReplayServer({ child, log: { async close() { logClosed = true; } } }, { gracefulMs: 0, killMs: 20 });
+		await stopReplayServer({ child, async removeInstall() { trimmed = true; }, log: { async close() { logClosed = true; } } }, { gracefulMs: 0, killMs: 20 });
 		worldDeleted = true;
 	}, /unconfirmed|Could not confirm termination/);
 	assert.equal(worldDeleted, false);
 	assert.equal(logClosed, false);
+	assert.equal(trimmed, false);
 });
